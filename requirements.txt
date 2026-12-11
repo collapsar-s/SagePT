@@ -1,0 +1,39 @@
+# SagePT 运行依赖（桌面客户端 + Python AI 层）
+#
+# 说明：
+#   - 图标系统使用 PyQt6 自带的 QtSvg 模块（内联 SVG 渲染），无需额外图片资源或依赖
+#   - 图表（折线 / 环形）为 QPainter 自绘，不依赖 matplotlib / pyqtgraph
+#   - 界面与 Go 核心之间走本机 gRPC（设计方案 §8.1），因此需要 grpcio
+#   - AI 层（ai/）调用模型需要 httpx；知识库向量批（2026-10-03 起）引入
+#     chromadb / onnxruntime / huggingface_hub 三个**已批准的新依赖**（见下方各自注释）
+PyQt6>=6.6.0,<7.0.0
+
+# 与 Go 核心通信（只连本机回环，见 app/infrastructure/rpc/client.py）
+grpcio>=1.84,<2.0
+
+# AI 层的模型调用（2026-09-23 接入，P0-1「模型端点」）。
+# ⚠️ 只有 ai/llm/transport.py 直接用它 —— 对话出网收敛在那一处，
+#    有静态断言盯着，见 tests/unit/test_ai_llm.py 的 TestBoundaries。
+httpx>=0.27,<1.0
+
+# 知识库向量批（2026-10-03 所有者批准的三个新依赖，交接文档 §六.1）：
+# ⚠️ 出网纪律（出网口选项②）：对话出网唯一收 ai/llm/transport.py；
+#    模型下载唯一收 ai/embedding/download.py；ai/ 下其余位置照旧禁止直接出网。
+#    两条都在同一条静态断言里盯着（tests/unit/test_ai_llm.py 的 TestBoundaries）。
+
+# 向量库（向量检索的本机存储；由 Python 进程独占，Go 核心不碰）
+chromadb>=1.0,<2.0
+
+# 数值计算（onnxruntime 输入输出必须；随 chromadb 一并引入，此处显式声明直接依赖）
+numpy>=1.26,<3.0
+
+# 本地推理运行时（跑 BAAI/bge-m3 INT8 的 ONNX；不走 torch —— 打包改排 torch 及模型文件）
+onnxruntime>=1.19,<2.0
+
+# 模型下载（首启自动下载；sha256 逐文件校验、失败阻断，A4；下载计入出网记账，A5；
+#           仅模型缺失/更新时联网，下载完全程离线）
+huggingface_hub>=1.0,<2.0
+
+# 仅开发时需要：从 proto/ 生成界面侧客户端代码
+#     .venv/bin/python scripts/dev/gen_python_proto.py
+grpcio-tools>=1.84,<2.0

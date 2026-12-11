@@ -1,0 +1,19 @@
+# 预置规则 · Swagger UI 未授权访问
+#
+# 命中判据：状态码 200 **且**响应体含 `swagger-ui` —— 该页面自身的资源路径。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-swagger-ui
+type: declarative-http
+severity: medium
+steps:
+  - name: fetch-swagger-ui
+    request:
+      method: GET
+      path: "/swagger-ui.html"
+    match:
+      - type: status
+        value: 200
+      - type: contains
+        value: 'swagger-ui'

@@ -1,0 +1,109 @@
+// ============================================================================
+// core/v1/project.proto · 项目管理
+//
+// 来源：设计方案 V6.2 §8.1 的 ProjectService 方法表：
+//   CreateProject / UpdateProject / ListProjects / ArchiveProject / ExportProject / ImportProject
+// 字段来源：§7.3.1 的 projects 表（逐字段对应，不增不减）。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+message Project {
+  string id          = 1;  // UUID
+  string name        = 2;
+  string description = 3;
+  string status      = 4;  // preparing / active / paused / completed / archived
+  string roe_level   = 5;  // lenient / standard / strict
+  string owner_id    = 6;  // V1 单用户，预留多用户
+  string created_at  = 7;  // RFC 3339 UTC
+  string updated_at  = 8;  // RFC 3339 UTC
+
+  // ---- 名下数据量（项目列表的「资产数 / 漏洞数」两列）----
+  //
+  // 由核心**一次分组查询**算好给界面（§6.1.3「一次聚合查询，避免 N+1」），
+  // 界面不自己按严重程度过滤 —— 「高风险」的判据只有一份
+  // （`core/internal/storage.IsHighSeverity`）。本项目"同一语义两处实现"
+  // 已复发多次，所以宁可多搬两个字段，也不让界面复制规则。
+  int64 asset_count          = 9;
+  int64 vuln_count           = 10;
+  // high_risk_vuln_count = 严重 + 高危的条数。**这就是「高风险项目」的判据**：
+  // > 0 即高风险（见 ProjectStats.high_risk 的同一口径）。
+  int64 high_risk_vuln_count = 11;
+}
+
+message CreateProjectRequest {
+  string name        = 1;  // 必填
+  string description = 2;
+  string roe_level   = 3;  // 空 = 用默认 standard
+}
+
+message CreateProjectResponse {
+  Project project = 1;
+  Status  status  = 2;
+}
+
+message UpdateProjectRequest {
+  string id          = 1;  // 必填
+  string name        = 2;
+  string description = 3;
+  string status      = 4;
+  string roe_level   = 5;
+}
+
+message UpdateProjectResponse {
+  Project project = 1;
+  Status  status  = 2;
+}
+
+message ListProjectsRequest {
+  string      keyword = 1;  // 名称 / 描述模糊匹配
+  string      status  = 2;  // 空 = 全部
+  string      sort    = 3;  // 空 = updated_at desc
+  PageRequest page    = 4;
+}
+
+message ListProjectsResponse {
+  repeated Project projects = 1;
+  PageResponse     page     = 2;
+  Status           status   = 3;
+}
+
+message ArchiveProjectRequest {
+  string id = 1;
+}
+
+message ArchiveProjectResponse {
+  Status status = 1;
+}
+
+message ExportProjectRequest {
+  string id = 1;
+}
+
+message ExportProjectResponse {
+  bytes  payload = 1;  // 导出包（JSON）
+  Status status  = 2;
+}
+
+message ImportProjectRequest {
+  bytes payload = 1;
+}
+
+message ImportProjectResponse {
+  Project project = 1;
+  Status  status  = 2;
+}
+
+service ProjectService {
+  rpc CreateProject (CreateProjectRequest) returns (CreateProjectResponse);
+  rpc UpdateProject (UpdateProjectRequest) returns (UpdateProjectResponse);
+  rpc ListProjects  (ListProjectsRequest)  returns (ListProjectsResponse);
+  rpc ArchiveProject(ArchiveProjectRequest) returns (ArchiveProjectResponse);
+  rpc ExportProject (ExportProjectRequest) returns (ExportProjectResponse);
+  rpc ImportProject (ImportProjectRequest) returns (ImportProjectResponse);
+}

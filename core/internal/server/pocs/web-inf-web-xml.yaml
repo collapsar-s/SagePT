@@ -1,0 +1,19 @@
+# 预置规则 · Java 配置泄露（WEB-INF/web.xml 可读）
+#
+# 命中判据：状态码 200 **且**响应体含 `<web-app` —— web.xml 的根元素。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-web-inf-web-xml
+type: declarative-http
+severity: high
+steps:
+  - name: fetch-web-xml
+    request:
+      method: GET
+      path: "/WEB-INF/web.xml"
+    match:
+      - type: status
+        value: 200
+      - type: contains
+        value: '<web-app'

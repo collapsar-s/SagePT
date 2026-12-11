@@ -1,0 +1,19 @@
+# 预置规则 · phpinfo 信息泄露
+#
+# 命中判据：状态码 200 **且**响应体含 `PHP Version` —— phpinfo 输出页的固定字样。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-phpinfo
+type: declarative-http
+severity: medium
+steps:
+  - name: fetch-phpinfo
+    request:
+      method: GET
+      path: "/phpinfo.php"
+    match:
+      - type: status
+        value: 200
+      - type: contains
+        value: 'PHP Version'

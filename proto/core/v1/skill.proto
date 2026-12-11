@@ -1,0 +1,205 @@
+// ============================================================================
+// core/v1/skill.proto · 技能中心（能力单元）
+//
+// 来源：设计方案 V6.2 §6.3.3（子模块二：技能中心）、§7.3.8（skills 表，
+//      2026-09-28 补章）、§8.1（服务表：SkillService，方法清单见裁定 C-39）。
+//
+// ── 本服务的定位 ─────────────────────────────────────────────────────────
+//
+//   技能 = "工具 + 一套参数约定"的打包（§6.3.3）：
+//
+//       Tool：Nmap  →  Skill：端口探测  →  Agent / Workflow / AI 助手 / 手动 Task
+//
+//   它回答"系统具备什么标准化能力"—— 让同一能力可被四处共用，
+//   而不必各自适配工具参数。**它自己不执行任何东西**：执行只有一条路
+//   （建任务 → 执行器），技能只是"用哪个工具、传什么参数"的约定。
+//
+// ── 三条硬口径（照 §7.3.8 与 §6.3.3，改任一条都要先改设计）────────────────
+//
+//   1) **技能只指向工具，不抄工具的属性。**
+//      风险级别与产出结构都是**派生**的：核心在每次读取时从工具注册表算
+//      （`tools.Resolve` 唯一入口）。所以本契约里 `Skill.tool` 是**引用**，
+//      而 `risk_level` / `tool_display_name` / `tool_resolved` 是**只读派生字段**
+//      —— UpsertSkill 时传什么进来都不生效，由核心算。界面只做"代号 → 中文"翻译。
+//      （本项目"同一条语义写两处"已复发多次：风险级别表曾有三份副本、
+//        漏洞状态三处表示、工具解析入口被重复实现两次。）
+//
+//   2) **没有 command、没有自由命令。**
+//      技能的执行只能是「绑定哪个已登记工具 + 传什么参数」。
+//      本契约里**不存在任何"可执行文本"字段，也不打算有** ——
+//      红线是命令参数化、禁 shell 拼接（漏洞规则库同样明确"不做脚本型"）。
+//      照 T-04 先例：能"传不进去"就别指望"实现里记得忽略"。
+//
+//   3) **参数约定必须带 `additionalProperties: false`**（§6.3.3 参数严格校验，
+//      未知参数一律拒绝）。核心在写入时校验，不满足直接拒 —— 写不进去的坏约定
+//      才是拦得住的约定。
+//
+// ── 状态只有两态 ────────────────────────────────────────────────────────
+//
+//   `enabled` / `disabled`。§8.1 给本服务的"启停"就是 `SetSkillEnabled` 一个开关，
+//   设计里没有第三档。界面外壳（`specs/skills.py`）曾自造一个「草稿」并做成筛选项
+//   —— 那会是一个永远筛不出结果的选项，本批按真相源去掉。
+//
+// ── 本仓已落地 / 未落地（2026-09-28，技能中心第一批 + 收尾批）────────────────
+//
+//   ✅ 已落地：ListSkills / UpsertSkill / SetSkillEnabled / DeleteSkill /
+//      ImportPresetSkills（随程序发布的预置能力清单）。
+//   ❌ 未声明（**刻意不声明** —— 声明了 protoc 会生成"调了必然失败"的桩，
+//      等于给调用方一个假入口，先例见 poc.proto 的 VerifyBatch）：
+//        TestSkill —— "试跑一次"要真建任务、真执行，属技能生效链路之后的批次。
+//      给已有服务加方法是**非破坏性变更**（proto/README），随时可加。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// Skill 是一个技能（能力单元）。
+message Skill {
+  string id          = 1;
+  string name        = 2;
+  // 分类代号：recon / vuln / query / analysis / output（中文名由界面翻译）。
+  string category    = 3;
+  string description = 4;
+  string version     = 5;
+  // 状态代号：enabled / disabled。
+  string status      = 6;
+  // ★ 绑定工具的标识（内置落库代号，或外部登记的 id）。**引用，不是副本。**
+  string tool        = 7;
+  // 参数约定（JSON Schema 文本）。界面按它渲染"输入参数"列与表单。
+  string input_schema = 8;
+  // 超时秒数；0 = 用绑定工具的默认超时（不是"超时为 0 秒"）。
+  int64 timeout_seconds = 9;
+  int64 max_concurrency = 10;
+  string created_at     = 11;
+  string updated_at     = 12;
+
+  // ── 以下三个是**派生字段**（只读；核心每次读取时从工具注册表算）──────────
+  //
+  // 风险级别：low / high / destructive。取绑定工具的风险级别
+  // （§6.3.3 关键约束第 1 条："技能的风险级别为其绑定工具中最高的那个"）。
+  // **不落库**，所以改了工具立刻生效，不存在"技能里还留着旧风险级别"。
+  string risk_level = 13;
+  // 绑定工具的显示名；工具未登记或已被删时为空（界面如实显示，不猜）。
+  string tool_display_name = 14;
+  // 绑定工具当前能不能解析（登记了、且外部工具处于启用中）。
+  // false 时界面如实提示"绑定的工具当前不可用"，而不是让它看起来能跑。
+  bool tool_resolved = 15;
+
+  // 产出结构（**派生自绑定工具的产出字段表**，§7.3.8 派生表）。
+  //
+  // ⚠️ 为什么不落库、也不让调用方传：设计 §6.3.3 要求"技能的产出结构供工作流
+  // 表达式做类型校验"，而工作流工具节点引用的正是**工具**的产出字段
+  // （`{{节点.output.x}}`）。技能这边再存一份，两份就会分叉 ——
+  // 分叉的后果是"技能说有这么个字段、真跑起来却没有"。
+  // 工具解析不出来时它是空的（界面如实说"工具不可用，产出结构暂不可知"，不猜）。
+  repeated SkillOutputField output_schema = 16;
+}
+
+// SkillOutputField 是产出结构里的一栏（字段名 / 类型 / 人话说明 / 是否可能缺席）。
+message SkillOutputField {
+  string field    = 1;
+  string type     = 2; // string / number / bool / list
+  string desc     = 3;
+  // true = 该字段**可能缺席**（例如 summary 只在任务有收尾摘要时才有）。
+  // 缺席不算"实际输出与登记不符"，但一旦出现，类型必须对。
+  bool optional   = 4;
+}
+
+message ListSkillsRequest {
+  PageRequest page = 1;
+  // 匹配**技能名或绑定工具**（"按工具找能力"是真实用法）。
+  string keyword  = 2;
+  string category = 3; // 空 = 全部；未知分类由核心拒绝（不静默返回空列表）
+  string status   = 4; // 空 = 全部；未知状态同上
+}
+
+message ListSkillsResponse {
+  Status status = 1;
+  repeated Skill skills = 2;
+  PageResponse page = 3;
+}
+
+message UpsertSkillRequest {
+  // 空 = 新建（id 由核心生成，调用方给不了 id）；非空 = 更新该 id。
+  string id          = 1;
+  string name        = 2;
+  string category    = 3;
+  string description = 4;
+  string version     = 5;
+  // 绑定工具（唯一解析入口认得的标识）。核心会当场校验它**能不能解析** ——
+  // 绑定一个不存在的工具，等于造一个跑不起来的技能。
+  string tool        = 6;
+  string input_schema = 7;
+  int64 timeout_seconds = 8;
+  int64 max_concurrency = 9;
+  // ⚠️ **这里没有 status**：启停是另一条路（SetSkillEnabled）。
+  // 合并成一条会让"改个描述"顺带把开关也改了 —— 漏洞的「编辑」与「状态流转」
+  // 分成两条路是同一个先例。
+}
+
+message UpsertSkillResponse {
+  Status status  = 1;
+  // 回读一次再返回（**真的存下去的那条**，不是内存里准备存的那份）。
+  Skill  skill   = 2;
+  bool   created = 3; // true = 新建，false = 更新
+}
+
+message SetSkillEnabledRequest {
+  string id      = 1;
+  bool   enabled = 2;
+}
+
+message SetSkillEnabledResponse {
+  Status status = 1;
+  // 回读：真的存下去的那条（写坏了界面也显示成功是"假成功"）。
+  Skill  skill  = 2;
+}
+
+message DeleteSkillRequest {
+  string id = 1;
+}
+
+message DeleteSkillResponse {
+  Status status = 1;
+  // 删掉的那条技能名（删除前的快照）—— 界面要能如实报告"删的是哪个"。
+  string name = 2;
+}
+
+// ── 预置技能（随程序发布的一份"开箱可用的能力清单"）───────────────────────
+//
+// 技能表是"AI 能调用什么"的唯一来源，空表 = AI 一个工具都拿不到。
+// 所以随程序带一份，首次启动装一次；界面上也留一个按钮（重复点无副作用）。
+message ImportPresetSkillsRequest {}
+
+message ImportPresetSkillsResponse {
+  Status status = 1;
+  // 预置清单总条数（不随重复导入变化）。
+  int32 total = 2;
+  int32 installed = 3;
+  // 同名已存在 → 跳过。**不覆盖**：使用者改过的那条不该被导入打回原样。
+  int32 skipped = 4;
+  // 装不进去的逐条点名（不合并成一句"有 K 条失败"）。
+  repeated PresetSkillFailure failed = 5;
+}
+
+message PresetSkillFailure {
+  string name = 1;
+  string reason = 2;
+}
+
+service SkillService {
+  // ListSkills 列技能，按技能名排序；可按分类 / 状态过滤，keyword 匹配名与绑定工具。
+  rpc ListSkills (ListSkillsRequest) returns (ListSkillsResponse);
+  // UpsertSkill 新建或更新一个技能（写路径：走审计三段式）。
+  rpc UpsertSkill (UpsertSkillRequest) returns (UpsertSkillResponse);
+  // SetSkillEnabled 启用 / 停用（写路径：走审计三段式）。
+  rpc SetSkillEnabled (SetSkillEnabledRequest) returns (SetSkillEnabledResponse);
+  // DeleteSkill 删除一个技能（**硬删行**，C-39；走审计三段式且留删除前快照）。
+  rpc DeleteSkill (DeleteSkillRequest) returns (DeleteSkillResponse);
+  // ImportPresetSkills 导入随程序发布的预置技能（幂等；逐条点名失败）。
+  rpc ImportPresetSkills (ImportPresetSkillsRequest) returns (ImportPresetSkillsResponse);
+}

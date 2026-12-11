@@ -1,0 +1,140 @@
+// ============================================================================
+// core/v1/mcp.proto · 对外 MCP 服务（状态 / 启停 / 端口 / 令牌 / 高危档）
+//
+// 来源：需求_对外MCP_完整方案_V3.3（§27 契约 + §28 偏离登记 M-1..M-7）。
+//
+// ── 本服务做什么 ─────────────────────────────────────────────────────────
+//
+//   它只管"那扇门"本身：看状态、开、关、改端口、换令牌、放不放高危工具。
+//   **它不碰任何业务数据** —— 外部 AI 调工具走的 MCP HTTP 端点与本服务无关；
+//   建任务仍只走 createTaskCore（见 server/mcp_invoke.go）。
+//
+// ── 硬口径 ───────────────────────────────────────────────────────────────
+//
+//   1) **默认关闭**（D-7）：核心启动一律 stopped。启用状态与高危勾选
+//      **不跨重启保留** —— 每次"开启"都是使用者当次的显式动作，
+//      核心重启后外部入口一定处于关闭态（§6 原话：核心启动一律 stopped）。
+//   2) **端口只有一个来源**：`settings` 键 `mcp.port`（缺省 9701）。
+//      监听地址 / Host 白名单 / 界面端点 / 复制配置 / 导出文档全部由它派生；
+//      本契约返回的 `endpoint` 也由核心拼好，界面**不许自己拼**。
+//   3) **令牌明文只在 `GetMcpStatus` 里给**（供"复制令牌 / 复制配置"一次性动作）；
+//      列表、日志、导出文档一律掩码或不给全文（§19 / 断言 A-8 / A-12）。
+//   4) **改端口回滚语义在核心**：新端口起不来退回旧端口（状态仍 running +
+//      `notice` 说明）；两边都不可用 → failed。界面只展示，不自己回滚。
+//
+//   ❌ **刻意不声明**：按工具逐个授权（两档授权足够，M-3）；次数 / 并发上限
+//      （V3.1 裁定不设，M-4）；进度推送、resources/prompts（本批不做）。
+// ============================================================================
+
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// McpTool 是对外工具的一行摘要（**不是工具定义** —— 定义唯一出处是核心的
+// 工具注册表；这里只带界面展示需要的字段）。
+message McpTool {
+  string name         = 1;  // 落库代号（tools registry 的 Name）
+  string alias        = 2;  // 模型侧调用名（AIAlias，= MCP 工具名）
+  string display_name = 3;
+  string risk_level   = 4;  // low / high / destructive（唯一出处 Spec.RiskLevel）
+  string tier         = 5;  // A = 低风险（默认开放）/ B = 高危（要显式打开）
+  string description  = 6;  // Spec.Description + Spec.Impact 拼成（方案 §12）
+}
+
+// McpStatus 是"那扇门"此刻的全部事实。界面不自己推导任何一项。
+message McpStatus {
+  bool   enabled           = 1;  // 使用者当次的开关（不跨重启保留）
+  bool   listening         = 2;  // 真在监听（与 state 一致，便于界面直接用）
+  string state             = 3;  // stopped / starting / running / stopping / failed
+  int32  port              = 4;
+  string endpoint          = 5;  // http://127.0.0.1:<port>/mcp（核心拼好）
+  string protocol_version  = 6;  // 由官方 SDK 决定（不硬编码）
+  string token             = 7;  // 明文，仅运行中给（供复制；列表不显示）
+  string token_masked      = 8;  // 首 6 + 尾 4 掩码（中间打点；列表 / 详情展示用）
+  string error             = 9;  // 致命原因（state=failed 时才有）
+  string notice            = 10; // 非致命提示（如"新端口不可用已退回"，M-6）
+  bool   high_risk_allowed = 11;
+  // 对外清单：A+B 两档**恒在**（界面据此把未开启的 B 档灰化）。
+  // ⚠️ 不等于"当前可用"：high_risk_allowed=false 时 B 档在端点上**未注册**。
+  repeated McpTool tools   = 12;
+
+  // ── 外部接入痕迹（2026-10-20）──────────────────────────────────────────
+  //
+  // 没有这组字段时，「令牌填错」与「根本没人连」在界面上完全一样 ——
+  // 使用者会为了一个填错的令牌去反复重启服务。这组把两者分开。
+  //
+  // ⚠️ 全部是「**本次启动以来**」的事实（Start 时清零）：跨重启保留会让
+  // 上周的一条拒答永远挂在界面上，看起来像现在还在被人试。
+  string last_seen_utc      = 13; // 最近一次通过门卫的请求（RFC3339 UTC；空 = 从未有过）
+  string last_seen_client   = 14; // 对方 initialize 自报的客户端名（可空；只作展示，不作判定）
+  string last_reject_utc    = 15; // 最近一次被门卫拒绝（空 = 没被拒过）
+  string last_reject_reason = 16; // token / host / origin（代号；界面负责翻译）
+  int64  reject_count       = 17; // 本次启动以来被拒次数
+
+  // ── 业务层拒绝（2026-10-20 补）────────────────────────────────────────
+  //
+  // 与上面 last_reject_* 是**两件事**，不要合并：
+  //   last_reject_* ：请求没进来（令牌 / 地址 / 跨站）→ 查客户端配置；
+  //   last_denied_* ：进来了但没干成（项目已归档 / 名字对不上 / 缺目标 /
+  //                   高危没开 / 工具刚被关掉）→ 查业务侧状态。
+  // 这些拒接当时只发事件（进「最近活动」），页面打开时看不到过去发生过的事，
+  // 于是 MCP 页会显示成"还没有调用过工具"，与"没人来过"同形。
+  // ⚠️ 同样是「本次启动以来」（Start 清零），同样**不写审计链**。
+  string last_denied_utc    = 18; // 最近一次业务层拒绝（RFC3339 UTC；空 = 没被拒过）
+  string last_denied_tool   = 19; // 被拒的工具（模型侧调用名；解析不出时为空）
+  string last_denied_reason = 20; // 核心给的原因原话（已是中文，界面不另造一套）
+}
+
+message GetMcpStatusRequest {}
+message GetMcpStatusResponse {
+  Status status = 1;      // 失败时给错误
+  McpStatus mcp = 2;      // 成功时给状态
+}
+
+message SetMcpEnabledRequest { bool enabled = 1; }
+message SetMcpEnabledResponse {
+  Status status = 1;
+  McpStatus mcp = 2;
+}
+
+message SetMcpPortRequest { int32 port = 1; }
+message SetMcpPortResponse {
+  Status status = 1;      // 改端口失败（含"已退回旧端口"）在这里如实报
+  McpStatus mcp = 2;
+}
+
+message SetMcpHighRiskAllowedRequest { bool allowed = 1; }
+message SetMcpHighRiskAllowedResponse {
+  Status status = 1;
+  McpStatus mcp = 2;
+}
+
+message RegenerateMcpTokenRequest {}
+message RegenerateMcpTokenResponse {
+  Status status = 1;
+  McpStatus mcp = 2;
+}
+
+// GetMcpDoc 取"给外部 agent 看的说明书"全文（Markdown，**不含令牌**，A-12）。
+// 纯函数在核心生成（唯一出处），界面只负责落盘（复用通用导出件）——
+// 两处各拼一份说明书迟早分叉。
+message GetMcpDocRequest {}
+message GetMcpDocResponse {
+  Status status = 1;
+  string doc = 2;         // Markdown 全文
+  string suggested_name = 3; // 建议文件名（不含路径）
+}
+
+// McpService 是对外 MCP 的**控制面**（数据面是那个 HTTP 端点本身）。
+service McpService {
+  rpc GetMcpStatus (GetMcpStatusRequest) returns (GetMcpStatusResponse);
+  rpc SetMcpEnabled (SetMcpEnabledRequest) returns (SetMcpEnabledResponse);
+  rpc SetMcpPort (SetMcpPortRequest) returns (SetMcpPortResponse);
+  rpc SetMcpHighRiskAllowed (SetMcpHighRiskAllowedRequest) returns (SetMcpHighRiskAllowedResponse);
+  rpc RegenerateMcpToken (RegenerateMcpTokenRequest) returns (RegenerateMcpTokenResponse);
+  rpc GetMcpDoc (GetMcpDocRequest) returns (GetMcpDocResponse);
+}

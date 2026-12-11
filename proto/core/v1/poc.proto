@@ -1,0 +1,162 @@
+// ============================================================================
+// core/v1/poc.proto · POC 库（漏洞的"自动发现"素材）
+//
+// 来源：设计方案 V6.2 §6.2.5（漏洞中心 · POC 库）、§8.1（服务表：`PocService`）、
+//      §11 数据模型（`pocs` 表）、裁定 **D-10**（POC 执行方式）。
+//
+// ── 三种 POC 类型（§6.2.5 原文，逐条照抄）────────────────────────────────
+//
+//   nuclei            复用 nuclei 模板
+//   declarative-http  声明式 HTTP 请求序列（支持多步）
+//   declarative-tcp   声明式 TCP 交互
+//
+// ⚠️ **明确不支持脚本型 POC**（D-10）。理由原文："允许任意脚本 = 开任意代码执行后门"。
+//    这条是**安全红线**，不是"暂时没做" —— 将来也不加。
+//
+// ── 三条护栏（§11「POC 库」风险表）────────────────────────────────────────
+//
+//   1. **模板哈希登记**：`sha256` 由**核心计算**（对 definition 或模板文件），
+//      **不接受客户端传** —— 客户端自报的哈希等于没校验。
+//   2. **声明端口** `scope_ports`：供任务参数一致性核对（V6.1 原"门禁校验"）。
+//   3. 步骤数与耗时上限、输出上限：**执行时**由执行器把关（属 T-07-B，见下）。
+//
+// ── 本仓已落地 / 未落地（2026-09-21 复核）────────────────────────────────
+//
+//   ✅ 已落地：**登记**（InstallPoc）· **查看**（ListPocs）·
+//      **预置规则导入**（ImportPresetPocs，同日 REQ-VULN-01）·
+//      **执行**（不在本服务里：走"漏洞扫描任务" `vuln_scan`，
+//      见 `executor/vuln_scan.go`，T-07-B/C）。
+//   ❌ 不做：`VerifyBatch（stream）` —— 「漏洞验证」这个环节已于 2026-09-20
+//      整体撤销（C-35 前后那两批），所以它**不是欠账**，本文件也**不声明**它
+//      （声明了 protoc 会生成"调了必然失败"的桩 = 给界面一个假入口）。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// Poc 是一条检测规则（声明式）。
+message Poc {
+  string id            = 1;
+  string name          = 2;
+  string cve           = 3;
+  // nuclei / declarative-http / declarative-tcp（见文件头）
+  string type          = 4;
+  // 声明式定义（YAML）。type=declarative-* 时是本体；nuclei 时可空。
+  string definition    = 5;
+  // nuclei 模板在磁盘上的路径（type=nuclei 时才有）。
+  // ⚠️ 只登记路径，**不把模板内容抄进库** —— 模板可能很大，而且它是使用者的文件。
+  string template_path = 6;
+  // 声明端口：这条 POC 只对哪些端口有意义。供任务参数一致性核对。
+  repeated int32 scope_ports = 7;
+  // critical / high / medium / low / info（与漏洞严重程度同一套取值）
+  string severity      = 8;
+  repeated string tags = 9;
+  // 模板哈希：**核心算的**（对 definition 或模板文件），不接受客户端传。
+  // 用途是"发现模板被改过" —— 同一条 POC 的哈希变了，说明内容动过。
+  string sha256        = 10;
+  string created_at    = 11;
+  string updated_at    = 12;
+}
+
+message ListPocsRequest {
+  string keyword  = 1; // 名称 / CVE / 标签（口径与漏洞列表的关键词一致）
+  string type     = 2; // 空 = 全部
+  string severity = 3; // 空 = 全部
+  PageRequest page = 4;
+}
+
+message ListPocsResponse {
+  repeated Poc pocs = 1;
+  PageResponse page = 2;
+  Status status     = 3;
+}
+
+// InstallPoc 登记一条 POC。
+//
+// ⚠️ **没有 `sha256` 字段**：哈希由核心算。留一个字段再"忽略"的话，
+//    下一个人很容易顺手接上 —— 一接上"模板哈希登记"这条护栏就废了
+//    （客户端自报哈希 = 没校验）。**结构上不可能**优于"实现里记得忽略"。
+message InstallPocRequest {
+  string name          = 1; // 必填
+  string type          = 2; // 必填，三种之一
+  string definition    = 3; // 声明式定义（YAML）
+  string template_path = 4; // type=nuclei 时给模板路径
+  string cve           = 5;
+  string severity      = 6;
+  repeated int32 scope_ports = 7;
+  repeated string tags = 8;
+}
+
+message InstallPocResponse {
+  Poc poc       = 1; // 回读一次再返回：给界面的是"真的存下去的那条"
+  Status status = 2;
+}
+
+// ── 预置规则库（2026-09-21，需求 REQ-VULN-01）────────────────────────────
+//
+// 背景：POC 库初始为空 —— 新装好的软件点「发起扫描」只会得到一句
+// "库里一条规则都没有"，从使用者视角看**等于功能坏了**。所以随程序
+// 发布一批**自研声明式规则**（打进二进制，见 `server/preset_pocs.go`），
+// 由这个入口一次性导进库。
+//
+// ⚠️ **请求里没有任何参数**：导入的就是"程序自带的这一套"。将来若要支持
+//    "选一部分导入"，那时再加字段 —— 现在加等于提前设计。
+//
+// ⚠️ **为什么是一个 RPC 而不是"界面循环调 InstallPoc 若干次"**：
+//    ① 计数与"逐条点名失败"的逻辑属于**核心**（界面只收操作、不承载核心逻辑）；
+//    ② 入库仍然走 `InstallPoc` 那条**同一条路径**（红线 R-3 要的是这个，
+//       不是"界面必须调 N 次"）—— 参 `server/poc.go` 的 `installPocOne`。
+message ImportPresetPocsRequest {}
+
+// PresetPocFailure 一条没能导进来的规则：**点名 + 原因**（不静默）。
+message PresetPocFailure {
+  string name   = 1;
+  string reason = 2;
+}
+
+message ImportPresetPocsResponse {
+  int32 total     = 1; // 这批预置规则一共几条
+  int32 installed = 2; // 新装进去的条数
+  int32 skipped   = 3; // 已存在、跳过的条数（幂等：重复点不该报错，也不该加条数）
+  repeated PresetPocFailure failed = 4; // 失败条目逐条点名
+  Status status   = 5;
+}
+
+// ── 删除一条 POC（2026-09-21，所有者裁定）────────────────────────────────
+//
+// 所有者原话："先帮我添加「删除」的功能"。此前本仓**没有任何删除 POC 的能力**，
+// 所以需求 REQ-VULN-01 的 F4（"预置规则与自建规则同等可删、不做保护性锁定"）
+// 只是**空成立**，连它自己那条验收（"删掉一条再导入只补回那条"）都执行不了。
+//
+// ⚠️ **这是"硬删行"（真的从库里删掉），不是标记删除**。为什么可以这样做：
+//    **审计链在独立库里**（§7.1 三库一目录），删除动作照常走审计三段式，
+//    且 `poc_deleted` 的 Detail 里带**删除前的完整快照**（名字 / 类型 / 严重程度 /
+//    声明端口 / 哈希）—— 所以"删的是哪条规则、谁在什么时候删的"**仍然答得出来**。
+//    （对照：项目域**故意不提供删除**、只归档，因为项目是审计的**主体**；
+//     而 POC 是**工具性素材**，使用者对自己的规则库有完全控制权。）
+//
+// ⚠️ **不做任何保护性锁定**：预置规则与自建规则**一视同仁**（F4 的原文要求）——
+//    所以这里**没有** `force` / `only_custom` 这类参数。预置的删掉了，
+//    下次点「导入预置规则库」会把它补回来（幂等判重按内容哈希，删了就不在库里了）。
+message DeletePocRequest {
+  string id = 1; // 必填
+}
+
+message DeletePocResponse {
+  Status status = 1;
+}
+
+service PocService {
+  // ListPocs 列出 POC 库。关键词 / 类型 / 严重程度下推给服务端。
+  rpc ListPocs (ListPocsRequest) returns (ListPocsResponse);
+  // InstallPoc 登记一条 POC（写路径：走审计三段式）。
+  rpc InstallPoc (InstallPocRequest) returns (InstallPocResponse);
+  // ImportPresetPocs 导入随程序发布的预置规则（幂等；逐条点名失败）。
+  rpc ImportPresetPocs (ImportPresetPocsRequest) returns (ImportPresetPocsResponse);
+  // DeletePoc 删除一条 POC（**硬删行**；走审计三段式且留删除前快照）。
+  rpc DeletePoc (DeletePocRequest) returns (DeletePocResponse);
+}

@@ -1,0 +1,569 @@
+// ============================================================================
+// core/v1/workflow.proto · 工作流（Phase 4）
+//
+// 来源：设计方案 V6.2 §5.6（工作流引擎）、§7.3.5（workflows / workflow_runs 规划
+//      DDL）、§8.1（GUI ↔ Go Core）、§13.1（Phase 4 排期）。
+//
+// 三批的边界（读的时候先看这一段，免得把"本批没做"当成"永远不会做"）：
+//
+//   第一批（能建、能存、能读回、能校验）
+//     ListWorkflows      列表（关键词 / 状态下推）
+//     GetWorkflow        单个工作流的定义
+//     ListWorkflowNodes  画布节点（界面按它渲染，右栏属性也由它给）
+//     CreateWorkflow     新建（空画布，草稿态）
+//     ValidateWorkflow   保存前预检（界面可以边编辑边问）
+//     SaveWorkflow       保存（**自己内部也校验一次**，见下）
+//     ListWorkflowRuns   执行记录
+//
+//   第二批（引擎落地：点运行真的会跑）
+//     RunWorkflow        跑一次（校验 → 建运行快照 → 审计预写 → 异步调度）
+//     GetWorkflowRun     一次运行的逐节点明细（执行记录点「详情」）
+//     CancelWorkflowRun  取消一次运行
+//
+//   第三批（**能管起来**：这一批解决的全是"建了跑不掉、删不掉、改不了"）
+//     UpdateWorkflow     改名 / 启用停用（**不动 definition 的版本号**，见下）
+//     DeleteWorkflow     删掉工作流（**解禁 T-17**；**不连带删运行记录**，见下）
+//     PurgeWorkflowRuns  清理**已结束**的运行记录（在跑的一条都不动）
+//
+// ── 本批**仍然刻意不声明什么**（有裁定，不是漏做）───────────────────────
+//
+//   ❌ `WatchWorkflowRun` —— 界面统一订全局 `EventService.SubscribeEvents`
+//      （2026-09-21 定案）。再声明一条专用流就是**第二个重复通道**，
+//      而"两条路指向同一结果"是本项目验过最难验的形态（假绿高发）。
+//      运行进度靠 `workflow_node_settled` 等事件触发界面刷新（见 event 词表）。
+//   ❌ `ImportWorkflow`（从文件导回来）—— 现在只导得出、导不回，
+//      所以「导出工作流定义」在界面上仍是如实说"尚未实现"。
+//      ⚠️ 要加它必须先答一个问题：**导入时名字撞了怎么办**（覆盖 / 改名 / 拒绝）。
+//
+// ── 删除的两条口径（这一批最容易做错的地方）─────────────────────────────
+//
+//  ① **删工作流不连坐它的运行记录**（所有者 2026-09-22 裁定 ②B）。
+//     与 `poc_id` 用 `ON DELETE SET NULL` 是同一条先例：**删掉一把尺子，
+//     量过的结果不跟着消失**。运行记录回答的是"什么时候对谁跑过、结论是什么"，
+//     那是发生过的事实。所以读取侧改用 LEFT JOIN，工作流没了就把名字显示成
+//     「该工作流已删除」（**不是「—」** —— 「—」的含义是"查不到"，而这里是
+//     "查到过、但它的来源已经不在了"，两件事）。
+//     记录真要清掉时走 `PurgeWorkflowRuns`：**另一个动作、另一次确认**。
+//
+//  ② **有运行还在跑就不许删**（返回 FAILED_PRECONDITION 并说清有几条）。
+//     删了之后它跑完没处收尾（调度器要往一条不存在的行上写终态），
+//     而"发出去的流量"也没人再管 —— 那正是"删了一个还在跑的东西"的典型后果。
+//
+// ── 为什么改名 / 启停**不动** version ─────────────────────────────────────
+//
+//   `version` 的语义是"**这张图**的版本"（`SaveWorkflow` 才 +1，用来发现并发覆盖）。
+//   改名与启停改的是"这条工作流叫什么、还能不能用"，与图无关。
+//   若在这里也 +1，就会变成"有人在列表里改了个名字，另一个人画布上的保存
+//   突然报版本冲突"——而那张图一个字都没变。假冲突会让人不再信任版本检查，
+//   那比不检查更糟。**所以 UpdateWorkflow 不带 version 参数，也不改它。**
+//
+// ── 为什么 Save 与 Validate 都要有（不是重复）────────────────────────────
+//
+//   Validate 是**给界面用的预检**（编辑过程中随时问"现在这张图有没有问题"）；
+//   Save 内部**仍然自己校验一次**，因为校验是"存下去"这件事的门，
+//   不能靠调用方记得先问一遍 —— 少问一次，坏图就进库了。
+//   ⚠️ 两处**调的是同一份校验本体**（`internal/workflow.Validate`），
+//      不是两份逻辑。这与"工具解析入口唯一"是同一条纪律的两种应用：
+//      **允许两个入口，不允许两份实现。**
+//
+// ── 定义（definition）的形状 ────────────────────────────────────────────
+//
+//   definition 是一段 JSON 文本，**核心不把它拆成列**（见 0016 的取舍说明）：
+//
+//     {"nodes":[{"id":"n1","type":"start","title":"开始","config":{}},
+//               {"id":"n2","type":"tool","title":"端口扫描",
+//                "config":{"tool":"内置 portscan"}}],
+//      "edges":[["n1","n2"]], "variables":{}}
+//
+//   ⚠️ 节点类型是**代号**（start/end/tool/condition/transform/skill/agent/loop/
+//      http/notify，设计 §5.6.2 的 10 类）；中文名在界面的规格常量里
+//      （`specs/workflows.py` 的 `NODE_TYPES`）—— 契约里只走代号，
+//      免得"同一件事两处中文名"。
+//
+//   ⚠️ 只放 5 类（开始 / 结束 / 工具 / 条件判断 / 数据转换）：
+//      保存时其余 5 类会被 `WORKFLOW_NOT_IMPLEMENTED` 挡下。**这不是"以后支持"，
+//      是"现在不开放"** —— skill/agent 依赖 `ai/` 层（0%），loop 要连带界面提示与
+//      报告覆盖说明，http 与出站单点出口红线冲突，notify 平台没有通知通道。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// Workflow 是一个工作流（列表与详情共用；定义本体在 definition）。
+message Workflow {
+  string id           = 1;
+  // 空 = 全局模板（平台级工作流）。本批界面没有项目选择器，新建的一律是全局模板。
+  string project_id   = 2;
+  string name         = 3;
+  string description  = 4;
+  // manual / schedule / event / ai（★ 以设计方案 §7.3.5 为准的 4 值；
+  // 界面上那份 5 项清单由 mapping 表折算，见 storage/workflow.go 的说明）
+  string trigger_type = 5;
+  // JSON：nodes / edges / variables（整图）
+  string definition   = 6;
+  int32  version      = 7;
+  // draft / enabled / disabled（界面显示 草稿 / 已启用 / 已停用）
+  string status       = 8;
+  string created_at   = 9;
+  string updated_at   = 10;
+  // 节点数：**由核心解析 definition 算好**再给界面。
+  // 为什么不让界面自己数：那要求界面也懂图的形状（nodes 数组的 key 名、
+  // 将来会不会多一层），等于把契约知识复制一份到界面侧。
+  int32  node_count   = 11;
+  // 跑过几次 / 最后一次什么时候跑的（列表页「执行次数」「最近执行」两列）。
+  // 第二批（引擎落地）起是**真数**；没跑过就是真实的 0 / 空。
+  // ⚠️ 这两个数**只统计还存在的运行记录** —— 清理过记录的工作流，次数会跟着降
+  //    （那是"表里确实只剩这些"，不是算错）。
+  int64  run_count    = 12;
+  string last_run_at  = 13;
+}
+
+// WorkflowNode 是画布上的一个节点。
+message WorkflowNode {
+  string id    = 1;
+  // 节点类型**代号**（见文件头），中文名由界面翻
+  string type  = 2;
+  string title = 3;
+  // 该类型的配置（JSON 字符串）：工具节点是 {"tool":"…"}，
+  // 条件节点是 {"expression":"…"}。用字符串而不是 map，是为了让 config 的
+  // 结构由节点类型自己决定 —— 加一类节点不必改契约。
+  string config = 4;
+  // 可引用的产出字段（Output Schema，设计 §5.6.4 ①）：**本节点自己的产出**
+  // 加**上游节点的产出** —— 配置表达式时照着填，不用猜。
+  // 空 = 相关工具没登记字段表（跳过静态检查，见 workflow.schema.go 的裁定 ③A）。
+  repeated OutputFieldInfo output_fields = 5;
+  // 节点在画布上的摆放坐标（自由画布批③，2026-10-09）：**界面元数据**，
+  // 引擎不读它 —— 但它是定义 JSON 的**正式字段**，随定义一起保存 / 导出，
+  // 换机导入后摆位不丢。旧图没有它（消息缺席）→ 界面首次打开时自动排布。
+  // （⚠️ 不能"夹带"成额外字段：保存时核心会把定义**重新序列化**，
+  //   不认识的字段会被丢掉 —— 出处见 server/workflow.go 的规范化注释。）
+  NodePosition position = 6;
+  // 节点在画布上的宽度（像素，2026-10-12）：**界面元数据**，与 position 同一条
+  // 纪律 —— 引擎不读、随定义保存 / 导出 / 导入全程带着走；保存时核心会重序列化，
+  // 所以必须是正式字段（夹带会被丢）。0 / 缺席 = 界面按内容自适应宽。
+  int32 width = 7;
+}
+
+// NodePosition 是节点在画布上的摆放坐标（像素，画布内容区左上为原点）。
+message NodePosition {
+  int32 x = 1;
+  int32 y = 2;
+}
+
+// OutputFieldInfo 是"可引用的产出字段"里的一条。
+message OutputFieldInfo {
+  // 产出这个字段的节点 —— 引用写法就是 {{这个id.output.name}}。
+  // 本节点自己的产出 node_id = 自己（下游引它；上游的 node_id = 上游）。
+  string node_id = 1;
+  string tool    = 2;  // 工具节点的工具代号（非工具节点为空）
+  string name    = 3;  // 字段名
+  // string / number / bool / list；空 = 类型未知（转换节点的 key，
+  // 取出来的类型要运行期才知道 —— 界面如实显示「类型未知」）。
+  string type    = 4;
+  string desc    = 5;  // 人话说明（"开放端口数"这类）
+}
+
+// ValidationIssue 是一条校验结论。
+message ValidationIssue {
+  // WORKFLOW_INVALID / WORKFLOW_CYCLE / WORKFLOW_UNKNOWN_TOOL /
+  // WORKFLOW_NOT_IMPLEMENTED / WORKFLOW_MISSING_PARAM
+  string code    = 1;
+  // error / warning —— **warning 不拦保存**（画布上先加节点后连线是常态）
+  string level   = 2;
+  string node_id = 3;
+  string message = 4;   // 人话，直接可显示
+}
+
+// ValidationReport 是一次校验的完整结论。
+message ValidationReport {
+  int32 node_count = 1;
+  int32 edge_count = 2;
+  // 这张图里最高的风险等级（low / high / destructive，取自工具登记信息）
+  string risk_level = 3;
+  // 用到的高危工具清单（设计 §5.6.5 ⑥「导入时展示并要求确认」用得上；
+  // ⚠️ 本批还没有导入入口，这份清单先如实算出来备着）
+  repeated string destructive_tools = 4;
+  repeated ValidationIssue issues   = 5;
+  // 有没有 error 级的结论（有 = 不能保存）。**由核心算好**，
+  // 免得界面自己按 level 判断 —— 判据只能有一处。
+  bool ok = 6;
+}
+
+message ListWorkflowsRequest {
+  string keyword = 1;   // 名称 / 描述 / 编号
+  string status  = 2;   // **落库代号** draft/enabled/disabled；空 = 全部
+  PageRequest page = 3;
+}
+
+message ListWorkflowsResponse {
+  repeated Workflow workflows = 1;
+  PageResponse page            = 2;
+  Status status                = 3;
+}
+
+message GetWorkflowRequest {
+  string id = 1;   // 必填
+}
+
+message GetWorkflowResponse {
+  Workflow workflow = 1;
+  Status status     = 2;
+}
+
+message ListWorkflowNodesRequest {
+  string workflow_id = 1;   // 必填
+}
+
+// ListWorkflowNodesResponse 回节点与边。
+//
+// ⚠️ `edges` 是真分支（P0-③ 批①，2026-10-08）加进来的：**核心早就按 edges
+// 执行**，此前不回只是因为"画布按顺序连链、用不上边"。界面连线编辑上线前，
+// 画布用它判断"这张图是不是画布还表达不了的岔路图"（是则保存要拦，
+// 否则保存会把岔路拍平——拍平是静默丢数据，比拒绝存更糟）。
+message ListWorkflowNodesResponse {
+  repeated WorkflowNode nodes = 1;
+  Status status               = 2;
+  // 整张图的连线，按定义里的顺序。label 只有条件节点的出边才有：
+  // 「是」= 条件成立才走，「否」= 不成立才走；空 = 普通顺序边。
+  // ⚠️ 旧图（界面画的链）label 一律为空，行为与从前完全一致。
+  repeated WorkflowEdge edges = 3;
+}
+
+// WorkflowEdge 是一条连线。[from, to] 与 definition JSON 里的二元组同源；
+// 第三个元素 label（可选）只允许出现在条件节点的出边上。
+message WorkflowEdge {
+  string from  = 1;
+  string to    = 2;
+  string label = 3;
+}
+
+message CreateWorkflowRequest {
+  string name        = 1;   // 必填
+  string description = 2;
+  string project_id  = 3;   // 空 = 全局模板（本批界面不给项目选择器）
+}
+
+message CreateWorkflowResponse {
+  Workflow workflow = 1;   // 回读一次再返回：给界面的是"真的存下去的那条"
+  Status status     = 2;
+}
+
+message ValidateWorkflowRequest {
+  // 要校验的定义（JSON）。⚠️ 校验**不必先存**：界面上编辑到一半就可以问。
+  string definition = 1;
+}
+
+message ValidateWorkflowResponse {
+  ValidationReport report = 1;
+  Status status           = 2;
+}
+
+// SaveWorkflowRequest 保存一张图的定义。
+//
+// ⚠️ **没有 `name` / `status` / `trigger_type` 字段**：保存**只动定义**。
+//    改名、启用停用走 `UpdateWorkflow`（第三批补上）。
+//    留一个字段再"忽略"的话，下一个人很容易顺手接上 —— 那就会绕过各自的校验
+//    （例如把一条空图的工作流顺手改成"已启用"）。
+message SaveWorkflowRequest {
+  string id         = 1;   // 必填
+  string definition = 2;   // 必填（空图传 "{}"）
+  // 客户端读到的版本号。与库里的不一致说明"有人在这期间改过" → 如实报冲突，
+  // **不静默覆盖**。
+  int32  version    = 3;
+}
+
+message SaveWorkflowResponse {
+  Workflow workflow         = 1;   // 回读一次再返回（含递增后的版本号）
+  ValidationReport report   = 2;   // 本次保存前跑的校验结论（含 warning）
+  Status status             = 3;
+}
+
+message ListWorkflowRunsRequest {
+  string keyword = 1;   // 执行编号 / 工作流名称
+  string status  = 2;   // 落库代号（pending/running/succeeded/failed/cancelled）
+  string trigger = 3;   // 落库代号（manual/schedule/event/ai）
+  string workflow_id = 4;
+  PageRequest page = 5;
+}
+
+// WorkflowRun 是一条执行记录。
+message WorkflowRun {
+  string id            = 1;
+  string workflow_id   = 2;
+  string workflow_name = 3;   // 连表取的名字（列表要显示"哪个工作流跑的"）
+  // manual / schedule / event / ai —— **本次运行**是怎么被发起的
+  // （★ 这是增补列，设计原表没有；理由见 migrations/0016）
+  string trigger_type  = 4;
+  string status        = 5;
+  // 进度：已结束的节点数 / 总节点数。**由核心从 node_states 算**，
+  // 界面自己格式化（0/0 时界面显示「—」，不显示 0%）。
+  int32  settled_nodes = 6;
+  int32  total_nodes   = 7;
+  string error         = 8;
+  string created_at    = 9;
+  string finished_at   = 10;
+  // 这次运行落在哪个项目（**运行期的事实**：工作流本身是全局模板，不绑项目）。
+  // 有了它，「重跑此流程」才能照上次的项目再来一次，而不是重新问一遍。
+  string project_id    = 11;
+  // 这次运行的入参（JSON：`{"target":"…","ports":[80,443]}`）。
+  // 同上：重跑要用它，明细里也该显示"这次是对谁跑的"。
+  string input         = 12;
+}
+
+message ListWorkflowRunsResponse {
+  repeated WorkflowRun runs = 1;
+  PageResponse page         = 2;
+  Status status             = 3;
+}
+
+// ============================================================================
+// 第二批：运行
+// ============================================================================
+
+// RunWorkflowRequest 跑一次工作流。
+//
+// ⚠️ **没有 `trigger_type` 字段**：这条 RPC 就是"人点了运行"这一条路，
+//    触发方式由核心记成 manual。将来定时 / 事件触发要接同一条路时，
+//    再加一个字段（proto3 加字段是非破坏性变更）——
+//    **不先放一个当前只有一种取值的字段**，那会让人以为已经有四种触发了。
+//
+// ⚠️ **没有 `input` JSON 字符串**：这次运行平台真正认识的输入只有"目标"与
+//    "端口"两项，所以就用两个具体字段表达。放一个自由的 JSON 会让契约里
+//    出现一份没有约束的"入参格式"，而节点引用（`{{input.target}}`）
+//    恰恰需要那份格式是明确的。
+message RunWorkflowRequest {
+  string workflow_id = 1;   // 必填
+  // 必填：工具节点产生的任务要挂在项目下（工作流本身可以是全局模板）。
+  string project_id  = 2;
+  // 运行目标。节点自己写了 target 就用节点的；没写才用它。
+  string target      = 3;
+  // 运行端口集（节点自己写了 ports 就用节点的）。空 = 用工具的默认端口策略。
+  repeated int32 ports = 4;
+  // ★ 分批续跑（§5.6.4②，2026-10-26）：覆盖指定循环节点的清单 ——
+  // 通常传**上一轮被截断的剩余项**（复盘弹窗「分批续跑剩余项」按钮在用）。
+  // 提交时校验：节点必须存在且是循环节点；items_json 必须是合法 JSON 数组。
+  // 剩余项仍超过 max_iterations 会**再次按策略截断**（信封照记 skipped，
+  // 可链式续跑直到跑完）—— 续跑不是绕过截断声明的后门。
+  repeated LoopOverride loop_overrides = 5;
+}
+
+// LoopOverride 是「这次运行里，某个循环节点改用这份清单」。
+message LoopOverride {
+  string node_id    = 1;  // 循环节点编号（定义里的 n*）
+  string items_json = 2;  // 清单（JSON 数组文本；元素形状与循环源一致）
+}
+
+message RunWorkflowResponse {
+  WorkflowRun run = 1;   // 刚建出来的那条运行记录（状态 running）
+  Status status   = 2;
+}
+
+// DryRunWorkflowRequest 试运行一张图（**同步**返回、**零副作用**）。
+//
+// ⚠️ **没有 project_id**：试运行不建任务，任务不需要挂项目 ——
+//    留这个字段会让人以为"试运行也产生记录"，那是假话。
+//    目标 / 端口与真实运行同款（节点自己写了就用节点的）。
+message DryRunWorkflowRequest {
+  string workflow_id = 1;   // 必填
+  string target      = 2;   // 可选：节点没写目标时用它
+  repeated int32 ports = 3; // 可选
+}
+
+message DryRunWorkflowResponse {
+  // 逐节点痕迹（与真实运行同一形状 + `simulated` 标记）。
+  repeated WorkflowNodeState nodes = 1;
+  // 运行汇总 JSON（与 workflow_runs.output 同形：executed/skipped/failed/outputs/metrics）。
+  string output  = 2;
+  // 整体结论 succeeded / failed。试运行也会失败 —— 图跑不起来 / 表达式判错，
+  // 这正是试运行要提前暴露的。
+  string run_status = 3;
+  string error   = 4;   // 失败时的人话原因
+  Status status  = 5;
+}
+
+// WorkflowNodeState 是一次运行里**某个节点的执行痕迹**。
+//
+// ⚠️ 由核心从 `workflow_runs.node_states` 读出来直接给界面，字段与
+//    `internal/workflow.NodeState` 对齐（那份 JSON 就是这份契约的存储形态）。
+message WorkflowNodeState {
+  string node_id     = 1;
+  string type        = 2;   // 代号（start/end/tool/condition/transform…）
+  string title       = 3;   // 节点显示名（画布上那个）
+  string status      = 4;   // pending/running/succeeded/failed/skipped
+  string started_at  = 5;
+  string finished_at = 6;
+  int64  duration_ms = 7;
+  // 失败时的错误码（WORKFLOW_* ）与人话原因。**两个字段分开**：
+  // 界面按码分类、按 message 显示，断言也按码钉。
+  string error_code  = 8;
+  string error       = 9;
+  // 被跳过的原因（**与 error 分开**：跳过不是失败）
+  string reason      = 10;
+  // 工具节点在任务中心留下的那条任务（"这次运行产生了哪些任务"由它回答）
+  string task_id     = 11;
+  // 节点输出信封（JSON 字符串，形状由节点类型自定）
+  string output      = 12;
+  // 试运行占位标记：**只在 DryRunWorkflow 的响应里出现** —— 工具节点没真跑，
+  // 产出是按登记字段表生成的占位值。界面据此显示「占位」徽标而不是「成功」，
+  // 条件结论也要注明"基于占位产出"。真实运行的痕迹永远是 false。
+  bool simulated     = 13;
+}
+
+// WorkflowRunDetail 是一次运行的详情（执行记录点「详情」看的就是它）。
+message WorkflowRunDetail {
+  repeated WorkflowNodeState nodes = 1;
+  // 运行汇总输出（JSON 字符串）
+  string output = 2;
+  // 运行的失败原因（人话；空 = 没失败）
+  string error  = 3;
+}
+
+message GetWorkflowRunRequest {
+  string id = 1;   // 必填（执行编号）
+}
+
+message GetWorkflowRunResponse {
+  WorkflowRun run            = 1;
+  WorkflowRunDetail detail   = 2;
+  Status status              = 3;
+}
+
+message CancelWorkflowRunRequest {
+  string id = 1;   // 必填（执行编号）
+}
+
+message CancelWorkflowRunResponse {
+  WorkflowRun run = 1;   // 取消后回读的那条（状态 cancelled）
+  Status status   = 2;
+}
+
+// ============================================================================
+// 第三批：能管起来（改名启停 / 删除 / 清理运行记录）
+// ============================================================================
+
+// UpdateWorkflowRequest 改一条工作流的**信息**（不是图）。
+//
+// ⚠️ **没有 `description`**：界面至今没有任何"改描述"的入口，而"空串 = 不改"
+//    的约定会让"把描述清空"变得表达不出来。**不加一个当前说不清语义的字段**——
+//    要加它时得先定"清空"与"不改"怎么分开（例如加一个 field mask）。
+//
+// ⚠️ **没有 `definition`**：改图走 `SaveWorkflow`（它才是带校验与版本并发的那条门）。
+//    两个入口都能改图的话，"保存时挡住坏图"就不成立了。
+message UpdateWorkflowRequest {
+  string id     = 1;   // 必填
+  // 新名字；空 = 不改。
+  // ⚠️ 界面**必须在提交前挡住空名字**（"不能把名字清空"）：空串在这里的约定是
+  //    "这一项不改"，所以一个空名字传上来会被当成"没要改名"而静默不生效 ——
+  //    使用者以为改成功了，名字其实没动。
+  string name   = 2;
+  // 新状态（draft / enabled / disabled 的**落库代号**）；空 = 不改。
+  // ⚠️ 改成 enabled 时核心会要求"图里至少有一个节点" ——
+  //    一条空画布标成"已启用"是在说一件不成立的事（见 server 侧说明）。
+  string status = 3;
+}
+
+message UpdateWorkflowResponse {
+  Workflow workflow = 1;   // 回读一次再返回（给界面的是"真的存下去的那条"）
+  Status status     = 2;
+}
+
+// DeleteWorkflowRequest 删掉一条工作流。
+//
+// ⚠️ **运行记录不跟着删**（裁定 ②B）；要清记录走 `PurgeWorkflowRuns`。
+//    **没有 `purge_runs` 之类的开关**：那等于给"顺手把历史也清了"开一条一按就中的路，
+//    而这两件事该分开问、分开确认（前端也是两个入口、两次确认）。
+message DeleteWorkflowRequest {
+  string id = 1;   // 必填
+}
+
+message DeleteWorkflowResponse {
+  // 被删掉的那条（**删除前的样子**）—— 给界面显示"已删除「X」"，
+  // 也留给审计的 detail 用。删完再回读是没有意义的，所以由核心带回。
+  Workflow workflow = 1;
+  // 这次删除**保留**了多少条运行记录（如实报数，不是"顺带也清了"）。
+  int64 kept_runs   = 2;
+  Status status     = 3;
+}
+
+// PurgeWorkflowRunsRequest 清理**已结束**的运行记录。
+message PurgeWorkflowRunsRequest {
+  // 空 = 清理**全部工作流**的已结束记录；给了就只清这一条的。
+  string workflow_id = 1;
+}
+
+message PurgeWorkflowRunsResponse {
+  // 真删掉了几条。
+  int64 deleted = 1;
+  // 因为**还在跑**而跳过的条数。⚠️ 必须回这个数：只说"删了 N 条"的话，
+  // 使用者看到列表里还剩几条会以为"没清干净 / 清错了"。
+  int64 skipped_running = 2;
+  Status status = 3;
+}
+
+// DraftWorkflowRequest：一句话描述（人话）——"对目标做端口扫描，发现高危就出报告"。
+// AI 层按描述生成一份**可编辑草稿**；只生成，不自动保存、不自动运行。
+message DraftWorkflowRequest {
+  string description = 1;
+}
+
+// DraftWorkflowResponse：生成的草稿。
+//
+// ⚠️ **status 与 report 是两回事**（与试运行同口径——"图会失败不算命令失败"）：
+// status 说链路通不通（AI 没连上 / 没配模型 → 失败）；report 说生成的图过没过
+// 核心校验（ok=true 才建议放进画布；false 时 issues 里是完整问题清单，
+// 界面如实展示，让使用者自己决定要不要改一改再要一版）。
+// attempts = 实际生成了几轮（2 = 第一轮没过校验、把问题喂回去重新生成过一次）。
+message DraftWorkflowResponse {
+  string definition = 1;   // 生成的定义 JSON（画布可直接装）
+  string name        = 2;  // AI 起的工作流名（人话；空 = AI 没起名）
+  string notes       = 3;  // AI 的假设与说明（人话；空 = 没写）
+  int32  attempts    = 4;
+  ValidationReport report = 5;
+  Status status      = 6;
+}
+
+service WorkflowService {
+  // ListWorkflows 列出工作流（关键词 / 状态下推给服务端）。
+  rpc ListWorkflows (ListWorkflowsRequest) returns (ListWorkflowsResponse);
+  // GetWorkflow 读一个工作流的定义。
+  rpc GetWorkflow (GetWorkflowRequest) returns (GetWorkflowResponse);
+  // ListWorkflowNodes 读画布节点。
+  rpc ListWorkflowNodes (ListWorkflowNodesRequest) returns (ListWorkflowNodesResponse);
+  // CreateWorkflow 新建一个空画布（草稿态）。
+  rpc CreateWorkflow (CreateWorkflowRequest) returns (CreateWorkflowResponse);
+  // ValidateWorkflow 保存前预检（与 Save 内部用的是同一份校验本体）。
+  rpc ValidateWorkflow (ValidateWorkflowRequest) returns (ValidateWorkflowResponse);
+  // SaveWorkflow 保存定义（内部**仍会校验一次**；不通过就不落库）。
+  rpc SaveWorkflow (SaveWorkflowRequest) returns (SaveWorkflowResponse);
+  // ListWorkflowRuns 列出执行记录。
+  rpc ListWorkflowRuns (ListWorkflowRunsRequest) returns (ListWorkflowRunsResponse);
+  // RunWorkflow 跑一次（**异步**：立即返回运行记录，进度靠事件与执行记录页看）。
+  rpc RunWorkflow (RunWorkflowRequest) returns (RunWorkflowResponse);
+  // GetWorkflowRun 读一次运行的逐节点明细。
+  rpc GetWorkflowRun (GetWorkflowRunRequest) returns (GetWorkflowRunResponse);
+  // CancelWorkflowRun 取消一次运行（已交给执行器的任务仍会自己跑完，
+  // 可在任务中心单独取消 —— 这句话也出现在前端的提示里）。
+  rpc CancelWorkflowRun (CancelWorkflowRunRequest) returns (CancelWorkflowRunResponse);
+  // DryRunWorkflow 试运行（**同步**、**零副作用**）：开始 / 条件判断 / 数据转换
+  // 照常真算（纯计算，暴露的正是表达式引用对不对），工具节点**不执行** ——
+  // 目标与端口照常渲染，产出由登记字段表生成的占位值顶上（`simulated` 标记）。
+  // **不建任务、不出站、不落运行记录、不发事件** —— 让人在不花钱、不真跑的
+  // 前提下看清"数据传得对不对、条件走哪条路"。
+  rpc DryRunWorkflow (DryRunWorkflowRequest) returns (DryRunWorkflowResponse);
+  // UpdateWorkflow 改名 / 启用停用（**不动 definition 的版本号**，见文件头）。
+  rpc UpdateWorkflow (UpdateWorkflowRequest) returns (UpdateWorkflowResponse);
+  // DeleteWorkflow 删掉工作流（**不连带删运行记录**；有运行还在跑时拒绝）。
+  rpc DeleteWorkflow (DeleteWorkflowRequest) returns (DeleteWorkflowResponse);
+  // PurgeWorkflowRuns 清理已结束的运行记录（在跑的一条都不动）。
+  rpc PurgeWorkflowRuns (PurgeWorkflowRunsRequest) returns (PurgeWorkflowRunsResponse);
+  // DraftWorkflow 一句话生成流程草稿（P2-⑥）：核心把描述与**登记的工具清单**
+  // 交给 AI 层（AIBridge → workflow.draft），AI 按描述生成定义 JSON，
+  // 核心用**与保存同一份校验本体**终检；没过就把问题清单**喂回去重试一次**，
+  // 两轮后如实返回最后一轮的结果与报告。只生成草稿：不落库、不自动保存、
+  // 不自动运行。AI 进程不在 → fail-closed（与向量管理 RPC 同一口径）。
+  rpc DraftWorkflow (DraftWorkflowRequest) returns (DraftWorkflowResponse);
+}

@@ -1,0 +1,317 @@
+// ============================================================================
+// tools.proto —— 工具与集成：内置工具登记 + 外部工具登记
+//
+// ⚠️ 本文件覆盖**两类本质不同**的东西，别混：
+//   · **内置工具**：编译进 Go 核心的静态表，**只读**（ListBuiltinTools）；
+//   · **外部工具**：使用者自行安装、可登记可移除，有写接口（批次 A，2026-09-19）。
+//
+// 外部工具的设计定案（所有者 2026-09-19 P0 确认）：
+//   · 第一批工具：subfinder / httpx / nmap（kind 白名单，新增工具改这里）；
+//   · 平台**不自动下载**任何外部程序：工具由使用者自行安装，平台只做
+//     「能否找到 + 读版本」的检测（DetectExternalTool）；
+//   · 产出与内置工具同一口径：进「发现结果」待人工复核（批次 C 接管道）。
+//   ⚠️ 定案原文还有一条「外部工具任务一律需审批」—— **该机制已于 2026-09-20
+//      随「安全策略」模块整体移除**（见 V6.1 §0.3.0）。现在执行前唯一的校验是
+//      **工具登记校验**（未登记的工具不能建任务、也不能开始执行，fail-closed）。
+//
+// 存储位置：settings 表的 `external_tools` 键（JSON 数组，量级为个位数，
+// 不值得单开一张表）。写路径统一走审计三段式 —— 登记的是**可执行文件
+// 路径**，属于安全敏感配置，改了什么必须留痕。
+// 内置工具**不落库**（它就是代码里的表），所以没有存储位置可言。
+// ============================================================================
+
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// ExternalTool 是一条外部工具登记。
+message ExternalTool {
+  string id = 1;           // 短随机 id（t- 前缀）
+  string name = 2;         // 显示名，如 "nmap"
+  string kind = 3;         // subfinder / httpx / nmap（决定版本探测参数与后续解析器）
+  string command = 4;      // 可执行文件路径，或 PATH 上可解析的命令名
+  bool enabled = 5;        // false = 已禁用（任务创建时拒绝，批次 B 生效）
+  string version = 6;      // 最近一次探测到的版本（空 = 从未探测成功）
+  string detect_state = 7; // ok / not_installed / detect_error（空 = 从未探测）
+  string note = 8;         // 使用者备注
+  string updated_at = 9;   // RFC 3339 UTC（登记 / 最近一次探测的更新时间）
+}
+
+message ListExternalToolsRequest {
+}
+
+message ListExternalToolsResponse {
+  repeated ExternalTool tools = 1;
+  Status status = 2;
+}
+
+// RegisterExternalTool 新增或编辑登记（id 空 = 新增；非空 = 整体替换编辑）。
+message RegisterExternalToolRequest {
+  string id = 1;
+  string name = 2;
+  string kind = 3;
+  string command = 4;
+  string note = 5;
+}
+
+message RegisterExternalToolResponse {
+  ExternalTool tool = 1;
+  Status status = 2;
+}
+
+message RemoveExternalToolRequest {
+  string id = 1;
+}
+
+message RemoveExternalToolResponse {
+  Status status = 2;
+}
+
+message SetExternalToolStateRequest {
+  string id = 1;
+  bool enabled = 2;
+}
+
+message SetExternalToolStateResponse {
+  ExternalTool tool = 1;
+  Status status = 2;
+}
+
+// DetectExternalTool 现场探测一次：找到可执行文件 → 以 kind 对应的版本
+// 参数跑一次进程（15 秒超时、不经过 shell、输出截断），把版本号与状态写回。
+message DetectExternalToolRequest {
+  string id = 1;
+}
+
+message DetectExternalToolResponse {
+  ExternalTool tool = 1;
+  Status status = 2;
+}
+
+// ============================================================================
+// 内置工具（2026-09-20 追加）
+//
+// 与外部工具**本质不同**，别把两者混成一类：
+//   · 内置工具是**编译进 Go 核心的静态表**（`core/internal/tools` 的 registry），
+//     使用者不能增删、不能改路径、也不能"未安装"；
+//   · 因此**没有**版本 / 安装路径 / 启用状态 / 调用次数 / 最近调用这些字段 ——
+//     那些是"装在你机器上的东西"才有的属性。给不出来就不给，**不要编**。
+//   · 它对外**只读**：本组只有一个 ListBuiltinTools，没有写接口。
+//     内置工具能不能被启用/禁用是**未定的产品问题**，在裁定之前不开这个口子。
+//
+// 这里对外暴露的是**登记事实**（平台自带哪些能力、风险多高、是否全端口），
+// 不是"装了没有"。界面上它回答的是"平台内置了什么"，不是"你装了什么"。
+// ============================================================================
+
+// BuiltinTool 是一条内置工具登记。字段与 `tools.Spec` 一一对应。
+message BuiltinTool {
+  string name = 1;          // 落库代号（tasks.tool），如 "内置 portscan"
+  string display_name = 2;  // 界面显示名，如 "端口扫描（内置）"
+  string kind = 3;          // 类别（执行器调度判据）：port_scan / subdomain / ...
+  string risk_level = 4;    // low / high / destructive（设计方案 §6.4.2 的「风险级别」列）
+  bool full_ports = 5;      // true = 扫描 1-65535 全部端口（高风险动作）
+  string description = 6;   // 一句话说明这个能力做什么
+  string impact = 7;        // 它**对目标做什么**（人话，给使用者看清影响面）
+}
+
+message ListBuiltinToolsRequest {
+}
+
+message ListBuiltinToolsResponse {
+  repeated BuiltinTool tools = 1;
+  Status status = 2;
+}
+
+// ============================================================================
+// API Key 与第三方数据源（2026-10-12）
+//
+// ⚠️ 本批是**台账**（登记 / 编辑 / 停用 / 删除 / 总开关），**不做真连网动作**：
+//   · API Key 的「测试连接」、数据源的「立即同步」都留到后续批次 —— 现在没有
+//     真实的外部服务密钥可验，做出来只能靠"故意填错看报错"，等于没验；
+//   · 因此本批**不声明**这些方法：声明了未实现的方法 = 给界面一个假入口
+//     （本项目纪律：留一个点了没反应的入口，比没有这个入口更糟）。
+//
+// 存储位置（照 external_tools 先例 —— 量级为个位数，不单开表）：
+//   · 密钥台账   → settings 表的 `api_keys` 键（JSON 数组）；
+//   · 密钥本体   → `data/runtime/api.keys.json`（0600，与模型配置密钥同一做法，
+//                  见 `ai/core/credentials.py`）。**台账里只存脱敏值**；
+//                  完整密钥永不回传、永不进日志与审计。
+//   · 数据源台账 → settings 表的 `data_sources` 键（JSON 数组）；
+//   · 第三方总开关 → settings 表的 `third_party_enabled` 键。
+//
+// ⚠️ **状态由核心算好**（`status_code`），界面只做"代号 → 中文"的翻译 ——
+//    同一条规则两处实现是本项目复发过的缺陷。取值：
+//   · 密钥：active / expiring / expired / disabled
+//           （按 expires_at 与启用位派生；`expiring` = 距过期不足 14 天）
+//   · 数据源：enabled / disabled（**本批没有同步**，故没有"已同步 / 同步失败"这些态，
+//           也就没有对应的筛选项 —— 摆一个永远筛不出结果的选项是假入口）
+// ============================================================================
+
+// ApiKey 是一条密钥台账记录。**它没有、也永远不会有完整密钥字段**：
+// 完整值只在创建那一刻由界面交给核心，之后只进 `data/runtime/api.keys.json`。
+message ApiKey {
+  string id = 1;          // 短随机 id（k- 前缀）
+  string name = 2;        // 显示名，如 "FOFA 查询密钥"
+  string purpose = 3;     // 用途**代号**（mcp_outbound / datasource / external_tool）
+  string masked = 4;      // 脱敏值，如 "sk-…a1b2"；界面**只**显示这个
+  string status_code = 5; // active / expiring / expired / disabled（核心派生）
+  string expires_at = 6;  // RFC 3339 UTC；空 = 不设过期
+  string created_at = 7;  // RFC 3339 UTC
+  string updated_at = 8;  // RFC 3339 UTC（含最近一次启停）
+  // 启用位。它**是 status_code 的输入之一**（disabled 就是它派生的），
+  // 之所以单独给出来：界面要靠它决定行内菜单显示「停用」还是「启用」——
+  // 从 status_code 反推"是不是因为停用才 disabled"会变成第二份规则。
+  bool enabled = 9;
+}
+
+message ListApiKeysRequest {
+}
+
+message ListApiKeysResponse {
+  repeated ApiKey keys = 1;
+  Status status = 2;
+}
+
+// UpsertApiKey 新增或整体替换编辑（id 空 = 新增）。
+//
+// `secret` 只在**新增时必填**：编辑时留空表示"密钥值不动"（只改名称 / 用途 / 过期），
+// 这样界面就不必、也不能把已有密钥读出来再传回去。
+message UpsertApiKeyRequest {
+  string id = 1;
+  string name = 2;
+  string purpose = 3;
+  string secret = 4;
+  string expires_at = 5;  // RFC 3339；空 = 不设过期
+}
+
+message UpsertApiKeyResponse {
+  ApiKey key = 1;
+  Status status = 2;
+}
+
+message DeleteApiKeyRequest {
+  string id = 1;
+}
+
+message DeleteApiKeyResponse {
+  Status status = 2;
+}
+
+// SetApiKeyState 启用 / 停用（停用不删密钥本体，便于恢复）。
+message SetApiKeyStateRequest {
+  string id = 1;
+  bool enabled = 2;
+}
+
+message SetApiKeyStateResponse {
+  ApiKey key = 1;
+  Status status = 2;
+}
+
+// DataSource 是一条第三方数据源台账记录。
+//
+// ⚠️ 本批**没有同步**：`last_sync` 恒为空（界面显示「从未同步」），
+//    `status_code` 只有 enabled / disabled 两态。
+message DataSource {
+  string id = 1;          // 短随机 id（s- 前缀）
+  string name = 2;        // 显示名，如 "FOFA"
+  string type = 3;        // 类型**代号**（threat / ip / domain / vuln / asset）
+  string vendor = 4;      // 提供方
+  bool enabled = 5;       // false = 已停用
+  string status_code = 6; // enabled / disabled（核心派生）
+  string frequency = 7;   // 同步频率（使用者填的期望值，如 "每天"；本批不执行）
+  string last_sync = 8;   // RFC 3339 UTC；空 = 从未同步
+  string coverage = 9;    // 数据覆盖说明（使用者填）
+  string key_id = 10;     // 关联密钥 id（空 = 未关联）；引用的那条必须存在
+  string updated_at = 11; // RFC 3339 UTC
+}
+
+message ListDataSourcesRequest {
+}
+
+message ListDataSourcesResponse {
+  repeated DataSource sources = 1;
+  Status status = 2;
+}
+
+// UpsertDataSource 新增或整体替换编辑（id 空 = 新增）。
+message UpsertDataSourceRequest {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  string vendor = 4;
+  string frequency = 5;
+  string coverage = 6;
+  string key_id = 7;
+}
+
+message UpsertDataSourceResponse {
+  DataSource source = 1;
+  Status status = 2;
+}
+
+message DeleteDataSourceRequest {
+  string id = 1;
+}
+
+message DeleteDataSourceResponse {
+  Status status = 2;
+}
+
+message SetDataSourceStateRequest {
+  string id = 1;
+  bool enabled = 2;
+}
+
+message SetDataSourceStateResponse {
+  DataSource source = 1;
+  Status status = 2;
+}
+
+// 第三方数据源总开关（设计方案 §6.4.2 硬约束 2：提供"禁止使用第三方 API"总开关）。
+//
+// ⚠️ **本批只落地开关本身**：现在平台还没有任何"调用第三方数据源"的代码路径，
+//    所以"拒绝调用"这一半要等后续批次有调用方时才真正生效。
+//    核心侧已经给出唯一的判据入口（`tools.ThirdPartyEnabled`），后续调用方照它走。
+message GetThirdPartySwitchRequest {
+}
+
+message GetThirdPartySwitchResponse {
+  bool enabled = 1;
+  Status status = 2;
+}
+
+message SetThirdPartySwitchRequest {
+  bool enabled = 1;
+}
+
+message SetThirdPartySwitchResponse {
+  bool enabled = 1;
+  Status status = 2;
+}
+
+service ToolService {
+  rpc ListBuiltinTools (ListBuiltinToolsRequest) returns (ListBuiltinToolsResponse);
+  rpc ListExternalTools (ListExternalToolsRequest) returns (ListExternalToolsResponse);
+  rpc RegisterExternalTool (RegisterExternalToolRequest) returns (RegisterExternalToolResponse);
+  rpc RemoveExternalTool (RemoveExternalToolRequest) returns (RemoveExternalToolResponse);
+  rpc SetExternalToolState (SetExternalToolStateRequest) returns (SetExternalToolStateResponse);
+  rpc DetectExternalTool (DetectExternalToolRequest) returns (DetectExternalToolResponse);
+
+  rpc ListApiKeys (ListApiKeysRequest) returns (ListApiKeysResponse);
+  rpc UpsertApiKey (UpsertApiKeyRequest) returns (UpsertApiKeyResponse);
+  rpc DeleteApiKey (DeleteApiKeyRequest) returns (DeleteApiKeyResponse);
+  rpc SetApiKeyState (SetApiKeyStateRequest) returns (SetApiKeyStateResponse);
+
+  rpc ListDataSources (ListDataSourcesRequest) returns (ListDataSourcesResponse);
+  rpc UpsertDataSource (UpsertDataSourceRequest) returns (UpsertDataSourceResponse);
+  rpc DeleteDataSource (DeleteDataSourceRequest) returns (DeleteDataSourceResponse);
+  rpc SetDataSourceState (SetDataSourceStateRequest) returns (SetDataSourceStateResponse);
+
+  rpc GetThirdPartySwitch (GetThirdPartySwitchRequest) returns (GetThirdPartySwitchResponse);
+  rpc SetThirdPartySwitch (SetThirdPartySwitchRequest) returns (SetThirdPartySwitchResponse);
+}

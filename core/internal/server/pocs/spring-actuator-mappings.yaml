@@ -1,0 +1,19 @@
+# 预置规则 · Spring Boot 未授权：/actuator/mappings 可读
+#
+# 命中判据：状态码 200 **且**响应体含 「contexts」 字段 —— `/mappings` 端点的固定结构（它会列出全部路由，等于给攻击者一张地图）。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-spring-actuator-mappings
+type: declarative-http
+severity: medium
+steps:
+  - name: fetch-actuator-mappings
+    request:
+      method: GET
+      path: "/actuator/mappings"
+    match:
+      - type: status
+        value: 200
+      - type: contains
+        value: '"contexts"'

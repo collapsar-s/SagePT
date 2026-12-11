@@ -1,0 +1,19 @@
+# 预置规则 · Druid 监控台未授权访问
+#
+# 命中判据：状态码 200 **且**页面标题里出现 druid —— Druid 监控台首页的标题固定是这个形状。（只认标题、不认正文，避免「文章里提到 druid」的误报。）
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-druid-console
+type: declarative-http
+severity: medium
+steps:
+  - name: fetch-druid
+    request:
+      method: GET
+      path: "/druid/index.html"
+    match:
+      - type: status
+        value: 200
+      - type: body_regex
+        value: '(?i)<title>[^<]*druid'

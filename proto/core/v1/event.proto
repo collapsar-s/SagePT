@@ -1,0 +1,54 @@
+// ============================================================================
+// core/v1/event.proto · 全局事件订阅
+//
+// 来源：设计方案 V6.2 §8.1 的 EventService 方法表：
+//   SubscribeEvents（stream）（全局事件订阅，一次订阅后所有状态变化由此推送）
+//   GetRecentEvents（补拉断线期间漏掉的事件）
+// 语义来源：§5.12.2 统一事件模型 + 事件合并规则。
+//
+// 为什么要有全局订阅入口（§8.1 的接口归属缺口说明）：
+//   原有的 WatchTasks / WatchWorkflowRun 只覆盖两类事件，覆盖不了审计降级、
+//   代理异常、AI 降级。故新增全局订阅入口，并保留 GetRecentEvents 用于断线补拉。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+message Event {
+  string event_id      = 1;
+  string type          = 2;
+  string source        = 3;  // core / ai / tool / workflow / agent
+  string actor         = 4;  // user / ai-agent / system / mcp-client
+  string project_id    = 5;
+  string task_id       = 6;
+  string timestamp_utc = 7;  // RFC 3339 UTC
+  string payload       = 8;  // JSON
+  // 关键事件（不参与合并、立即推送）：
+  //   task_failed / audit_degraded / mcp_call_rejected
+  // 其余为进度类事件，走 200ms 窗口合并。
+  bool   critical      = 9;
+}
+
+message SubscribeEventsRequest {
+  repeated string types      = 1;  // 空 = 全部
+  string          project_id = 2;  // 空 = 全部项目
+}
+
+message GetRecentEventsRequest {
+  string since_utc = 1;  // 断线前收到的最后一条时间；空 = 最近 100 条
+  int32  limit     = 2;
+}
+
+message GetRecentEventsResponse {
+  repeated Event events = 1;
+  Status         status = 2;
+}
+
+service EventService {
+  rpc SubscribeEvents (SubscribeEventsRequest)  returns (stream Event);
+  rpc GetRecentEvents (GetRecentEventsRequest)  returns (GetRecentEventsResponse);
+}

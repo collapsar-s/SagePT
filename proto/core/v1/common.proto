@@ -1,0 +1,54 @@
+// ============================================================================
+// core/v1/common.proto · 公共类型
+//
+// 来源：设计方案 V6.2 §5.12.1「统一错误模型」、§8.1「GUI ↔ Go Core（gRPC）」。
+// 所有服务名带版本前缀 core.v1.*；所有响应统一携带 Status。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// Status 是所有接口（gRPC 与 stdio JSON-RPC）统一返回的结构化错误/结果。
+// 成功时 code 为空字符串。
+message Status {
+  string code                = 1;   // 机器可读错误码，见下方错误码表
+  string message             = 2;   // 人话说明（可本地化）
+  string category            = 3;   // validation / permission /
+                                    // rate / resource / execution / internal
+  bool   retryable           = 4;   // 是否可重试（供上层自动重试决策）
+  string request_id          = 5;   // 请求追踪
+  string trace_id            = 6;   // 链路追踪
+  map<string, string> details = 7;  // 结构化上下文
+  int64  audit_seq           = 8;   // 关联审计链序号，便于溯源
+}
+
+// 错误码表（设计方案 §5.12.1，逐条照抄，顺序不变）。
+// 这里用注释而非 enum：设计方案把 code 定义为 string，且错误码要能扩展，
+// 一旦做成 enum，新增码就是破坏性变更。
+//
+//   INVALID_ARGUMENT              参数不合法
+//   PERMISSION_DENIED             权限不足
+//   RATE_LIMITED_TASK / RATE_LIMITED_TARGET / RATE_LIMITED_LLM  触发对应层限速
+//   QUEUE_FULL                    任务队列已满
+//   TOOL_UNAVAILABLE              工具不可用 / 未安装
+//   PLUGIN_HASH_MISMATCH          插件哈希校验失败
+//   OUTBOUND_PROXY_UNAVAILABLE    出站代理不可用
+//   AUDIT_DEGRADED                审计链异常降级
+//   VECTOR_BACKEND_UNAVAILABLE    向量库不可用（已降级关键词检索）
+//   EXECUTION_FAILED              执行失败
+//   TASK_CANCELLED / TASK_TIMEOUT 任务取消 / 超时
+//   INTERNAL_ERROR                内部错误
+//   NOT_IMPLEMENTED               能力尚未落地（本仓库新增，用于诚实地报告"还没做"）
+
+// 分页游标。资产量级要求 keyset 游标而非 OFFSET（设计方案 §6.2 大列表性能预算）。
+message PageRequest {
+  int32  page_size = 1;   // 0 表示由服务端取默认值
+  string cursor    = 2;   // 空 = 第一页
+}
+
+message PageResponse {
+  string next_cursor = 1;  // 空 = 没有下一页
+  int64  total       = 2;  // -1 表示未统计（keyset 分页下统计代价高）
+}

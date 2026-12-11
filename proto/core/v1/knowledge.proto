@@ -1,0 +1,561 @@
+// ============================================================================
+// core/v1/knowledge.proto · 知识库（AI 的知识底座，第一批：关键字检索）
+//
+// 来源：设计方案 V6.2 §6.3.2（子模块一：知识库）、§7.3.6 + §7.3.6.1（定稿 DDL，
+//      2026-09-29 补章）、§5.9（溯源）；分批设计清单 V1.0（九条 P0 已确认）。
+//      B2（2026-09-29）：追加 Payload 速查域（§7.3.6.2 数据实测与归一化定稿）。
+//
+// ── 本服务第一批做什么 ─────────────────────────────────────────────────────
+//
+//   文档（MD / TXT / HTML）入库 → 标题感知切片 → trigram 索引 → 关键字搜得到
+//   → 点开看切片原文与出处（§5.9 溯源）→ 删文档连带切片一起消失（同事务）。
+//
+//   ❌ **刻意不声明**（声明了 protoc 会生成"调了必然失败"的桩，等于假入口）：
+//     语义检索（向量路 embedding / HNSW / RRF）—— 第二批，届时加方法即可；
+//     文档更新 —— 重新上传 = 删 + 建，第一批没有"编辑"语义；
+//     批量上传 / 设置页读写 —— 随对应批次。
+//
+// ── 三条硬口径（改任一条都要先改设计）────────────────────────────────────
+//
+//   1) **切片写入全仓只有一条路**（G-9"唯一 WriteChunk"）：文档 + 切片 + FTS
+//      索引在同一事务提交（G-3），删除连带切片同事务（G-5）。半截数据比没有更糟。
+//   2) **AI 不可写知识库**：本服务的写路径只面对界面（审计三段式、Source: "ui"）。
+//      AI / 技能 / 智能体对知识库只有"查和引"——设计 §7 明文，本契约不放任何
+//      供 AI 调用的写方法。
+//   3) **检索分词 = trigram（P0-3 裁定）**：≥3 字符中英文子串可搜、大小写折叠；
+//      <3 字符查询 MATCH 必然空（原理性短板，已实测），核心实现走 LIKE 兜底，
+//      调用方无需感知。
+//
+// ── 与 Payloader 的关系（P-1，2026-09-29 拍板）───────────────────────────
+//
+//   「Payload 速查」页签是"主"（payload_items / tool_commands 两张主表，
+//   0025 已建、本批不落数），知识库是它的"投影"（B3 开通同步后由核心在写入
+//   主表的同一事务里自动汇入，投影走 technique_knowledge / tool_manual 集合）。
+//   本契约第一批**只有人工上传**（collection = user_notes）；投影集合不开放
+//   人工上传（R-2）。
+//
+// ── B3 · 同步链路（2026-09-30，§7.3.6.3 定稿）────────────────────────────
+//
+//   投影开通：主表写入路径（种子 / 导入）在同一事务里把条目投影进
+//   technique_knowledge / tool_manual（source_type=sync，source_id=主表 id）。
+//   检索命中补 source_type / source_id / meta —— 命中项能跳回速查台原条目
+//   （I-9 深链）、出处元数据（R-3）随结果上屏。
+//
+// ── B2 · Payload 速查域（2026-09-29，§7.3.6.2）──────────────────────────
+//
+//   速查台是**只读**的（I-12）：分类树 / 列表 / 详情三类读方法 + 一个导入写方法。
+//   导入 = 整个转换器格式 JSON 一次性交核心（预览 dry_run → 合并 merge / 覆盖
+//   overwrite），按 external_id 幂等；审计三段式。
+//   ⚠️ **L-1 只复制不执行**：本契约没有"执行"语义，将来也不在这里加
+//   （执行走"建任务 → 执行器"另批）。
+//   ⚠️ **L-3 变量值不落库**：命令文本只有 {{目标}} 占位符与样例值；用户填的
+//   目标值只在界面内存 —— 契约里没有"提交变量值"的方法，将来也不加。
+//   ⚠️ **L-2 同名不同物**：tool_commands 的"工具命令"是用法说明书，与
+//   「工具与集成」的已登记工具互不写入；本契约不提供两者之间的任何转换。
+// ============================================================================
+
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// KnowledgeDoc 是一份已入库的文档（含它被切成了几片）。
+message KnowledgeDoc {
+  string id          = 1;
+  // 集合代号：第一批恒为 user_notes（"我的资料"）；中文名由界面翻译。
+  string collection  = 2;
+  // 来源种类：file（人工上传）/ sync（Payloader 投影，B3 起）。
+  string source_type = 3;
+  // 投影指向的主表记录 id；人工上传为空。
+  string source_id   = 4;
+  string title       = 5;
+  string content_hash = 6;
+  int64  chunk_count = 7;
+  // ★ R-1：元数据 JSON（format / 标签 / 平台 / 难度 / source / license 等）。
+  string meta        = 8;
+  // 第一批恒为 pending：向量索引未启用（第二批），界面如实显示、不冒充"已索引"。
+  string vector_status = 9;
+  string tokenizer_version = 10;
+  string updated_at  = 11;
+}
+
+// KnowledgeChunk 是一份切片原文（溯源"点开看原文"的展示单位）。
+message KnowledgeChunk {
+  string id          = 1; // {collection}:{doc_id}:{chunk_index}
+  int64  chunk_index = 2;
+  string text        = 3;
+  // token 为估算值（CJK 1 字 1 token，ASCII 约 4 字符 1 token）。
+  int64  token_count = 4;
+}
+
+// KnowledgeHit 是一次检索命中：切片原文 + 它出自哪份文档（§5.9 溯源最小集）。
+message KnowledgeHit {
+  string chunk_id    = 1;
+  string doc_id      = 2;
+  string doc_title   = 3;
+  string collection  = 4;
+  string chunk_index = 5;
+  string text        = 6;
+  // 相关度：trigram 路 = bm25 分（越小越相关）；<3 字符短查询走 LIKE 兜底路，
+  // 恒为 0 —— 界面不要拿它当百分比展示（它不是分数，是排序依据）。
+  double rank        = 7;
+  // ── B3 投影溯源面 ──
+  // file（人工上传）/ sync（速查台投影）。
+  string source_type = 8;
+  // 投影 = 主表条目 id（payload_items / tool_commands）；界面据此跳回速查台（I-9）。
+  string source_id   = 9;
+  // JSON 元数据（R-1/R-3：kind/category/platform/source/license/upstream_url 等）。
+  string meta        = 10;
+}
+
+message ListKnowledgeDocsRequest {
+  PageRequest page = 1;
+  // 匹配文档标题。
+  string keyword   = 2;
+  // 按 meta.format 过滤（md / txt / html）；空 = 全部。
+  string file_type = 3;
+}
+
+message ListKnowledgeDocsResponse {
+  Status status = 1;
+  repeated KnowledgeDoc docs = 2;
+  PageResponse page = 3;
+}
+
+message GetKnowledgeDocRequest {
+  string id = 1;
+}
+
+message GetKnowledgeDocResponse {
+  Status status = 1;
+  KnowledgeDoc doc = 2;
+  // 全部切片（按序）—— 溯源详情页的正文。
+  repeated KnowledgeChunk chunks = 3;
+}
+
+message UpsertKnowledgeDocRequest {
+  // ⚠️ 这里没有 id：第一批不支持更新，重新上传 = 删 + 建（两条路各自审计）。
+  // 文档标题（人话，界面默认取文件名）。
+  string title  = 1;
+  // 格式代号：md / txt / html（其它格式第二批才收，界面要如实说"暂不支持"）。
+  string file_type = 2;
+  // 原文全文（文本类）。上限 8MB —— gRPC 单消息 16MB 的一半留余量；
+  // 设计 §6.3.2 的 100MB 单文件上限针对 PDF/Word 二进制批（含受限子进程沙箱）。
+  string content = 3;
+  // 归属项目；空 = 全局知识。
+  string project_id = 4;
+}
+
+message UpsertKnowledgeDocResponse {
+  Status status = 1;
+  // 回读一次再返回（**真的存下去的那条**，含核心算出的 chunk_count）。
+  KnowledgeDoc doc = 2;
+}
+
+message DeleteKnowledgeDocRequest {
+  string id = 1;
+}
+
+message DeleteKnowledgeDocResponse {
+  Status status = 1;
+  // 删掉的那份标题与切片数（删除前快照）—— 界面要能如实报告"删了什么"。
+  string title = 2;
+  int64  chunk_count = 3;
+}
+
+// ============================================================================
+// B2 · Payload 速查域（§7.3.6.2 数据实测与归一化定稿）
+// ============================================================================
+
+// 速查台 kind 代号：payload（Payload 子页签）/ tool（工具命令子页签）。
+// 中文名由界面翻译；核心只认代号。
+
+message PayloadCategoryCount {
+  string category    = 1; // 顶级分类（zh 原文）
+  // 子分类（payload 才有，extra JSON 里来）；工具类恒为空。
+  string subcategory = 2;
+  int64  count       = 3;
+}
+
+message ListPayloadCategoriesRequest {
+  string kind = 1; // payload / tool
+}
+
+message ListPayloadCategoriesResponse {
+  Status status = 1;
+  repeated PayloadCategoryCount categories = 2;
+}
+
+// PayloadItem 是列表/搜索结果的一行 —— **不含正文**（详情另取，列表不背内容）。
+message PayloadItem {
+  string id          = 1;
+  string external_id = 2;
+  string title       = 3;
+  string category    = 4;
+  string subcategory = 5;
+  // JSON 数组（标签原文透传）。
+  string tags        = 6;
+  // all / windows / linux / 逗号组合；空 = 数据源没给，界面如实不显示徽标。
+  string platform    = 7;
+  string difficulty  = 8;
+  int64  waf_count   = 9;  // WAF 变体数（payload）
+  int64  cmd_count   = 10; // 命令条数（tool）
+  // pending / synced / failed。B2 恒为 pending；B3 起是真状态
+  // （种子/导入即同事务同步，对账兜底补齐——§7.3.6.3）。
+  string sync_status = 11;
+  string updated_at  = 12;
+}
+
+message ListPayloadItemsRequest {
+  string kind        = 1; // payload / tool
+  string category    = 2; // 空 = 全部
+  string subcategory = 3; // 仅 payload 有意义；空 = 全部
+  // 关键字（I-2）：匹配标题 + 标签 + 命令正文（payload）／工具名 + 命令（tool）。
+  string keyword     = 4;
+  int32  limit       = 5; // 0 = 核心 default 500
+}
+
+message ListPayloadItemsResponse {
+  Status status = 1;
+  repeated PayloadItem items = 2;
+}
+
+// WAF 变体（同一命令的绕过写法，只留主表、不进投影——§3.1）。
+message PayloadWafVariant {
+  string title       = 1;
+  string command     = 2; // 可能含 {{目标}} 占位符
+  string description = 3;
+  string platform    = 4;
+}
+
+// PayloadDetail 是载荷全量（详情页取数）。
+message PayloadDetail {
+  string id          = 1;
+  string external_id = 2;
+  string title       = 3;
+  string category    = 4;
+  string subcategory = 5;
+  string tags        = 6;  // JSON 数组
+  string platform    = 7;
+  string difficulty  = 8;
+  // 普通模式正文：执行步骤标题+命令（含 {{目标}} 占位符——替换在界面侧做，
+  // 变量值绝不回传核心，L-3）。
+  string content     = 9;
+  repeated PayloadWafVariant waf_variants = 10;
+  // JSON：执行步骤（含语法解析）/ 攻击链 / 教程 / 防御 / OPSEC /
+  // 前置条件 / 出处（source/license/upstream_url，R-3）/ default_target。
+  string extra       = 11;
+  string origin      = 12; // import / preset
+  string sync_status = 13;
+  string kb_doc_id   = 14; // 投影文档 id；空 = 未同步（B3 起在写入事务里回填）
+  string updated_at  = 15;
+}
+
+// ToolCommandDetail 是工具命令全量（详情页取数）。
+message ToolCommandDetail {
+  string id          = 1;
+  string external_id = 2;
+  string tool_name   = 3;
+  string category    = 4;
+  string platform    = 5;
+  string install     = 6;  // 安装命令；空 = 数据源没给
+  // JSON 数组：[{title, command, description, platform, breakdown}]。
+  // ⚠️ L-2：这是"用法说明书"，不是「工具与集成」的登记工具。
+  string commands    = 7;
+  string refs        = 8;  // JSON：参考链接（含上游 URL 与出处，R-3）
+  string extra       = 9;  // JSON：description / source / license / upstream_url
+  string origin      = 10;
+  // pending / synced / failed（B3 起是真状态：种子/导入即同步，对账兜底）。
+  string sync_status = 11;
+  // 投影文档 id；空 = 未同步（G-7 双向可查的另一半，与 PayloadDetail 对齐）。
+  string kb_doc_id   = 12;
+  string updated_at  = 13;
+}
+
+message GetPayloadDetailRequest {
+  string kind = 1; // payload / tool
+  string id   = 2;
+}
+
+message GetPayloadDetailResponse {
+  Status status = 1;
+  // 按 kind 二选一（另一个必为空——不返回空壳对象冒充数据）。
+  PayloadDetail payload = 2;
+  ToolCommandDetail tool = 3;
+}
+
+message ImportPayloadDataRequest {
+  // true = 预览：解析、校验、数数，不写一行。
+  bool   dry_run = 1;
+  // merge = 已存在（按 external_id）跳过；overwrite = 已存在整条替换。
+  string mode    = 2;
+  // 导入 JSON 全文（转换器输出格式：{meta, payloads[], tools[]}；
+  // meta 必须带 source / license —— R-3 出处随数据入库）。
+  // 上限沿用 16MB 通道（全量 JSON 约 6MB，单发可过）。
+  bytes  data    = 3;
+}
+
+// ⑧ 导入预检的单条坏数据：不进库、不连累好条目，点名+人话原因如实上报。
+message ImportBadItem {
+  // "payload" / "tool"
+  string kind = 1;
+  // 条目名（载荷标题 / 工具名）；名字本身就是坏因（如空标题）时留空，不编。
+  string name = 2;
+  // 人话原因（即存储层校验原话，与落库校验同源）。
+  string reason = 3;
+}
+
+message ImportPayloadDataResponse {
+  Status status = 1;
+  bool   dry_run = 2;
+  int64  payloads_total = 3;
+  int64  tools_total = 4;
+  // merge 下 = 新写条数；overwrite 下 = 新写 + 覆盖条数。
+  int64  payloads_written = 5;
+  int64  tools_written = 6;
+  int64  payloads_skipped = 7;
+  int64  tools_skipped = 8;
+  // ⑧ 导入预检：坏条目跳过（written/skipped 里都不含它们）；
+  // 好条目仍在同一事务里"要么全进、要么全不进"。
+  int64  bad_payloads = 9;
+  int64  bad_tools = 10;
+  repeated ImportBadItem bad_items = 11;
+}
+
+message SearchKnowledgeRequest {
+  // 关键字（≥1 字符）。≥3 字符走 trigram；<3 字符核心走 LIKE 兜底。
+  string keyword = 1;
+  // 返回条数上限；0 = 核心默认 5，上限 50。
+  int32 top_k = 2;
+}
+
+message SearchKnowledgeResponse {
+  Status status = 1;
+  repeated KnowledgeHit hits = 2;
+}
+
+// HybridSearchKnowledge（2026-10-03 向量批批次④，所有者拍板「默认融合」）：
+// 关键词（trigram/BM25）+ 语义（bge-m3 向量）RRF 融合检索。
+// 语义路由 AI 进程独占的向量库承担（ChromaDB，Go 不碰）；
+// 语义路不可用（AI 进程不在 / 模型未就绪 / 指纹不符）时**自动降级**为纯
+// 关键词并如实标记（D-27 第②道），界面据此显示提示，绝不静默混用坐标系。
+message HybridSearchRequest {
+  // 查询串：一句话或关键词均可 —— 检索实现按查询形态动态调权（C-20）。
+  string query = 1;
+  // 每页条数（2026-10-04 分页批：top_k 从"一次取几条"改为"每页几条"）；
+  // 0 = 核心默认 5，上限 50。取哪一页由 offset 决定。
+  int32 top_k = 2;
+  // 页偏移 =（页码-1)×每页条数；0 = 第一页。命中总数在响应 total_hits。
+  int64 offset = 3;
+}
+
+message HybridSearchResponse {
+  Status status = 1;
+  // 已按融合相关度排好序；rank = RRF 融合分（**越大越相关**，与 SearchKnowledge
+  // 的 bm25 方向相反 —— 界面只用顺序、不要拿 rank 做展示）。
+  repeated KnowledgeHit hits = 2;
+  // 语义路是否真的参与了本结果。false = 降级纯关键词。
+  bool   semantic_used = 3;
+  // semantic_used=false 时的原因（人话，供界面提示与日志）；true 时为空。
+  string semantic_note = 4;
+  // 命中总数（两路候选池内融合去重条数 =「相关候选总数」；降级纯关键词时 =
+  // 关键词命中总数）。界面拿它算页数。候选池窗口有上限（数值由 AI 侧
+  // ai/rag/search.py 的 BM25_POOL / SEMANTIC_POOL 决定，2026-10-05 收紧为
+  // 120 / 60 且语义路按库规模自适应）—— 超过窗口按上限如实报，不虚报也不猜。
+  int64 total_hits = 5;
+}
+
+// ── 向量批批次⑤ · 索引管理（2026-10-03）──────────────────────────────────
+// 设置页的「重建索引 / 强制重建 / 对账 / 健康度 / 手动放置模型」走这几条。
+// ⚠️ 它们动的是**向量状态表与向量库**（vector_status / vector_collections /
+//    ChromaDB），**不是知识库内容** —— AI 对知识库内容只读的裁定不变；
+//    向量库仍由 Python 进程独占，核心只做转发（deps.AIBridge.Request）。
+
+// RebuildVectorIndex 触发一轮建索引（**异步**：立即回执，进度经
+// knowledge.vector_report 上报核心，界面从健康度面板看真实进度）。
+message RebuildVectorIndexRequest {
+  // true = 换模型后的强制全量重建：先 ResetVectorStates（全库打回 pending）
+  // + DeleteVectorCollectionInfo（撤销旧模型指纹登记）+ AI 侧清空向量库
+  // （store.reset_collection），再重跑。D-17「换模型强制重建」的唯一入口。
+  bool fresh = 1;
+}
+
+message RebuildVectorIndexResponse {
+  Status status = 1;
+  // 是否真的触发了一轮（已在跑 / AI 进程不可用 = false，detail 说原因）。
+  bool   started = 2;
+  string detail  = 3; // 人话回执，界面直接显示
+}
+
+// ReconcileVectorIndex 手动对账：清掉向量库里「文档已不存在」的残留向量
+// （孤儿向量）。**未完成项受保护** —— 正在算的绝不碰。
+message ReconcileVectorIndexRequest {}
+
+message ReconcileVectorIndexResponse {
+  Status status = 1;
+  int64  removed = 2; // 清掉的孤儿向量条数
+  string detail  = 3;
+}
+
+// GetVectorIndexStatus 索引健康度（设置页常驻面板的数据源）。
+message GetVectorIndexStatusRequest {
+  // true = 让 AI 侧做一次**完整** sha256 校验（手动放置模型后的即时体检）。
+  // false = 只做存在性 / 大小检查（页面刷新用，不做 570MB 的逐字节读）。
+  bool deep = 1;
+}
+
+message GetVectorIndexStatusResponse {
+  Status status = 1;
+  // ── 登记面（vector_collections 那行）：索引是用哪个模型建的 ──
+  bool   registered        = 2; // false = 还没建过索引（如实，不冒充）
+  string registered_model  = 3;
+  int64  registered_dim    = 4;
+  int64  registered_docs   = 5;
+  int64  registered_chunks = 6;
+  string registered_at     = 7;
+  // ── 本地面（问 AI 专线 vector.status）：本机模型现在能不能用 ──
+  bool   model_available = 8;
+  // ready / missing / invalid（missing = 没下载；invalid = 文件坏 / 被掉包）。
+  string model_state = 9;
+  string local_model = 10;
+  int64  local_dim   = 11;
+  string model_note  = 12; // 不可用时的人话原因（校验失败清单 / 下载失败原因）
+  // D-27 第④道判据：登记与本地都在且 model / dim 一致 = true；否则界面常驻标红。
+  bool   consistent = 13;
+  // ── 文档向量状态分布（健康度面板）──
+  int64  docs_total       = 14;
+  int64  docs_pending     = 15;
+  int64  docs_in_progress = 16;
+  int64  docs_done        = 17;
+  int64  docs_failed      = 18;
+  // 最近一次自动下载以失败告终（原因在 model_note 里）—— 界面据此弹窗告知
+  // （验收②的 UI 半边：假模型文件 / 下载失败都要让人当场知道）。
+  bool   download_failed  = 19;
+  // 模型**此刻正在后台下载**（2026-10-04 改自动为手动：下载只由人点了才开始，
+  // 这个标记让设置页把按钮变成"正在下载…"，防止重复触发）。
+  bool   model_downloading = 20;
+  // 模型来源的公开仓库网页（AI 报，下载告知窗展示"从哪下"；AI 不在时为空，
+  // 界面退回模糊说法，不显示空白）。
+  string model_repo_url = 21;
+  // 本机模型安装目录的绝对路径（AI 报，下载告知窗展示"装在哪"；AI 不在时为空）。
+  string model_dir = 22;
+  // ── 下载进度（2026-10-04 所有者裁定「要进度条」）──
+  // AI 报的**字节事实**（已落盘多少 / 一共多少），界面据此画进度条与百分比。
+  // ⚠️ 只报事实、不报百分比：比例是显示层的事，避免两处各算一份"多少算 100%"。
+  // 不在下载 / AI 不在 / 旧 AI 时两者都为 0 —— 界面据此**退回只显示"正在下载…"**，
+  // 绝不自己编一个百分比（"不知道"不许冒充"0%"或"99%"）。
+  // ⚠️ 已落盘字节包含**半截文件**：下载库把正在下的文件写在模型目录下的
+  //    `.cache/huggingface/download/*.incomplete`，下完才挪到正式位置 ——
+  //    不数这一块就只有"0 → 97 → 100"三跳，不是连续进度。
+  int64 model_download_done_bytes  = 23;
+  // 一共要下多少（= 内置模型指纹清单的字节和，确定性、不依赖网络）。
+  int64 model_download_total_bytes = 24;
+  // 模型下载**已经多久没有新字节**（秒；0 = 刚开始、或一直在动）。
+  // 界面据此在长时间没进展时直说"没有新进展" —— 进度条停住时，人分不清是
+  // "网慢"还是"卡死了"。⚠️ 只在下载中才有意义；不在下载时为 0。
+  int64 model_download_stalled_seconds = 25;
+  // ── 建索引进度（2026-10-05 所有者裁定「重建索引也要进度条」）──
+  // AI 报的**事实**（这一轮在不在算 / 共几篇 / 已算几篇 / 静默多久），界面据此
+  // 画进度条与百分比。⚠️ 与下载那条同口径：**只报事实、不报百分比** ——
+  // 比例是显示层的事，两处各算一份"多少算 100%"就是两个真相源。
+  // ⚠️ 「本轮」不是「全库」：`docs_done/docs_total` 是全库分布，增量重建时
+  //    会一上来就快满（42 篇里 39 篇早就好了）—— 进度条必须用**本轮**的数。
+  // AI 不在 / 旧 AI / 没在算时：running=false、其余为 0，界面据此**整块不显示**。
+  bool   index_running = 26;
+  // 本轮要处理几篇（= 开跑时问核心要到的待处理清单长度，确定性）。
+  int64  index_run_total = 27;
+  // 本轮已经处理完几篇（成功 + 失败都算"处理过"—— 卡在失败的那篇不该让进度永远差一格）。
+  int64  index_run_done = 28;
+  // 建索引**已经多久没有新进展**（秒；0 = 刚开始、或一直在动）。
+  // 界面据此在长时间没进展时直说"没有新进展" —— 进度条停住时，人分不清是
+  // "这一篇特别大"还是"卡死了"。⚠️ 只在 running 时才有意义。
+  int64  index_stalled_seconds = 29;
+  // 本轮**正在处理**的文档标题（人话，界面直接显示 —— 42 篇这个量级，
+  // 看到"正在处理哪一篇"比百分比更让人踏实）。不在算 / 拿不到标题时为空。
+  string index_current_title = 30;
+}
+
+// DownloadVectorModel 手动下载语义模型（2026-10-04 所有者裁定：启动**绝不自动
+// 出网**，弹窗告知 + 人点了才开始）。**异步**：立即回执，下载在 AI 进程后台
+// 线程跑；结论（成功 / 失败+原因）经 vector.status 与出网台账如实呈现，
+// 成功后自动开始建索引（无需再手动触发）。
+message DownloadVectorModelRequest {}
+
+message DownloadVectorModelResponse {
+  Status status = 1;
+  // 是否真的开始了后台下载（AI 不在 / 已在下载中 / 已就绪无需下载 = false）。
+  bool   started = 2;
+  string detail  = 3; // 人话回执，界面直接显示
+}
+
+// DeleteVectorModel 删除本机语义模型（2026-10-04 所有者拍板：补上「能进也能出」）。
+// **破坏性动作**：模型文件与向量库内容一并删除（界面二次确认 + 审计留底）。
+// 顺序 = AI 先删（模型目录 + 向量集合），成功后核心才重置状态表 / 撤销登记
+// ——反过来就是「重置了没人重算」的半截态（RebuildVectorIndex 同款教训）。
+message DeleteVectorModelRequest {}
+
+message DeleteVectorModelResponse {
+  Status status = 1;
+  // 模型与向量已删除且核心状态已收尾 = true；拒绝 / AI 不在 / 删除失败 = false。
+  bool   deleted = 2;
+  string detail  = 3;
+}
+
+// PlaceVectorModel 离线手动放置模型（内网兜底）：把 source_dir 下的模型文件
+// 拷进本机模型目录，走**同一套 sha256 安检**（download.verify_local），
+// 通过后写 fingerprint.json 并触发建索引。
+message PlaceVectorModelRequest {
+  // 用户选的源目录（本机路径）。模型目录由 AI 进程独占，拷贝也在 AI 侧做。
+  string source_dir = 1;
+}
+
+message PlaceVectorModelResponse {
+  Status status = 1;
+  bool   ok     = 2; // 通过安检并已就位 = true
+  // ok=false 时的原因清单（缺失 / 大小不符 / sha256 不符），原样上屏，不许吞。
+  repeated string problems = 3;
+  string detail = 4;
+}
+
+service KnowledgeService {
+  // ListKnowledgeDocs 列文档（updated_at 倒序；keyword 匹配标题）。
+  rpc ListKnowledgeDocs (ListKnowledgeDocsRequest) returns (ListKnowledgeDocsResponse);
+  // GetKnowledgeDoc 读单份文档与全部切片（不存在报 NOT_FOUND，不返回空壳）。
+  rpc GetKnowledgeDoc (GetKnowledgeDocRequest) returns (GetKnowledgeDocResponse);
+  // UpsertKnowledgeDoc 上传入库（写路径：审计三段式；文档+切片+FTS 同事务）。
+  rpc UpsertKnowledgeDoc (UpsertKnowledgeDocRequest) returns (UpsertKnowledgeDocResponse);
+  // DeleteKnowledgeDoc 删除（写路径：审计三段式；同事务连带切片，留删除前快照）。
+  rpc DeleteKnowledgeDoc (DeleteKnowledgeDocRequest) returns (DeleteKnowledgeDocResponse);
+  // SearchKnowledge 关键字检索（每条命中带出处，§5.9）。
+  rpc SearchKnowledge (SearchKnowledgeRequest) returns (SearchKnowledgeResponse);
+  // HybridSearchKnowledge 混合检索（关键词+语义 RRF 融合，默认融合；
+  // 语义路不可用时自动降级纯关键词并标记 semantic_used=false，D-27 第②道）。
+  rpc HybridSearchKnowledge (HybridSearchRequest) returns (HybridSearchResponse);
+  // ── 向量批批次⑤ · 索引管理（触发/查询；写的是向量状态表，不是知识库内容）──
+  // RebuildVectorIndex 触发一轮建索引（fresh=true 走 D-17 强制全量重建；异步回执）。
+  rpc RebuildVectorIndex (RebuildVectorIndexRequest) returns (RebuildVectorIndexResponse);
+  // ReconcileVectorIndex 手动对账（清孤儿向量；未完成项受保护）。
+  rpc ReconcileVectorIndex (ReconcileVectorIndexRequest) returns (ReconcileVectorIndexResponse);
+  // GetVectorIndexStatus 索引健康度（设置页常驻面板；deep=true 做完整 sha256 校验）。
+  rpc GetVectorIndexStatus (GetVectorIndexStatusRequest) returns (GetVectorIndexStatusResponse);
+  // PlaceVectorModel 离线手动放置模型（同一套 sha256 安检；模型目录由 AI 独占）。
+  rpc PlaceVectorModel (PlaceVectorModelRequest) returns (PlaceVectorModelResponse);
+  // DownloadVectorModel 手动下载语义模型（弹窗/设置页按钮触发；异步回执；
+  // 2026-10-04 起**没有自动下载** —— 启动绝不出网，下载必须人点了才发生）。
+  rpc DownloadVectorModel (DownloadVectorModelRequest) returns (DownloadVectorModelResponse);
+  // DeleteVectorModel 删除本机语义模型（破坏性：模型+向量一并删，二次确认+审计；
+  // AI 先删文件、核心后收尾状态，fail-closed：AI 不在/在飞时拒绝）。
+  rpc DeleteVectorModel (DeleteVectorModelRequest) returns (DeleteVectorModelResponse);
+  // ── B2 · Payload 速查域（只读三读一写；导入写路径走审计三段式）────────
+  // ListPayloadCategories 分类树带条数（I-3）。
+  rpc ListPayloadCategories (ListPayloadCategoriesRequest) returns (ListPayloadCategoriesResponse);
+  // ListPayloadItems 列表 + 关键字过滤（I-2/I-3 同一条取数路径）。
+  rpc ListPayloadItems (ListPayloadItemsRequest) returns (ListPayloadItemsResponse);
+  // GetPayloadDetail 详情（按 kind 二选一，不存在报 NOT_FOUND）。
+  rpc GetPayloadDetail (GetPayloadDetailRequest) returns (GetPayloadDetailResponse);
+  // ImportPayloadData 导入（写路径：审计三段式；dry_run 预览；merge/overwrite 幂等）。
+  rpc ImportPayloadData (ImportPayloadDataRequest) returns (ImportPayloadDataResponse);
+}

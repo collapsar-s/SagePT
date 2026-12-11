@@ -1,0 +1,85 @@
+// ============================================================================
+// core/v1/audit.proto · 审计链读取
+//
+// 来源：设计方案 V6.2 §8.1「AuditService」、§5.4「审计链」、§5.4.4「三段式」。
+//
+// 为什么读接口单独成服务：审计链住在**独立的 audit.db**（§7.1 三库一目录），
+// 它的写入是严格串行的单写者，读取却是"按项目翻账"这种完全不同的访问模式。
+// 挂在任何业务服务下都会让"审计库坏了"与"业务库坏了"这两件事在接口上混淆。
+//
+// 本批次只落地 QueryAuditLog。设计方案 §8.1 另列了 VerifyChain / ExportChain：
+//   · VerifyChain —— 界面暂用 SystemService.HealthCheck 的 audit_chain_state 显示链状态；
+//   · ExportChain —— 待报告批次。
+// 这两条**刻意不在本文件声明**：声明了 protoc 就会生成"调了必然失败"的桩，
+// 等于给界面一个假入口。落地时再加，加方法是非破坏性变更。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// AuditRecord 是审计链上**一次业务操作**的读取投影。
+//
+// ⚠️ 这里不含链机制自身的记录 —— `audit_committed` / `audit_aborted` /
+// `clock_skew_detected` 由服务端过滤掉，理由见 QueryAuditLog 的注释。
+// 原始链（含机制记录）仍可完整读出：`sageptctl audit verify` 与将来的 ExportChain。
+//
+// 不含 prev_hash / record_hash：这两个字段是链的内部结构，只在完整性校验时有意义
+// （§5.4.5）。把它们放进读取投影，会诱使界面自己去"校验"链 —— 那是校验器的活。
+message AuditRecord {
+  int64  seq          = 1;   // 链上序号，单调递增；界面用它做"越靠上越新"的排序依据
+  string event_type   = 2;   // 核心写入的原样字符串（含 `_intent` 后缀，见 §5.4.4 第 ① 步）
+  string actor        = 3;   // user / ai-agent / system / mcp-client
+  string source       = 4;   // ui / ai / mcp / workflow / scheduler / core
+  string project_id   = 5;   // 空 = 这条记录不归属任何项目（如时钟跳变）
+  string target       = 6;   // 操作对象（域名 / IP / 工具名…），空 = 该操作无目标
+  string detail       = 7;   // JSON 详情，原样透出，界面不解析
+  string ts_utc       = 8;   // RFC 3339 UTC，仅用于显示
+  string status       = 9;   // intent / committed / aborted（三段式的最终状态）
+  string business_ref = 10;  // 关联业务主键（如 task_id），空 = 无
+}
+
+message QueryAuditLogRequest {
+  // 按项目过滤。空串 = 不按项目过滤（全部项目的记录 —— 系统设置 → 日志
+  // 的全局检索就走这条路，设计方案 D-23 / C-14 把审计入口定在那里）。
+  string project_id = 1;
+  // 分页。审计记录量大，沿用资产/变化记录的 keyset 游标约定（§6.2 大列表性能预算）。
+  PageRequest page = 2;
+  // 按操作者过滤（`audit_log.actor`）。空串 = 不过滤。
+  // 取值（`audit.Actor*` 常量）：`user`（人在界面上做的）、
+  // `ai-agent`（AI 进程经专线发起的，2026-09-26 起 `tool.invoke` 建任务即产生）、
+  // `system`（核心自己记的，如 `audit_degraded`）、`mcp-client`（表结构预留，
+  // MCP 双向落地前不会有记录）。
+  string actor = 3;
+  // 按事件类型过滤。取值是**核心写进审计库的原样字符串**（带 `_intent` 后缀），
+  // 与事件总线的 `event_type` 是两套词汇表 —— 界面下拉里的显示名走
+  // `mapping.AUDIT_EVENT_NAME`，透传的仍是原样字符串。空串 = 不过滤。
+  string event_type = 4;
+}
+
+message QueryAuditLogResponse {
+  Status status = 1;
+  repeated AuditRecord records = 2;   // 按 seq **倒序**（最新在前）
+  PageResponse page = 3;
+}
+
+// AuditService 是审计链的唯一读取入口（写入不对外：唯一写者是核心自己）。
+service AuditService {
+  // QueryAuditLog 翻审计账，可按 项目 / 操作者 / 事件类型 三者**任意组合**过滤，
+  // 按 seq 倒序（最新在前）返回。
+  //
+  // 三个过滤条件都是"空串 = 不过滤"，所以同一个方法同时服务两种用法：
+  //   · 项目详情「操作记录」—— 只给 project_id；
+  //   · 系统设置 → 日志 的全局检索（D-23 / C-14）—— 三个都可给、也可都不给。
+  // 不做成两个方法：查询计划完全一样，多一个方法就多一份要同步的语义。
+  //
+  // **过滤掉链机制记录**（`audit_committed` / `audit_aborted` / `clock_skew_detected`）：
+  // 按 §5.4.4，三段式第 ③ 步在把 intent 更新为 committed 之外，还会
+  // "追加一条 audit_committed 事件形成二级链"—— 那条记录是链的内部结构、不是一次操作。
+  // 不过滤的话，每次操作在界面上会显示成两行（一次操作 + 一条 `audit_committed`）。
+  // intent 那条记录**本身**已被原地更新为最终状态，所以过滤后信息一条不少。
+  rpc QueryAuditLog (QueryAuditLogRequest) returns (QueryAuditLogResponse);
+}

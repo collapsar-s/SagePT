@@ -1,0 +1,20 @@
+NotoSansSC-Regular.ttf / NotoSansSC-Bold.ttf
+============================================
+
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This Font Software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font
+License for the specific language, permissions and limitations governing your
+use of this Font Software.
+
+http://scripts.sil.org/OFL
+
+随程序分发说明（README「第三方素材与许可」同口径）：这两个字体文件以
+go:embed 嵌入核心二进制，用于报告 PDF 的中文字体嵌入（设计方案 V6.2 D-08、
+风险 G6）。OFL 1.1 允许随软件捆绑再分发；按其条款，本文件与字体一并随仓
+库提供。字体经子集化后写入生成的 PDF 文件（只带实际用到的字形）。
+
+注：Noto Sans CJK 与 Source Han Sans（思源黑体）是 Adobe 与 Google 合作
+的同源设计，字体 name 表保留 Adobe 版权声明（如上，从字体文件原样提取）。

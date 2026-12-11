@@ -1,0 +1,19 @@
+# 预置规则 · Tomcat 管理台未授权访问（/manager/html）
+#
+# 命中判据：状态码 200 **且**响应体含 `Tomcat Web Application Manager` —— 管理台页面标题。需要认证时会返回 401，**不命中**（要抓的正是「不需要认证就能看」这种）。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-tomcat-manager
+type: declarative-http
+severity: medium
+steps:
+  - name: fetch-tomcat-manager
+    request:
+      method: GET
+      path: "/manager/html"
+    match:
+      - type: status
+        value: 200
+      - type: contains
+        value: 'Tomcat Web Application Manager'

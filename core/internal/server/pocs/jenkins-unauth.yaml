@@ -1,0 +1,19 @@
+# 预置规则 · Jenkins 未授权访问（/api/json）
+#
+# 命中判据：状态码 200 **且**响应体含 「jobs」 字段 —— Jenkins 的 JSON API 结构；开了鉴权时会返回 403，**不命中**。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-jenkins-unauth
+type: declarative-http
+severity: medium
+steps:
+  - name: fetch-jenkins-api
+    request:
+      method: GET
+      path: "/api/json"
+    match:
+      - type: status
+        value: 200
+      - type: contains
+        value: '"jobs"'

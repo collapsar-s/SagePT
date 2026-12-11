@@ -1,0 +1,223 @@
+// ============================================================================
+// core/v1/ai.proto · AI 对话账本（会话与消息）
+//
+// 来源：设计方案 V6.2 §7.3.6（ai_sessions / ai_messages 两张表）、
+//      §8.1（服务表：AIService）、§8.2（Go Core ↔ Python AI 铁律）、
+//      《SagePT_AI对话模块合并落地方案_V1.0》§3.2.1（契约先行）。
+//
+// ── 本服务的定位 ─────────────────────────────────────────────────────────
+//
+//   AI 对话的**账本**在核心侧：会话与消息是业务库里的普通业务数据，
+//   唯一写者是 Go Core（§8.2 铁律 1：Python 层不得直接访问 SQLite，
+//   否则审计链会出现未记录的操作）。界面与（将来的）Python AI 层
+//   都只通过本服务读写账本。
+//
+//   project_id **允许为空**（待裁定 A-5 保留）：支持不绑项目的跨项目分析；
+//   给了就必须是真实存在的项目。
+//
+//   消息正文 > 32KB 时只存前 500 字符摘要、正文外置（content_ref 指向
+//   data/ai_attachments/）。**这个外置策略由写消息的那段编排执行**（对话主流程，
+//   后续批次），本服务只如实搬运 content / content_ref 两个列。
+//
+// ── 本仓已落地 / 未落地（2026-09-26，P1-1 账本 + 最小 AI 循环批）──────────
+//
+//   ✅ 已落地：会话**建 / 列 / 改名 / 删** + 按**会话读消息**（账本五方法）；
+//      **Chat（流式对话）**—— 最小 AI 循环：问一句 → 模型真回话（打字机增量），
+//      AI 决定调工具时经 tool.invoke 走建任务唯一路径，全程落账本与审计。
+//   ❌ 未声明（**不是欠账，是刻意不声明**——声明了 protoc 会生成"调了必然失败"的
+//      桩，等于给调用方一个假入口，先例见 poc.proto 的 VerifyBatch）：
+//        CancelChat —— 显式取消入口随界面接入批加（当前客户端断开即取消，
+//          stream.Context() 贯穿到底）；
+//        GetAIConfig / TestAIConnection —— 模型配置目前是界面侧客户端数据
+//          （.config/ai.json），尚未进核心，**没有东西可返回**；接进核心那天再声明。
+//      给已有服务加方法是**非破坏性变更**（proto/README），随时可加。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// AISession 是一场 AI 对话。
+message AISession {
+  string id         = 1;
+  // 空 = 未绑定项目的跨项目分析（设计 §7.3.6 原文允许）。
+  string project_id = 2;
+  string title      = 3;
+  // 产生本场对话的模型（对话发生时由核心写入；刚建的会话为空是实话）。
+  string model      = 4;
+  int64  token_used = 5; // 本会话累计 token 消耗（各条消息之和）
+  string created_at = 6;
+  string updated_at = 7; // 最后一次活动时间（追加消息即更新），列表按它倒序
+}
+
+// AIMessage 是账本里的一条消息。
+//
+// ⚠️ role 的取值口径：user / assistant / tool / system（§7.3.6）。
+//    tool 角色 = 工具执行结果的回填，不是"AI 说的某句话"。
+message AIMessage {
+  string id         = 1;
+  string session_id = 2;
+  string role       = 3;
+  // 可能是**摘要**：正文 > 32KB 时这里只存前 500 字符，全文看 content_ref。
+  // 调用方要按"content 为空且 content_ref 非空 = 正文在外置文件里"理解。
+  string content    = 4;
+  string content_ref = 5;  // 正文外置引用（data/ai_attachments/ 下的相对路径）
+  // 工具调用明细（JSON 数组）。时间线事件（tool_call / tool_result / iteration）
+  // 并进这一个列，**不另建 process_details 表**（合并落地方案 §3.2.6 的裁定）。
+  string tool_calls = 6;
+  // RAG 引用（JSON）：引用的切片 ID 与来源。知识库（Phase 5）落地前恒为空。
+  string rag_refs   = 7;
+  // 本条是否含不可信内容（L3 提示注入防护的判据来源：含不可信内容 → 只允许白名单只读工具）。
+  bool   untrusted  = 8;
+  int64  token_used = 9;
+  // 关联的审计链序号（写入该条消息的审计 intent）；0 = 未关联。
+  int64  audit_seq  = 10;
+  string created_at = 11;
+  // 产生本条回复的模型名（如 deepseek-chat）。只有 assistant 行非空 ——
+  // 会话中途换模型后，每条回复各记各的，界面的标签跟着账本走，不猜。
+  string model      = 12;
+  // 产生本条回复的思考过程（模型在给答案前先想的那段话；迁移 0021）。
+  // 只有 assistant 行可能非空；模型没吐思考就是空 —— 界面"不吐思考不显示"，
+  // 不造一块假的思考折叠。
+  string thinking   = 13;
+  // 本条的输入 token 消耗（迁移 0022）。只有 assistant 行非零 ——
+  // 会话级总花费要按条折算（输入单价 × 输入 + 输出单价 × 输出），
+  // 只有会话累计的输出 token 算不出总账；旧消息此列为 0，花费如实算不出。
+  int64  prompt_tokens = 14;
+}
+
+message CreateAISessionRequest {
+  string title      = 1; // 可空：界面显示"未命名会话"是展示层的口径
+  string project_id = 2; // 可空（见文件头）；给了必须是存在的项目
+}
+
+message CreateAISessionResponse {
+  AISession session = 1; // 回读一次再返回：给调用方的是"真的存下去的那条"
+  Status status     = 2;
+}
+
+message ListAISessionsRequest {
+  // 空 = 全部（含未绑定项目的会话）。要"只看某项目"才传。
+  string project_id = 1;
+  string keyword    = 2; // 匹配标题
+  PageRequest page  = 3;
+}
+
+message ListAISessionsResponse {
+  repeated AISession sessions = 1;
+  PageResponse page           = 2;
+  Status status               = 3;
+}
+
+message RenameAISessionRequest {
+  string id    = 1;
+  string title = 2; // 必填：改名改成空等于把标题抹掉，不如直接拒绝
+}
+
+message RenameAISessionResponse {
+  AISession session = 1;
+  Status status     = 2;
+}
+
+message DeleteAISessionRequest {
+  string id = 1; // 必填
+}
+
+message DeleteAISessionResponse {
+  // 连带删掉的消息条数：删除会话是**硬删**（消息随行级联删除），
+  // 界面确认弹窗要能把"会删掉多少条消息"如实说出口。
+  int64 deleted_messages = 1;
+  Status status          = 2;
+}
+
+message ListAIMessagesRequest {
+  string session_id = 1; // 必填
+  PageRequest page  = 2;
+}
+
+message ListAIMessagesResponse {
+  repeated AIMessage messages = 1;
+  PageResponse page           = 2;
+  Status status               = 3;
+}
+
+// ── 流式对话（最小 AI 循环）──────────────────────────────────────────────
+
+message ChatRequest {
+  // 必填：账本里已存在的会话（用户消息与 AI 回复都记到它名下）。
+  string session_id = 1;
+  // 必填：本轮用户输入（不能为空 —— 空话不必问模型）。
+  string content    = 2;
+  // 本轮用哪个模型服务通道（通道 id，配置在 .config/ai.json，由 AI 层解析）。
+  // 空 = 用默认通道（sageptctl 等不指定通道的调用方照旧工作）。
+  // 通道不存在由 AI 层报错 —— 配置的事实源在那边，核心不复制一份来校验。
+  string channel_id = 3;
+}
+
+// ChatToolCall 兼职两处：tool_call（AI 决定调什么）与 tool_result（那次调用的
+// 结果摘要）。工具的执行 = 一次建任务（tool.invoke 唯一路径），所以结果里的
+// task_id / status / summary 是**任务中心**的事实，不是 AI 转述的事实。
+message ChatToolCall {
+  string id        = 1; // 模型给的调用 id
+  string name      = 2; // 工具名
+  string arguments = 3; // 模型给的参数（原样 JSON 串，可能不合法 —— 由核心校验）
+  string task_id   = 4; // tool_result 里有：这次调用对应的任务编号
+  string status    = 5; // tool_result 里有：任务终态
+  string summary   = 6; // tool_result 里有：任务结果摘要
+}
+
+// ChatError 的 message 必须**带"想做什么"**（项目硬约定）：
+// "想调用模型服务（https://…）回答你的问题时连接失败" 才有用，
+// 光一句"连接失败"没法排障。
+message ChatError {
+  string code             = 1;
+  string message          = 2;
+  string what_i_was_doing = 3;
+}
+
+// ChatDone 是对话的终态：用量与这轮到底调了几次工具。
+// estimated=false 表示用量来自服务商回传；true 表示本地估算（界面要标注"估算值"）。
+message ChatDone {
+  string finish_reason       = 1;
+  int64  prompt_tokens       = 2;
+  int64  completion_tokens   = 3;
+  bool   estimated           = 4;
+  repeated ChatToolCall tool_calls = 5;
+  // 本轮真答话的模型名（与落账的 assistant 行同值）—— 界面折算花费、
+  // 核对头部标签都以它为准；核心不解析它。
+  string model              = 6;
+  // 本轮从提问到答完的墙钟时长（毫秒，核心编排实测）。0 = 没量到（如实显示）。
+  int64  elapsed_ms         = 7;
+}
+
+message ChatEvent {
+  // 对话事件归属的那条 AI 消息（账本里的 assistant 消息 id）；
+  // 首个事件到达时它已确定 —— 界面可以把增量流挂到同一条气泡上。
+  string message_id = 1;
+  oneof payload {
+    string delta           = 2; // 流式文本增量（打字机效果）
+    string thinking_delta  = 7; // 流式思考增量（答前先想的那段话；没有就不发 —— 不假装在思考）
+    ChatToolCall tool_call = 3; // AI 决定调工具
+    ChatToolCall tool_result = 4; // 那次调用的结果（任务终态摘要）
+    ChatError error        = 5;
+    ChatDone done          = 6;
+  }
+}
+
+service AIService {
+  // CreateAISession 新建一场会话（写路径：走审计三段式）。
+  rpc CreateAISession (CreateAISessionRequest) returns (CreateAISessionResponse);
+  // ListAISessions 列会话，按最后活动时间倒序。
+  rpc ListAISessions (ListAISessionsRequest) returns (ListAISessionsResponse);
+  // RenameAISession 改会话标题。
+  rpc RenameAISession (RenameAISessionRequest) returns (RenameAISessionResponse);
+  // DeleteAISession 删除一场会话（**硬删**：消息随行级联删除；走审计三段式且留删除前快照）。
+  rpc DeleteAISession (DeleteAISessionRequest) returns (DeleteAISessionResponse);
+  // ListAIMessages 按会话读消息，按发生顺序（created_at 升序）。
+  rpc ListAIMessages (ListAIMessagesRequest) returns (ListAIMessagesResponse);
+  // Chat 流式对话（服务端流，照 WatchEvents 先例）：用户消息与 AI 回复都落账本。
+  rpc Chat (ChatRequest) returns (stream ChatEvent);
+}
