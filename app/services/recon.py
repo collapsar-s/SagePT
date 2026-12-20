@@ -30,26 +30,20 @@ class ReconService(Service):
     # ------------------------------------------------------------------
     # 记录（后端未接入时为空）
     # ------------------------------------------------------------------
-    def stats(self, project: str = "") -> list[dict[str, Any]]:
-        """探测任务页顶部的统计卡（任务总数 / 运行中 / 已完成 / 失败）。
-
-        `project` 传**项目名**（界面筛选下拉的显示值）；空 / 「全部…」前缀
-        = 全平台口径。列表页必须把与列表**同一个筛选值**传进来 ——
-        两边口径不一致就会出现"卡片说 N 条、下面列表 0 条"的自相矛盾。
-        """
-        return self.provider.recon_stats(project=project)
+    def stats(self) -> list[dict[str, Any]]:
+        """当前项目探测任务页顶部的统计卡。"""
+        return self.provider.recon_stats()
 
     def tasks(
         self,
         *,
         keyword: str = "",
         status: str = "",
-        project: str = "",
         type: str = "",
     ) -> list[dict[str, Any]]:
         """探测任务列表。筛选参数是长期契约，接入后直接变成后端查询条件。"""
         return self.provider.recon_tasks(
-            keyword=keyword, status=status, project=project, type=type
+            keyword=keyword, status=status, type=type
         )
 
     def results(
@@ -78,10 +72,6 @@ class ReconService(Service):
     # ------------------------------------------------------------------
     # 规格（照常返回）
     # ------------------------------------------------------------------
-    def projects(self) -> list[str]:
-        """「所属项目」筛选下拉与新建任务弹窗的选项来源。"""
-        return self.provider.recon_projects()
-
     def capabilities(self) -> list[dict[str, Any]]:
         """7 项探测能力（子域名 / DNS / IP / 端口 / HTTP / 指纹 / 内容发现）。
 

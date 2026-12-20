@@ -85,7 +85,6 @@ message UpsertPlanRequest {
   // 空 = 新建（id 由核心生成）；非空 = 更新该条。
   string id             = 1;
   string name           = 2;
-  string project_id     = 3;  // 必填；归档项目拒收（到期也建不了任务）
   string tool           = 4;  // 必填；未登记的工具当场拒（fail-closed 提前到保存时）
   string target         = 5;  // 必填
   repeated int32 ports  = 6;

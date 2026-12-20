@@ -47,12 +47,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	McpService_GetMcpStatus_FullMethodName          = "/core.v1.McpService/GetMcpStatus"
-	McpService_SetMcpEnabled_FullMethodName         = "/core.v1.McpService/SetMcpEnabled"
-	McpService_SetMcpPort_FullMethodName            = "/core.v1.McpService/SetMcpPort"
-	McpService_SetMcpHighRiskAllowed_FullMethodName = "/core.v1.McpService/SetMcpHighRiskAllowed"
-	McpService_RegenerateMcpToken_FullMethodName    = "/core.v1.McpService/RegenerateMcpToken"
-	McpService_GetMcpDoc_FullMethodName             = "/core.v1.McpService/GetMcpDoc"
+	McpService_GetMcpStatus_FullMethodName                = "/core.v1.McpService/GetMcpStatus"
+	McpService_SetMcpEnabled_FullMethodName               = "/core.v1.McpService/SetMcpEnabled"
+	McpService_SetMcpPort_FullMethodName                  = "/core.v1.McpService/SetMcpPort"
+	McpService_SetMcpHighRiskAllowed_FullMethodName       = "/core.v1.McpService/SetMcpHighRiskAllowed"
+	McpService_RegenerateMcpToken_FullMethodName          = "/core.v1.McpService/RegenerateMcpToken"
+	McpService_GetMcpDoc_FullMethodName                   = "/core.v1.McpService/GetMcpDoc"
+	McpService_BindMcpToCurrentProject_FullMethodName     = "/core.v1.McpService/BindMcpToCurrentProject"
+	McpService_UnbindMcpFromCurrentProject_FullMethodName = "/core.v1.McpService/UnbindMcpFromCurrentProject"
 )
 
 // McpServiceClient is the client API for McpService service.
@@ -67,6 +69,8 @@ type McpServiceClient interface {
 	SetMcpHighRiskAllowed(ctx context.Context, in *SetMcpHighRiskAllowedRequest, opts ...grpc.CallOption) (*SetMcpHighRiskAllowedResponse, error)
 	RegenerateMcpToken(ctx context.Context, in *RegenerateMcpTokenRequest, opts ...grpc.CallOption) (*RegenerateMcpTokenResponse, error)
 	GetMcpDoc(ctx context.Context, in *GetMcpDocRequest, opts ...grpc.CallOption) (*GetMcpDocResponse, error)
+	BindMcpToCurrentProject(ctx context.Context, in *BindMcpToCurrentProjectRequest, opts ...grpc.CallOption) (*BindMcpToCurrentProjectResponse, error)
+	UnbindMcpFromCurrentProject(ctx context.Context, in *UnbindMcpFromCurrentProjectRequest, opts ...grpc.CallOption) (*UnbindMcpFromCurrentProjectResponse, error)
 }
 
 type mcpServiceClient struct {
@@ -137,6 +141,26 @@ func (c *mcpServiceClient) GetMcpDoc(ctx context.Context, in *GetMcpDocRequest, 
 	return out, nil
 }
 
+func (c *mcpServiceClient) BindMcpToCurrentProject(ctx context.Context, in *BindMcpToCurrentProjectRequest, opts ...grpc.CallOption) (*BindMcpToCurrentProjectResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BindMcpToCurrentProjectResponse)
+	err := c.cc.Invoke(ctx, McpService_BindMcpToCurrentProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mcpServiceClient) UnbindMcpFromCurrentProject(ctx context.Context, in *UnbindMcpFromCurrentProjectRequest, opts ...grpc.CallOption) (*UnbindMcpFromCurrentProjectResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UnbindMcpFromCurrentProjectResponse)
+	err := c.cc.Invoke(ctx, McpService_UnbindMcpFromCurrentProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // McpServiceServer is the server API for McpService service.
 // All implementations must embed UnimplementedMcpServiceServer
 // for forward compatibility.
@@ -149,6 +173,8 @@ type McpServiceServer interface {
 	SetMcpHighRiskAllowed(context.Context, *SetMcpHighRiskAllowedRequest) (*SetMcpHighRiskAllowedResponse, error)
 	RegenerateMcpToken(context.Context, *RegenerateMcpTokenRequest) (*RegenerateMcpTokenResponse, error)
 	GetMcpDoc(context.Context, *GetMcpDocRequest) (*GetMcpDocResponse, error)
+	BindMcpToCurrentProject(context.Context, *BindMcpToCurrentProjectRequest) (*BindMcpToCurrentProjectResponse, error)
+	UnbindMcpFromCurrentProject(context.Context, *UnbindMcpFromCurrentProjectRequest) (*UnbindMcpFromCurrentProjectResponse, error)
 	mustEmbedUnimplementedMcpServiceServer()
 }
 
@@ -176,6 +202,12 @@ func (UnimplementedMcpServiceServer) RegenerateMcpToken(context.Context, *Regene
 }
 func (UnimplementedMcpServiceServer) GetMcpDoc(context.Context, *GetMcpDocRequest) (*GetMcpDocResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMcpDoc not implemented")
+}
+func (UnimplementedMcpServiceServer) BindMcpToCurrentProject(context.Context, *BindMcpToCurrentProjectRequest) (*BindMcpToCurrentProjectResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method BindMcpToCurrentProject not implemented")
+}
+func (UnimplementedMcpServiceServer) UnbindMcpFromCurrentProject(context.Context, *UnbindMcpFromCurrentProjectRequest) (*UnbindMcpFromCurrentProjectResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UnbindMcpFromCurrentProject not implemented")
 }
 func (UnimplementedMcpServiceServer) mustEmbedUnimplementedMcpServiceServer() {}
 func (UnimplementedMcpServiceServer) testEmbeddedByValue()                    {}
@@ -306,6 +338,42 @@ func _McpService_GetMcpDoc_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _McpService_BindMcpToCurrentProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BindMcpToCurrentProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(McpServiceServer).BindMcpToCurrentProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: McpService_BindMcpToCurrentProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(McpServiceServer).BindMcpToCurrentProject(ctx, req.(*BindMcpToCurrentProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _McpService_UnbindMcpFromCurrentProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UnbindMcpFromCurrentProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(McpServiceServer).UnbindMcpFromCurrentProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: McpService_UnbindMcpFromCurrentProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(McpServiceServer).UnbindMcpFromCurrentProject(ctx, req.(*UnbindMcpFromCurrentProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // McpService_ServiceDesc is the grpc.ServiceDesc for McpService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -336,6 +404,14 @@ var McpService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMcpDoc",
 			Handler:    _McpService_GetMcpDoc_Handler,
+		},
+		{
+			MethodName: "BindMcpToCurrentProject",
+			Handler:    _McpService_BindMcpToCurrentProject_Handler,
+		},
+		{
+			MethodName: "UnbindMcpFromCurrentProject",
+			Handler:    _McpService_UnbindMcpFromCurrentProject_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

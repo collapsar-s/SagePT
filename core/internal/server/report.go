@@ -24,9 +24,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/projectfiles"
 	"github.com/sagept/sagept/core/internal/report"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
@@ -57,6 +59,7 @@ func toPBReportRecord(r storage.ReportRow) *pb.ReportRecord {
 		FileHmac:   r.FileHMAC,
 		ChainSeq:   r.ChainSeq,
 		CreatedAt:  r.CreatedAt,
+		Origin:     r.Origin,
 	}
 }
 
@@ -97,53 +100,82 @@ func (s *reportServer) fileHMAC(data []byte) string {
 // writeWithSidecar 写主文件 + .sha256 侧车（sha256sum -c 兼容格式，与既有
 // 界面侧侧车同格式）。任一步失败把已写出的文件清掉 —— 不留"半截交付物"。
 func writeWithSidecar(path string, data []byte) (string, error) {
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
 		return "", fmt.Errorf("写报告文件失败: %w", err)
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return "", fmt.Errorf("写报告文件失败: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("关闭报告文件失败: %w", err)
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	sidecar := fmt.Sprintf("%s  %s\n", digest, filepath.Base(path))
-	if err := os.WriteFile(path+".sha256", []byte(sidecar), 0o644); err != nil {
+	sidecarFile, err := os.OpenFile(path+".sha256", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
 		_ = os.Remove(path)
 		return "", fmt.Errorf("写校验文件失败: %w", err)
+	}
+	if _, err := sidecarFile.WriteString(sidecar); err != nil {
+		_ = sidecarFile.Close()
+		_ = os.Remove(path)
+		_ = os.Remove(path + ".sha256")
+		return "", fmt.Errorf("写校验文件失败: %w", err)
+	}
+	if err := sidecarFile.Close(); err != nil {
+		_ = os.Remove(path)
+		_ = os.Remove(path + ".sha256")
+		return "", fmt.Errorf("关闭校验文件失败: %w", err)
 	}
 	return digest, nil
 }
 
-// GenerateReport 生成报告（md/html 直写文本；pdf 由核心渲染）。
-func (s *reportServer) GenerateReport(ctx context.Context, req *pb.GenerateReportRequest) (*pb.GenerateReportResponse, error) {
-	projectID := trimEmpty(req.GetProjectId())
+type renderedReport struct {
+	data         []byte
+	relativePath string
+}
+
+// validateAndRenderReport 是界面生成与 AI 能力生成共用的“校验 + 产出字节”段。
+//
+// 它不写文件、不写台账、不写审计 —— 那三步由调用方按各自的事务边界编排。
+func (s *reportServer) validateAndRenderReport(
+	ctx context.Context, req *pb.GenerateReportRequest,
+) (renderedReport, *status.Error) {
+	projectID, serr := projectIDFromContext(ctx)
+	if serr != nil {
+		return renderedReport{}, serr
+	}
 	title := trimEmpty(req.GetTitle())
 	format := trimEmpty(req.GetFormat())
-	filePath := trimEmpty(req.GetFilePath())
+	requestedPath := trimEmpty(req.GetFilePath())
 
-	if projectID == "" {
-		return &pb.GenerateReportResponse{Status: ToPB(status.InvalidArgument(
-			"报告必须挂在项目下 —— 台账按项目归属"))}, nil
-	}
 	if _, err := s.deps.Store.GetProject(ctx, projectID); err != nil {
-		return &pb.GenerateReportResponse{Status: ToPB(err)}, nil
+		return renderedReport{}, err
 	}
 	if title == "" {
-		return &pb.GenerateReportResponse{Status: ToPB(status.InvalidArgument(
-			"报告标题不能为空 —— 它是台账里被认出来的那句话"))}, nil
+		return renderedReport{}, status.InvalidArgument(
+			"报告标题不能为空 —— 它是台账里被认出来的那句话")
 	}
 	if !reportFormats[format] {
-		return &pb.GenerateReportResponse{Status: ToPB(status.InvalidArgument(
-			"格式不支持：%s（只收 md / html / pdf，Word/PPT 按裁定不做）", format))}, nil
+		return renderedReport{}, status.InvalidArgument(
+			"格式不支持：%s（只收 md / html / pdf，Word/PPT 按裁定不做）", format)
 	}
-	if filePath == "" || !filepath.IsAbs(filePath) {
-		return &pb.GenerateReportResponse{Status: ToPB(status.InvalidArgument(
-			"文件路径必须是绝对路径（另存为选出的就是绝对路径）"))}, nil
+	if requestedPath == "" {
+		requestedPath = uuid.NewString() + "." + format
 	}
-	if ext := strings.TrimPrefix(filepath.Ext(filePath), "."); ext != format {
-		return &pb.GenerateReportResponse{Status: ToPB(status.InvalidArgument(
-			"文件后缀（.%s）与格式（%s）不一致 —— 报告文件不能挂着骗人的后缀", ext, format))}, nil
+	relativePath, pathErr := projectfiles.CleanRelative(requestedPath)
+	if pathErr != nil {
+		return renderedReport{}, status.InvalidArgument(
+			"报告路径必须位于当前项目目录内的相对路径：%v", pathErr)
 	}
-	dir := filepath.Dir(filePath)
-	if _, err := os.Stat(dir); err != nil {
-		return &pb.GenerateReportResponse{Status: ToPB(status.InvalidArgument(
-			"目标目录不存在：%s", dir))}, nil
+	if ext := strings.TrimPrefix(filepath.Ext(relativePath), "."); ext != format {
+		return renderedReport{}, status.InvalidArgument(
+			"文件后缀（.%s）与格式（%s）不一致 —— 报告文件不能挂着骗人的后缀", ext, format)
 	}
 
 	var data []byte
@@ -151,18 +183,16 @@ func (s *reportServer) GenerateReport(ctx context.Context, req *pb.GenerateRepor
 	case storage.ReportFormatMD, storage.ReportFormatHTML:
 		data = []byte(req.GetTextPayload())
 		if len(data) == 0 {
-			return &pb.GenerateReportResponse{Status: ToPB(status.InvalidArgument(
-				"报告正文不能为空 —— 空文件是假装有功能"))}, nil
+			return renderedReport{}, status.InvalidArgument("报告正文不能为空 —— 空文件是假装有功能")
 		}
 	case storage.ReportFormatPDF:
 		content := req.GetContent()
 		if content == nil || len(content.GetBlocks()) == 0 {
-			return &pb.GenerateReportResponse{Status: ToPB(status.InvalidArgument(
-				"PDF 内容不能为空 —— 没有内容块可渲染"))}, nil
+			return renderedReport{}, status.InvalidArgument("PDF 内容不能为空 —— 没有内容块可渲染")
 		}
 		blocks, err := blocksFromPB(content.GetBlocks())
 		if err != nil {
-			return &pb.GenerateReportResponse{Status: ToPB(err)}, nil
+			return renderedReport{}, err
 		}
 		doc := report.Doc{
 			Title:     firstNonEmpty(content.GetTitle(), title),
@@ -171,42 +201,84 @@ func (s *reportServer) GenerateReport(ctx context.Context, req *pb.GenerateRepor
 		}
 		rendered, rerr := report.Render(doc)
 		if rerr != nil {
-			return &pb.GenerateReportResponse{Status: ToPB(status.Internal("渲染 PDF 失败: %s", rerr.Error()))}, nil
+			return renderedReport{}, status.Internal("渲染 PDF 失败: %s", rerr.Error())
 		}
 		data = rendered
 	}
+	return renderedReport{data: data, relativePath: relativePath}, nil
+}
 
-	digest, werr := writeWithSidecar(filePath, data)
+// writeReportArtifact 写主文件 + 侧车 + 报告台账。审计由调用方负责，
+// 因此本函数只保证业务写入的原子性（台账失败会清掉已写文件）。
+func (s *reportServer) writeReportArtifact(
+	ctx context.Context, req *pb.GenerateReportRequest, rendered renderedReport, chainSeq int64,
+	origin string,
+) (storage.ReportRow, *status.Error) {
+	projectID, serr := projectIDFromContext(ctx)
+	if serr != nil {
+		return storage.ReportRow{}, serr
+	}
+	title := trimEmpty(req.GetTitle())
+	format := trimEmpty(req.GetFormat())
+	root, rerr := projectfiles.ProjectRoot(s.deps.Cfg.DataRoot, projectID)
+	if rerr != nil {
+		return storage.ReportRow{}, status.Internal("准备项目文件目录失败: %v", rerr)
+	}
+	absolutePath, cleanPath, rerr := projectfiles.ResolveForWrite(
+		root, "reports/"+rendered.relativePath,
+	)
+	if rerr != nil {
+		return storage.ReportRow{}, status.InvalidArgument("报告文件路径不合法: %v", rerr)
+	}
+
+	digest, werr := writeWithSidecar(absolutePath, rendered.data)
 	if werr != nil {
-		return &pb.GenerateReportResponse{Status: ToPB(status.Internal("%s", werr.Error()))}, nil
+		return storage.ReportRow{}, status.Internal("%s", werr.Error())
 	}
 
-	// chain_seq = 生成**前**的审计链链头（"报告数据生成时，审计链走到这里"；
-	// 本次生成的 intent/committed 两条紧随其后）。
-	headSeq, _ := s.deps.Audit.Head()
-
-	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
-		EventType: "report_generated_intent",
-		Actor:     audit.ActorUser, Source: "ui",
-		Target: title,
-		Detail: fmt.Sprintf(`{"format":%q,"bytes":%d,"path":%q,"chain_seq":%d}`,
-			format, len(data), filePath, headSeq),
-	})
-	if aerr != nil {
-		_ = os.Remove(filePath)
-		_ = os.Remove(filePath + ".sha256")
-		return &pb.GenerateReportResponse{Status: ToPB(aerr)}, nil
-	}
-
-	row := storage.NewReport(projectID, title, format, filePath, digest, s.fileHMAC(data), headSeq)
+	row := storage.NewReport(
+		projectID, title, format, cleanPath, digest, s.fileHMAC(rendered.data), chainSeq,
+	)
+	row.Origin = origin
 	werr = s.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
 		return s.deps.Store.CreateReportTx(ctx, tx, row)
 	})
 	if werr != nil {
-		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "报告台账写入失败")
-		_ = os.Remove(filePath)
-		_ = os.Remove(filePath + ".sha256")
-		return &pb.GenerateReportResponse{Status: ToPB(status.As(werr))}, nil
+		_ = os.Remove(absolutePath)
+		_ = os.Remove(absolutePath + ".sha256")
+		return storage.ReportRow{}, status.As(werr)
+	}
+	return row, nil
+}
+
+// GenerateReport 生成报告（md/html 直写文本；pdf 由核心渲染）。
+func (s *reportServer) GenerateReport(ctx context.Context, req *pb.GenerateReportRequest) (*pb.GenerateReportResponse, error) {
+	rendered, verr := s.validateAndRenderReport(ctx, req)
+	if verr != nil {
+		return &pb.GenerateReportResponse{Status: ToPB(verr)}, nil
+	}
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.GenerateReportResponse{Status: ToPB(pserr)}, nil
+	}
+	// chain_seq = 生成**前**的审计链链头（"报告数据生成时，审计链走到这里"；
+	// 本次生成的 intent/committed 两条紧随其后）。
+	headSeq, _ := s.deps.Audit.Head()
+	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
+		EventType: "report_generated_intent",
+		Actor:     audit.ActorUser, Source: "ui",
+		ProjectID: projectID,
+		Target:    trimEmpty(req.GetTitle()),
+		Detail: fmt.Sprintf(`{"format":%q,"bytes":%d,"path":%q,"chain_seq":%d}`,
+			trimEmpty(req.GetFormat()), len(rendered.data), rendered.relativePath, headSeq),
+	})
+	if aerr != nil {
+		return &pb.GenerateReportResponse{Status: ToPB(aerr)}, nil
+	}
+	row, werr := s.writeReportArtifact(ctx, req, rendered, headSeq, storage.ReportOriginUI)
+	if werr != nil {
+		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "报告写入失败")
+		return &pb.GenerateReportResponse{Status: ToPB(werr)}, nil
 	}
 	if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, row.ID); err != nil {
 		s.deps.Bus.Publish(event.Event{
@@ -214,7 +286,6 @@ func (s *reportServer) GenerateReport(ctx context.Context, req *pb.GenerateRepor
 			Payload: `{"reason":"报告生成的 committed 标记失败，将由启动自愈补记"}`,
 		})
 	}
-
 	stored, gerr := s.deps.Store.GetReport(ctx, row.ID)
 	if gerr != nil {
 		return &pb.GenerateReportResponse{Status: ToPB(status.As(gerr))}, nil
@@ -224,10 +295,9 @@ func (s *reportServer) GenerateReport(ctx context.Context, req *pb.GenerateRepor
 
 // ListReports 项目内报告台账（created_at 倒序）。
 func (s *reportServer) ListReports(ctx context.Context, req *pb.ListReportsRequest) (*pb.ListReportsResponse, error) {
-	projectID := trimEmpty(req.GetProjectId())
-	if projectID == "" {
-		return &pb.ListReportsResponse{Status: ToPB(status.InvalidArgument(
-			"必须指定项目 —— 台账按项目归属"))}, nil
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListReportsResponse{Status: ToPB(pserr)}, nil
 	}
 	page := req.GetPage()
 	limit := int(page.GetPageSize())
@@ -259,7 +329,17 @@ func (s *reportServer) VerifyReport(ctx context.Context, req *pb.VerifyReportReq
 	}
 	record := toPBReportRecord(row)
 
-	data, rerr := os.ReadFile(row.FilePath)
+	root, rootErr := projectfiles.ProjectRoot(s.deps.Cfg.DataRoot, row.ProjectID)
+	if rootErr != nil {
+		record.VerifyStatus = "file_missing"
+		return &pb.VerifyReportResponse{Status: OK(), Record: record, VerifyStatus: record.VerifyStatus}, nil
+	}
+	path, pathErr := projectfiles.ResolveExisting(root, row.FilePath)
+	if pathErr != nil {
+		record.VerifyStatus = "file_missing"
+		return &pb.VerifyReportResponse{Status: OK(), Record: record, VerifyStatus: record.VerifyStatus}, nil
+	}
+	data, rerr := os.ReadFile(path)
 	if rerr != nil {
 		record.VerifyStatus = "file_missing"
 		return &pb.VerifyReportResponse{Status: OK(), Record: record, VerifyStatus: record.VerifyStatus}, nil

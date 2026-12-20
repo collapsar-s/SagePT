@@ -21,18 +21,20 @@ import (
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/buildinfo"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/executionauth"
 	"github.com/sagept/sagept/core/internal/executor"
 	"github.com/sagept/sagept/core/internal/logging"
 	"github.com/sagept/sagept/core/internal/mcp"
 	"github.com/sagept/sagept/core/internal/outbound"
 	"github.com/sagept/sagept/core/internal/process"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/server"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 )
 
 // version 与设计方案 §3.9 的版本口径保持一致。
-const version = "0.1.0-phase0"
+const version = "0.2.0"
 
 func main() {
 	if err := run(); err != nil {
@@ -115,6 +117,12 @@ func run() error {
 	}
 	defer store.Close()
 
+	if backupPath, berr := backupBeforeProjectIsolation(ctx, store, root); berr != nil {
+		return fmt.Errorf("项目隔离迁移前备份失败: %w", berr)
+	} else if backupPath != "" {
+		logging.Info("[core] 项目隔离迁移前业务库快照：%s\n", backupPath)
+	}
+
 	applied, err := storage.Migrate(ctx, store, *migrations)
 	if err != nil {
 		return fmt.Errorf("执行业务库迁移失败: %w", err)
@@ -123,6 +131,16 @@ func run() error {
 		logging.Info("[core] 业务库迁移完成：%s\n", strings.Join(applied, ", "))
 	} else {
 		logging.Info("[core] 业务库已是最新（无待执行迁移）\n")
+	}
+	// 备份恢复后，迁移台账可能来自旧库；以待归类台账重新确认维护门禁，
+	// 不能让“状态行写 complete”覆盖实际仍存在的待归类数据。
+	isolationState, iserr := store.ReconcileIsolationState(ctx)
+	if iserr != nil {
+		return fmt.Errorf("确认项目隔离迁移状态失败: %w", iserr)
+	}
+	if isolationState.State != "complete" {
+		logging.Warn("[core] ⚠️ 项目隔离迁移尚未完成（待归类 %d 项）——项目业务接口、AI、MCP 与后台派发保持关闭\n",
+			isolationState.LegacyItems)
 	}
 
 	// ★ 日志级别（2026-10-23 T3）：**只在这里读一次**，与扫描默认参数同一条纪律。
@@ -281,8 +299,8 @@ func run() error {
 	// 但重启日志里必须能看见这件事。
 	// 「任务失败自动重试」（★ 2026-10-26 调度器批 · 第一件）：同一条路 —— 只在这里读一次，
 	// 折算成档位（0 = 关闭 = 改造前行为）。**改了要重启核心才生效**。
-	taskAutoRetry := executor.AutoRetryLimit(
-		store.GetSettingWithDefault(ctx, executor.SettingKeyTaskRetryAuto, ""))
+	taskAutoRetry := server.AutoRetryLimit(
+		store.GetSettingWithDefault(ctx, server.SettingKeyTaskRetryAuto, ""))
 	scanPortsDefault, portsDefaultErr := executor.ParsePortSpec(store.GetSettingWithDefault(
 		ctx, executor.SettingKeyPortsDefault, executor.DefaultPortsSpec))
 	if portsDefaultErr != nil {
@@ -291,6 +309,33 @@ func run() error {
 		scanPortsDefault = nil
 	}
 
+	retryPlanner := server.NewTaskRetryPlanner(store, taskAutoRetry)
+	authGuard := server.NewAuthorizationGuard(store, auditLog, bus)
+	// 后台自动重试与 gRPC 入口必须共用同一个进程内作用域管理器；它不落库，
+	// 所以核心重启后所有旧作用域自然失效。
+	scopeManager := projectscope.NewManager(60 * time.Second)
+	exec := executor.New(executor.Deps{
+		Store: store,
+		Audit: auditLog,
+		Bus:   bus,
+		Proxy: outboundProxy,
+		// 默认 User-Agent：**改了要重启核心才生效**（理由见上面读取处）。
+		UserAgent: scanUserAgent,
+		// 默认协议：同一条路、同一个生效口径。
+		Protocol: scanProtocol,
+		// 全平台速率上限（★ 2026-10-13 第四批）：同一条路。
+		// **nil = 关闭限速**（设置值填 0）—— 不是"速率 0"。
+		Gate: rateGate,
+		// 扫描并发档位 / 拨号超时 / 默认端口范围（★ 2026-10-25 扫描参数批）：
+		// 同一条路、同一个生效口径（重启核心才生效）。
+		Workers:      scanWorkers,
+		DialTimeout:  scanDialTimeout,
+		PortsDefault: scanPortsDefault,
+		// 失败终态的事务内自动重试计划由任务生命周期决定。
+		RetryPlanner: retryPlanner,
+		// 授权守卫在 server 层唯一实现，执行器仅通过接口在启动事务与派发边界调用。
+		AuthorizationGuard: authGuard,
+	})
 	deps := server.Deps{
 		Cfg: server.Config{
 			ListenAddr: *listen,
@@ -301,33 +346,17 @@ func run() error {
 		Store: store,
 		Audit: auditLog,
 		Bus:   bus,
-		// 执行器（2026-09-19）：端口扫描竖切。
-		// 所有对外拨号经 outboundProxy（DialChecked 的任务授权集），红线：单点强制。
-		Executor: executor.New(executor.Deps{
-			Store: store,
-			Audit: auditLog,
-			Bus:   bus,
-			Proxy: outboundProxy,
-			// 默认 User-Agent：**改了要重启核心才生效**（理由见上面读取处）。
-			UserAgent: scanUserAgent,
-			// 默认协议：同一条路、同一个生效口径。
-			Protocol: scanProtocol,
-			// 全平台速率上限（★ 2026-10-13 第四批）：同一条路。
-			// **nil = 关闭限速**（设置值填 0）—— 不是"速率 0"。
-			Gate: rateGate,
-			// 扫描并发档位 / 拨号超时 / 默认端口范围（★ 2026-10-25 扫描参数批）：
-			// 同一条路、同一个生效口径（重启核心才生效）。
-			Workers:      scanWorkers,
-			DialTimeout:  scanDialTimeout,
-			PortsDefault: scanPortsDefault,
-			// 任务失败自动重试（★ 2026-10-26）：0 = 关闭（出厂默认 = 改造前行为）。
-			AutoRetryLimit: taskAutoRetry,
-		}),
-		StartedAt: time.Now().UTC(),
+		// 执行器（2026-09-19）：所有对外拨号经 outboundProxy 单点强制。
+		Executor:       exec,
+		AutoRetryLimit: taskAutoRetry,
+		StartedAt:      time.Now().UTC(),
 		// 审计链密钥（2026-10-01 报告批次）：报告的 HMAC 防伪签名复用审计链
 		// 密钥（设计 D-31）。**只经这里进服务**——不导出、不落日志、不进契约；
 		// 界面侧永远见不到它，签名与校验只能在核心发生。
-		AuditKey: key,
+		AuditKey:    key,
+		Scopes:      scopeManager,
+		ExecAuth:    executionauth.NewManager(scopeManager, store, 0),
+		McpBindings: executionauth.NewMcpBindingManager(scopeManager, store),
 	}
 
 	// 对外 MCP（方案 V3.3 · B1 骨架 + B2 工具与调用翻译）：**只构造、不启动**。
@@ -368,37 +397,31 @@ func run() error {
 	})
 	defer func() { _ = mcpSvc.Stop(context.Background()) }()
 	deps.Mcp = mcpSvc
+	deps.McpBindings.SetServiceCheck(func() (bool, bool) {
+		st := mcpSvc.Status()
+		return st.State == mcp.StateRunning, st.HighRiskAllowed
+	})
 
-	// ②·续 技能中心的预置能力（2026-09-28）：技能表是"AI 能调用什么"的唯一来源
-	// （`tools.AITools` 按已启用技能派生），**空表 = AI 一个工具都拿不到** ——
-	// 那不该是刚装好程序时的默认状态。所以随程序带一份预置清单，**只装一次**
-	// （settings 里落标记；之后使用者把预置技能删了也不会被塞回来）。
-	//
-	// ⚠️ 失败**不拦启动**（与上面 `FailStaleRuns` 同一取舍）：它是补数据，不是前置条件。
-	// 如实报出来即可 —— 那时 AI 只是"没有工具可用"，核心照常。
+	// 预置技能与 Payload 投影属于显式平台目录（owner_kind=platform），不是
+	// “空项目全局数据”。P1 的数据层已强制这一点，因此可继续使用同一幂等种子。
 	if n, serr := server.SeedPresetSkills(ctx, deps); serr != nil {
 		logging.Warn("[core] ⚠️ 预置技能未能全部装好：%s\n", serr.Message)
 	} else if n > 0 {
-		logging.Info("[core] 已装入预置技能 %d 条（AI 的能力清单由此派生；可在技能中心按需启停）\n", n)
+		logging.Info("[core] 已装入平台预置技能 %d 条\n", n)
 	}
-
-	// ②·续二 Payload 速查台的预置样例（2026-09-29 B2）：速查台是"主"表
-	// （payload_items / tool_commands），空表 = 页签打开什么都没有。
-	// 随程序带一份开箱样例（30 payload + 12 工具，带 AGPL-3.0 出处，R-3），
-	// **只装一次**（settings 里落标记；之后删了也不会被塞回来 —— 删是使用者的决定）。
-	// ⚠️ 失败**不拦启动**（与上面 SeedPresetSkills 同一取舍）：它是补数据，不是前置条件。
 	if n, serr := server.SeedPayloadSamples(ctx, deps); serr != nil {
-		logging.Warn("[core] ⚠️ 预置载荷样例未能装好：%s\n", serr.Message)
+		logging.Warn("[core] ⚠️ 平台 Payload 样例未能装好：%s\n", serr.Message)
 	} else if n > 0 {
-		logging.Info("[core] 已装入 Payload 预置样例 %d 条（知识库 → Payload 速查 页签可见）\n", n)
+		logging.Info("[core] 已装入平台 Payload 样例 %d 条\n", n)
 	}
-
-	// ②·续三 速查台投影对账（2026-09-30 B3）：同步链路的兜底（§7.3.6.3 ⑤）。
-	// 种子/导入已在写入事务里同步投影（G-3），对账管的是剩余情形：
-	// B2 时代落库的旧数据补投影（首轮自动补齐）、指纹漂移重写、孤儿清理。
-	// **只自动跑**（R-5）：启动首轮 + 每日一次；首轮在 goroutine 里跑，不拦监听。
 	stopReconcile := server.StartPayloadProjectionReconcile(ctx, deps)
 	defer stopReconcile()
+	// P4: system knowledge is read-only and bound to this installation build.
+	if n, serr := server.SeedSystemKnowledge(ctx, deps, version); serr != nil {
+		logging.Warn("[core] ⚠️ 系统知识未能全部装好：%s\n", serr.Message)
+	} else if n > 0 {
+		logging.Info("[core] 已装入系统只读知识 %d 条（build=%s）\n", n, version)
+	}
 
 	// ②·续三·乙 定时维护（2026-10-25）：自动定时备份（P2-④ 落地）+ 运行时
 	// 临时产物清理。启动首轮（延迟 30s 不拦监听）+ 每 24 小时一轮；开关每轮
@@ -406,23 +429,29 @@ func run() error {
 	stopMaintenance := server.StartMaintenance(ctx, deps)
 	defer stopMaintenance()
 
-	// ②·续五 计划任务调度（2026-10-26 计划任务批，登记簿 §102①）：每分钟看一眼
-	// 到期计划，走 createTaskCore（与界面/工作流/AI 同一道门）到期自动发扫描任务。
-	// 错过不补（跳过如实记原因）、同一计划同时只跑一个实例 —— 口径见
-	// docs/development/需求_计划任务_双栏清单_V1.0.md。stop 与维护轮同一条 defer 纪律。
-	stopScheduler := server.StartScheduler(ctx, deps)
-	defer stopScheduler()
+	// 持久化自动重试：到期任务从 SQLite 领取，核心重启后继续处理；
+	// 人工重试已替代 / 项目归档 / 工具禁用等都会在领取时复核后跳过。
+	stopTaskRetry := server.StartTaskRetryWorker(ctx, deps)
+	defer stopTaskRetry()
+	stopAuthExpiry := server.StartAuthorizationExpiryWorker(ctx, deps)
+	defer stopAuthExpiry()
 
 	// ②·续四 会话工具调用计数器（三级刹车的第三级）：一张表两处用 ——
 	// AIDispatcher 的硬闸按它放行，智能体运行开跑时按配置登记 run 的生效上限
 	// （SetSessionLimit）。必须在建分发器之前装填：晚一步 = 分发器自造一张，
 	// 智能体的上限登记就形同虚设。
 	deps.ToolBudget = server.NewAIToolBudget()
+	// AI 能力启动的后台智能体运行与 AgentService 共用同一张取消表：
+	// 没有它，智能体页点「中止」找不到对话发起的运行。
+	deps.AgentRuns = server.NewAgentRunRegistry()
+	// 工作流同理：AI 能力启动的运行必须能被同一 WorkflowService 取消入口找到。
+	deps.WorkflowRuns = server.NewWorkflowRunRegistry()
 
 	aiSup := aibridge.NewSupervisor(aibridge.Config{
-		PythonBin: findAIPython(*aiPython),
-		DataRoot:  root,
-		Dispatch:  server.AIDispatcher(deps),
+		PythonBin:       findAIPython(*aiPython),
+		DataRoot:        root,
+		Dispatch:        server.AIDispatcher(deps),
+		DispatchContext: server.AIDispatcherContext(deps),
 		// AI 的日志落点（★ 2026-10-23）：`data/logs/ai/` —— 与核心的 `logs/core/` 分端隔离。
 		// AI 侧不改代码（它的约定就是"日志走 stderr"），由核心把 stderr 搬进这个目录。
 		// 改造前这些行全混进核心自己的日志文件里，正是设计 §7.1 明文禁止的形态。
@@ -495,6 +524,51 @@ func run() error {
 	<-sig
 	logging.Info("\n[core] 收到退出信号，正在优雅停止…\n")
 	return nil
+}
+
+// backupBeforeProjectIsolation 只在实际已有旧业务库、且 0042 尚未执行时
+// 保存一份 SQLite 一致性快照。P1 的隔离迁移只改业务库；审计库、项目文件
+// 和向量目录不在本次 DDL/数据变换范围内，因此不需要做整目录复制。
+// 新装空库不生成无意义的备份。
+func backupBeforeProjectIsolation(
+	ctx context.Context, store *storage.Store, root string,
+) (string, error) {
+	var projectsTable int
+	if err := store.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='projects'`).
+		Scan(&projectsTable); err != nil {
+		return "", err
+	}
+	if projectsTable == 0 {
+		return "", nil
+	}
+	var migrationTable int
+	if err := store.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master
+		  WHERE type='table' AND name='schema_migrations'`).Scan(&migrationTable); err != nil {
+		return "", err
+	}
+	if migrationTable > 0 {
+		var alreadyApplied int
+		if err := store.Reader().QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM schema_migrations
+			  WHERE version LIKE '0042_%'`).Scan(&alreadyApplied); err != nil {
+			return "", err
+		}
+		if alreadyApplied > 0 {
+			return "", nil
+		}
+	}
+	dir := filepath.Join(root, "backups")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", err
+	}
+	destination := filepath.Join(dir, "pre-project-isolation-"+
+		time.Now().UTC().Format("20060102T150405.000000000Z")+".db")
+	if err := store.BackupInto(ctx, destination); err != nil {
+		return "", err
+	}
+	return destination, nil
 }
 
 // projectProbe 实现审计自愈时"业务库到底有没有这条记录"的判定。

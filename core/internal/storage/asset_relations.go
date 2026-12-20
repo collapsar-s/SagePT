@@ -382,6 +382,10 @@ func assetIDByKeyTx(ctx context.Context, tx *sql.Tx, projectID, dedupKey string)
 // 返回 (关系, 总数, 错误)。**截断时总数仍然如实**：界面据此写
 // 「共 N 条，本页显示 M 条」，不做静默截断。
 func (s *Store) ListAssetRelations(ctx context.Context, projectID string) ([]AssetRelationRow, int64, *status.Error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return nil, 0, serr
+	}
 	// ⚠️ 条件里**自带表别名 `r.`**，而两处 SQL 都写 `WHERE ` + 这个串（**不再自己加前缀**）——
 	//    两边都要带上 `FROM asset_relations r` 的别名，否则 `r.project_id` 解析不了。
 	//    本批踩到的形态是反过来：主查询硬编码了 `r.` 前缀、条件却给了裸 `1=1`
@@ -404,8 +408,8 @@ func (s *Store) ListAssetRelations(ctx context.Context, projectID string) ([]Ass
 		       r.to_asset_id,   ta.name, ta.type,
 		       r.relation_type, r.source_task_id, r.first_seen_at, r.last_seen_at
 		  FROM asset_relations r
-		  JOIN assets fa ON fa.id = r.from_asset_id
-		  JOIN assets ta ON ta.id = r.to_asset_id
+		  JOIN assets fa ON fa.id = r.from_asset_id AND fa.project_id = r.project_id
+		  JOIN assets ta ON ta.id = r.to_asset_id AND ta.project_id = r.project_id
 		 WHERE `+where+`
 		 ORDER BY r.relation_type, fa.name, ta.name
 		 LIMIT ?`, append(args, maxRelationsPerQuery)...)

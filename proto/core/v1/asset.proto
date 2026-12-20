@@ -52,7 +52,6 @@ message Asset {
 }
 
 message ListAssetsRequest {
-  string      project_id = 1;  // 空 = 全部项目
   string      state      = 2;  // open / closed，空 = 全部
   string      keyword    = 3;  // 匹配名称 / 主机 / 编号
   PageRequest page       = 4;
@@ -79,7 +78,6 @@ message AssetChange {
 }
 
 message ListAssetChangesRequest {
-  string      project_id  = 1;  // 空 = 全部项目
   string      change_type = 2;  // added / state_changed，空 = 全部
   PageRequest page        = 3;
 }
@@ -114,7 +112,6 @@ message AssetRelation {
 }
 
 message ListAssetRelationsRequest {
-  string project_id = 1;  // 空 = 全部项目
 }
 
 message ListAssetRelationsResponse {

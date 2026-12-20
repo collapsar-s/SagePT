@@ -68,6 +68,9 @@ type Config struct {
 	// （必经白名单闸门再路由到实现）；为 nil 时退化为**纯闸门**
 	// （`DispatchPeerRequest`：白名单里的方法也答"尚未接线"）。
 	Dispatch func(method string, params json.RawMessage) (any, *RPCError)
+	// DispatchContext 是带请求生命周期的新入口；非 nil 时优先于 Dispatch。
+	// 生产路径用它把父对话取消传到 capability.invoke，旧调用方保持兼容。
+	DispatchContext func(ctx context.Context, method string, params json.RawMessage) (any, *RPCError)
 	// LogDir 是 AI 子进程日志的落点目录（`data/logs/ai`）。
 	// 空 = 不落文件，AI 的输出只打核心的 stderr（改造前的行为）。
 	LogDir string
@@ -190,9 +193,8 @@ func (s *Supervisor) Ping(ctx context.Context) (PingResult, error) {
 
 // ChatStreamParams 是发给 Python 的 llm.chat 载荷（会话服务消费）。
 type ChatStreamParams struct {
-	SessionID string `json:"session_id"`
-	ProjectID string `json:"project_id,omitempty"`
-	Content   string `json:"content"`
+	ExecutionAuth string `json:"execution_auth"`
+	Content       string `json:"content"`
 	// History 是账本里读出的历史（截断由核心做，Python 不再自己裁）。
 	History []ChatHistoryMessage `json:"history"`
 	// ChannelID 指定本轮用哪个模型服务通道；空 = 默认通道。
@@ -264,17 +266,11 @@ func (s *Supervisor) Chat(
 // 注释在那边，这里不重复）；差异只在"目标驱动"——没有 user 提问与历史窗口，
 // 有 goal 与（续跑时）轨迹回放。
 type AgentRunParams struct {
-	// RunID 是这次运行的编号（agent_runs.id）。Python 侧拿它做取消配对
-	// （agent.cancel 按它停），tool.invoke 的 session_id 也带它 ——
-	// 会话工具调用刹车与 L3 跨轮判据都按它计数。
-	RunID string `json:"run_id"`
-	// AgentID 随载荷带给 AI 层做日志定位（真正的鉴权与校验在核心）。
-	AgentID string `json:"agent_id"`
+	ExecutionAuth string `json:"execution_auth"`
 	// SystemPrompt 是智能体的目标与硬约束（使用者写的）—— 安全纪律的基座
 	// 由 Python 侧叠加，不经载荷（纪律是"法律"，不随请求变）。
 	SystemPrompt string `json:"system_prompt"`
 	Goal         string `json:"goal"`
-	ProjectID    string `json:"project_id"`
 	ChannelID    string `json:"channel_id,omitempty"`
 	// History 是**续跑时**的轨迹回放（文本，见 server.RunAgentResume 的拼装）；
 	// 新开跑为空。
@@ -303,8 +299,8 @@ func (s *Supervisor) Agent(
 	return br.CallStreaming(ctx, "agent.run", params, onEvent)
 }
 
-// Request 转发一次**非流式**的专线请求（2026-10-03 向量批批次④起：
-// rag.search 混合检索这类"问一句、答一份"的调用）。
+// Request 转发一次**非流式**的专线请求（如按作用域集合的向量查询与索引
+// 维护这类"问一句、答一份"的调用）。
 // 不 ready 就如实报错 —— 调用方据此走降级路径（关键词检索照常）。
 func (s *Supervisor) Request(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	s.mu.Lock()
@@ -320,14 +316,16 @@ func (s *Supervisor) Request(ctx context.Context, method string, params any) (js
 //
 // 它是**尽力而为**的礼貌性停机：返回 ok=false（AI 进程不在 / 编号对不上）
 // 不算失败 —— 调用方那侧的取消语义由 ctx 打断与"先到的人赢"的落库守卫兜底。
-func (s *Supervisor) AgentCancel(ctx context.Context, runID string) (bool, error) {
+func (s *Supervisor) AgentCancel(ctx context.Context, executionAuth string) (bool, error) {
 	s.mu.Lock()
 	br, st := s.bridge, s.status.State
 	s.mu.Unlock()
 	if st != StateReady || br == nil {
 		return false, fmt.Errorf("AI 进程当前不可用（状态 %s）", st)
 	}
-	raw, err := br.Call(ctx, "agent.cancel", map[string]string{"run_id": runID})
+	raw, err := br.Call(ctx, "agent.cancel", map[string]string{
+		"execution_auth": executionAuth,
+	})
 	if err != nil {
 		return false, err
 	}
@@ -445,7 +443,11 @@ func (s *Supervisor) spawnAndVerify() (*Bridge, PingResult, error) {
 		// （生产路径 main.go 一定注入 AIDispatcher，这条只是防呆。）
 		dispatch = DispatchPeerRequest
 	}
-	bridge := New(cmd, Options{Dispatch: dispatch, StderrLog: s.stderrLog})
+	bridge := New(cmd, Options{
+		Dispatch:        dispatch,
+		DispatchContext: s.cfg.DispatchContext,
+		StderrLog:       s.stderrLog,
+	})
 	if err := bridge.Start(); err != nil {
 		return nil, PingResult{}, err
 	}

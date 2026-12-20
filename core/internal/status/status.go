@@ -53,6 +53,24 @@ const (
 	// 却没给错误码，这里按名字配码，并已回写进 §5.12.1 的码表（文档与代码一致）。
 	CodeEvidenceRequired  = "EVIDENCE_REQUIRED"
 	CodeInvalidTransition = "INVALID_TRANSITION"
+
+	// 授权 / 审批相关错误码（0040 授权基线一期）。
+	CodeAuthorizationDenied = "AUTHORIZATION_DENIED"
+	CodeAuthorizationStale  = "AUTHORIZATION_STALE"
+	CodeApprovalRequired    = "APPROVAL_REQUIRED"
+	CodeApprovalInvalid     = "APPROVAL_INVALID"
+
+	// 项目作用域相关错误码。
+	CodeProjectScopeRequired         = "PROJECT_SCOPE_REQUIRED"
+	CodeProjectScopeClosed           = "PROJECT_SCOPE_CLOSED"
+	CodeProjectArchived              = "PROJECT_ARCHIVED"
+	CodeProjectObjectNotFound        = "PROJECT_OBJECT_NOT_FOUND"
+	CodePlatformScopeRejected        = "PLATFORM_SCOPE_REJECTED"
+	CodeProjectScopeMismatch         = "PROJECT_SCOPE_MISMATCH"
+	CodeProjectCapabilityUnavailable = "PROJECT_CAPABILITY_UNAVAILABLE"
+	CodeIsolationMigrationRequired   = "ISOLATION_MIGRATION_REQUIRED"
+	CodeGlobalBusinessScopeRemoved   = "GLOBAL_BUSINESS_SCOPE_REMOVED"
+	CodeMethodAccessUnclassified     = "METHOD_ACCESS_UNCLASSIFIED"
 )
 
 // Error 是跨层统一的错误类型。上层（gRPC server / JSON-RPC）把它翻译成 Status。
@@ -200,4 +218,97 @@ func EvidenceRequired(format string, args ...any) *Error {
 func InvalidTransition(from, to, format string, args ...any) *Error {
 	e := newError(CodeInvalidTransition, fmt.Sprintf(format, args...), CategoryValidation, false)
 	return e.WithDetail("from", from).WithDetail("to", to)
+}
+
+// AuthorizationDenied 表示授权守卫的裁决为拒绝（基线缺失、范围外、预算超限等）。
+func AuthorizationDenied(reasonCode, format string, args ...any) *Error {
+	e := newError(CodeAuthorizationDenied, fmt.Sprintf(format, args...), CategoryPermission, false)
+	if reasonCode != "" {
+		e = e.WithDetail("reason_code", reasonCode)
+	}
+	return e
+}
+
+// AuthorizationStale 表示原授权决定/基线已失效，必须派生新尝试重新授权。
+func AuthorizationStale(reasonCode, format string, args ...any) *Error {
+	e := newError(CodeAuthorizationStale, fmt.Sprintf(format, args...), CategoryPermission, false)
+	if reasonCode != "" {
+		e = e.WithDetail("reason_code", reasonCode)
+	}
+	return e
+}
+
+// ApprovalRequired 表示该尝试必须完成人工审批后才能开始执行。
+func ApprovalRequired(format string, args ...any) *Error {
+	return newError(CodeApprovalRequired, fmt.Sprintf(format, args...), CategoryPermission, false)
+}
+
+// ApprovalInvalid 表示审批单未通过、已过期、已撤销或已被消费。
+func ApprovalInvalid(format string, args ...any) *Error {
+	return newError(CodeApprovalInvalid, fmt.Sprintf(format, args...), CategoryPermission, false)
+}
+
+// ProjectScopeRequired 表示项目业务方法没有携带核心签发的活动作用域。
+func ProjectScopeRequired(format string, args ...any) *Error {
+	return newError(CodeProjectScopeRequired, fmt.Sprintf(format, args...), CategoryPermission, false)
+}
+
+// ProjectScopeClosed 表示作用域已关闭、过期、被撤销或窗口绑定不匹配。
+func ProjectScopeClosed(format string, args ...any) *Error {
+	return newError(CodeProjectScopeClosed, fmt.Sprintf(format, args...), CategoryPermission, false)
+}
+
+// ProjectArchivedError 表示归档项目不能签发新作用域或继续派发动作。
+func ProjectArchivedError(format string, args ...any) *Error {
+	return newError(CodeProjectArchived, fmt.Sprintf(format, args...), CategoryPermission, false)
+}
+
+// ProjectObjectNotFound 同时覆盖对象不存在和对象属于另一项目，不泄漏差异。
+func ProjectObjectNotFound(format string, args ...any) *Error {
+	return newError(CodeProjectObjectNotFound, fmt.Sprintf(format, args...), CategoryValidation, false)
+}
+
+// PlatformScopeRejected 表示平台方法携带项目作用域，或平台路径试图读取项目业务对象。
+func PlatformScopeRejected(format string, args ...any) *Error {
+	return newError(CodePlatformScopeRejected, fmt.Sprintf(format, args...), CategoryPermission, false)
+}
+
+// ProjectScopeMismatch 表示请求体或嵌套引用选择了当前项目以外的对象。
+func ProjectScopeMismatch(format string, args ...any) *Error {
+	return newError(CodeProjectScopeMismatch, fmt.Sprintf(format, args...), CategoryPermission, false)
+}
+
+// ProjectCapabilityUnavailable 表示 P1 已关闭尚未完成项目化改造的旧能力入口。
+func ProjectCapabilityUnavailable(capability string) *Error {
+	return newError(
+		CodeProjectCapabilityUnavailable,
+		fmt.Sprintf("%s 在项目作用域改造完成前不可用", capability),
+		CategoryPermission,
+		false,
+	)
+}
+
+// IsolationMigrationRequired 表示旧数据隔离迁移尚未完成，不能回落到旧全局查询。
+func IsolationMigrationRequired(format string, args ...any) *Error {
+	return newError(CodeIsolationMigrationRequired, fmt.Sprintf(format, args...), CategoryPermission, false)
+}
+
+// GlobalBusinessScopeRemoved 表示原跨项目业务统计/趋势入口已被移除。
+func GlobalBusinessScopeRemoved(feature string) *Error {
+	return newError(
+		CodeGlobalBusinessScopeRemoved,
+		fmt.Sprintf("%s 已移除；查看业务数据必须先打开一个项目", feature),
+		CategoryPermission,
+		false,
+	)
+}
+
+// MethodAccessUnclassified 表示公开 gRPC 方法没有在核心注册表中登记访问类别。
+func MethodAccessUnclassified(method string) *Error {
+	return newError(
+		CodeMethodAccessUnclassified,
+		fmt.Sprintf("gRPC 方法 %s 未登记项目访问类别", method),
+		CategoryPermission,
+		false,
+	)
 }

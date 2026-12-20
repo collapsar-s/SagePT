@@ -125,24 +125,6 @@ func TestAISessionLedgerOverRPC(t *testing.T) {
 	}
 }
 
-// project_id 给了就必须真实存在：这里先拦出中文人话（外键也会拦，但报错不是人话）。
-func TestAISessionCreateRejectsUnknownProject(t *testing.T) {
-	h := newHarness(t)
-	conn := dialWithToken(t, h.addr)
-
-	resp := createAISession(t, conn, &pb.CreateAISessionRequest{ProjectId: "不存在的项目"})
-	if resp.GetStatus().GetCode() == "" {
-		t.Fatalf("绑到不存在的项目应当被拒绝，实际通过了")
-	}
-
-	// 真项目必须放行（可空项目 = 跨项目分析，是设计 §7.3.6 的明确口径，另一条用例已覆盖）
-	pid := newProject(t, conn, "有授权的项目")
-	ok := createAISession(t, conn, &pb.CreateAISessionRequest{Title: "项目内", ProjectId: pid})
-	if code := ok.GetStatus().GetCode(); code != "" {
-		t.Fatalf("绑真实项目被误拒 [%s] %s", code, ok.GetStatus().GetMessage())
-	}
-}
-
 // 读一场**不存在**的会话的消息：报 NOT_FOUND（code 非空），不是空的"共 0 条"。
 func TestAIListMessagesOfMissingSessionIsNotFound(t *testing.T) {
 	h := newHarness(t)

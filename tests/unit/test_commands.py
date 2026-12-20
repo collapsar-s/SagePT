@@ -115,6 +115,9 @@ class FakeClient:
             ResumeTask=self._resume_task,
             RetryTask=self._retry_task,
             ReviewFinding=self._review_finding,
+            DecideApproval=self._decide_approval,
+            CreateAuthorizationBaseline=self._create_authorization_baseline,
+            RevokeAuthorizationBaseline=self._revoke_authorization_baseline,
         )
         self.tools = SimpleNamespace(
             RegisterExternalTool=self._register_tool,
@@ -185,6 +188,40 @@ class FakeClient:
         self.sent.append(req)
         return self._review_resp if self._review_resp is not None \
             else _finding_reviewed(state=req.state)
+
+    def _decide_approval(self, req):
+        self.sent.append(req)
+        return task_pb2.DecideApprovalResponse(
+            approval=task_pb2.ApprovalRequest(
+                id=req.id,
+                status="approved" if req.approve else "rejected",
+                decided_by="user",
+            ),
+            status=common_pb2.Status(),
+        )
+
+    def _create_authorization_baseline(self, req):
+        self.sent.append(req)
+        return task_pb2.CreateAuthorizationBaselineResponse(
+            baseline=task_pb2.AuthorizationBaseline(
+                id="b-new", project_id="p1", version=2, status="active",
+                allowed_targets=list(req.allowed_targets),
+                allowed_actions=list(req.allowed_actions),
+                allowed_ports=req.allowed_ports,
+            ),
+            status=common_pb2.Status(),
+            stopped_tasks=1,
+        )
+
+    def _revoke_authorization_baseline(self, req):
+        self.sent.append(req)
+        return task_pb2.RevokeAuthorizationBaselineResponse(
+            baseline=task_pb2.AuthorizationBaseline(
+                id=req.id, version=1, status="revoked",
+            ),
+            status=common_pb2.Status(),
+            stopped_tasks=1,
+        )
 
     # --- 外部工具（批次 A）：响应可编排，默认回显成功 ---
     def _register_tool(self, req):
@@ -310,53 +347,58 @@ class TestCreateTask(unittest.TestCase):
         )
 
     def test_success(self) -> None:
-        result = commands.Commands(self.client).create_task(
-            project_name="内网评估", type_code="recon", tool="内置 dnsx",
+        result = commands.Commands(self.client, project_id="p1").create_task(
+            type_code="recon", tool="内置 dnsx",
             target="example.com", ports_text="80",
         )
         self.assertTrue(result.ok, result.message)
         sent = self.client.sent[0]
-        self.assertEqual(sent.project_id, "p1")
+        self.assertFalse(hasattr(sent, "project_id"),
+                         "P5：任务请求不再携带 project_id 选择器")
         self.assertEqual(sent.type, "recon")
         self.assertEqual(sent.tool, "内置 dnsx")
         self.assertEqual(list(sent.ports), [80])
         self.assertEqual(sent.source, "ui")
+        self.assertTrue(sent.request_id)
+        self.assertEqual(sent.origin.channel, "ui")
+        self.assertEqual(sent.origin.label, "人工创建任务")
+        self.assertEqual(sent.start_policy, "manual")
 
-    def test_project_name_is_resolved_to_id(self) -> None:
-        """下拉里给的是项目名，后台要的是 id —— 必须换过来再发。"""
-        commands.Commands(self.client).create_task(
-            project_name="内网评估", type_code="recon", tool="x", target="a.com"
+    def test_project_comes_from_window_scope_not_display_name(self) -> None:
+        """项目名只用于显示；请求里已没有 project_id，项目只由核心作用域决定。"""
+        result = commands.Commands(self.client, project_id="p1").create_task(
+            type_code="recon", tool="x", target="a.com"
         )
-        self.assertEqual(self.client.sent[0].project_id, "p1")
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(hasattr(self.client.sent[0], "project_id"))
 
-    def test_unknown_project_is_rejected_without_sending(self) -> None:
+    def test_no_open_project_is_rejected_without_sending(self) -> None:
         result = commands.Commands(self.client).create_task(
-            project_name="不存在的项目", type_code="recon", tool="x", target="a.com"
+            type_code="recon", tool="x", target="a.com"
         )
         self.assertFalse(result.ok)
-        self.assertIn("找不到项目", result.message)
+        self.assertIn("打开一个项目", result.message)
         self.assertEqual(self.client.sent, [])
 
-    def test_ambiguous_project_name_is_refused(self) -> None:
-        """同名项目有两个时**不许随便挑一个** —— 会把任务挂到别的项目上。"""
+    def test_duplicate_display_names_cannot_switch_scope(self) -> None:
+        """同名项目不会参与选择；请求只跟随已绑定的窗口 project_id。"""
         client = FakeClient(projects=(
             project_pb2.Project(id="p1", name="同名"),
             project_pb2.Project(id="p2", name="同名"),
         ))
-        result = commands.Commands(client).create_task(
-            project_name="同名", type_code="recon", tool="x", target="a.com"
+        result = commands.Commands(client, project_id="p1").create_task(
+            type_code="recon", tool="x", target="a.com"
         )
-        self.assertFalse(result.ok)
-        self.assertIn("多个项目", result.message)
-        self.assertEqual(client.sent, [])
+        self.assertTrue(result.ok, result.message)
+        self.assertFalse(hasattr(client.sent[0], "project_id"))
 
     # 「授权范围 / RoE 门禁」模块已整体删除：命令层对目标格式的本地识别
     # （原依赖 infer_scope_type）随之移除，create_task 现仅做空值 / 空格校验，
     # 目标合法性交由后台判定，故 test_unrecognised_target_is_rejected 用例删除。
 
     def test_bad_port_is_rejected(self) -> None:
-        result = commands.Commands(self.client).create_task(
-            project_name="内网评估", type_code="recon", tool="x",
+        result = commands.Commands(self.client, project_id="p1").create_task(
+            type_code="recon", tool="x",
             target="a.com", ports_text="abc",
         )
         self.assertFalse(result.ok)
@@ -377,8 +419,8 @@ class TestCreateTask(unittest.TestCase):
         result = commands.Commands(FakeClient(
             resp=None, task_resp=resp,
             projects=(project_pb2.Project(id="p1", name="内网评估"),),
-        )).create_task(
-            project_name="内网评估", type_code="recon", tool="x",
+        ), project_id="p1").create_task(
+            type_code="recon", tool="x",
             target="192.168.9.9",
         )
         self.assertFalse(result.ok)
@@ -500,6 +542,16 @@ class TestControlTask(unittest.TestCase):
         self.assertTrue(result.ok, result.message)
         sent = client.sent[0]
         self.assertTrue(sent.re_execute)
+        self.assertEqual(sent.trigger_kind, "re_execute")
+
+    def test_retry_carries_manual_trigger_kind_and_request_key(self) -> None:
+        client = FakeClient()
+        result = commands.Commands(client).control_task(task_id="t1", action="重试")
+        self.assertTrue(result.ok, result.message)
+        sent = client.sent[0]
+        self.assertFalse(sent.re_execute)
+        self.assertEqual(sent.trigger_kind, "manual_retry")
+        self.assertTrue(sent.idem_key)
 
     def test_retry_carries_derived_task_id(self) -> None:
         """派生成功必须带回**新任务编号** —— 界面靠它跳转，不能丢。"""
@@ -540,6 +592,60 @@ class TestControlTask(unittest.TestCase):
         self.assertIn("连不上核心", result.message)
 
 
+class TestTaskAuthorizationCommands(unittest.TestCase):
+    def test_decide_approval_maps_approve_and_reject(self) -> None:
+        fake = FakeClient()
+        approved = commands.Commands(fake).decide_approval(
+            approval_id="a1", approve=True, reason="确认范围")
+        self.assertTrue(approved.ok, approved.message)
+        self.assertEqual(fake.sent[-1].id, "a1")
+        self.assertTrue(fake.sent[-1].approve)
+        self.assertIn("已批准", approved.message)
+        rejected = commands.Commands(fake).decide_approval(
+            approval_id="a1", approve=False)
+        self.assertTrue(rejected.ok, rejected.message)
+        self.assertIn("已拒绝", rejected.message)
+        self.assertFalse(rejected.data["status"] == "approved")
+
+    def test_create_baseline_parses_targets_and_reports_stop_requests(self) -> None:
+        fake = FakeClient(projects=(project_pb2.Project(id="p1", name="项目A"),))
+        result = commands.Commands(fake, project_id="p1").create_authorization_baseline(
+            allowed_targets="10.0.0.0/24, example.com\n*.test.local",
+            allowed_actions=["initial", "start"],
+            allowed_ports="80,443",
+            approval_required_risks=["high"],
+            budget_json='{"max_tasks":3}',
+        )
+        self.assertTrue(result.ok, result.message)
+        req = fake.sent[-1]
+        self.assertFalse(hasattr(req, "project_id"))
+        self.assertEqual(req.allowed_targets, ["10.0.0.0/24", "example.com", "*.test.local"])
+        self.assertEqual(req.allowed_actions, ["initial", "start"])
+        self.assertEqual(req.approval_required_risks, ["high"])
+        self.assertEqual(req.allowed_ports, "80,443")
+        self.assertIn("等待执行器确认", result.message)
+        self.assertEqual(result.data["stopped_tasks"], 1)
+
+    def test_revoke_baseline_reports_pending_stop_confirmation(self) -> None:
+        fake = FakeClient()
+        result = commands.Commands(fake).revoke_authorization_baseline(
+            baseline_id="b1", reason="结束项目")
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(fake.sent[-1].id, "b1")
+        self.assertIn("已请求停止", result.message)
+        self.assertIn("等待执行器确认", result.message)
+
+    def test_create_baseline_requires_targets_and_actions(self) -> None:
+        fake = FakeClient(projects=(project_pb2.Project(id="p1", name="项目A"),))
+        missing_target = commands.Commands(fake, project_id="p1").create_authorization_baseline(
+            allowed_targets=" ", allowed_actions=["initial"])
+        self.assertFalse(missing_target.ok)
+        missing_action = commands.Commands(fake, project_id="p1").create_authorization_baseline(
+            allowed_targets="*", allowed_actions=[])
+        self.assertFalse(missing_action.ok)
+        self.assertEqual(fake.sent, [])
+
+
 class TestOfflineCommands(unittest.TestCase):
     def test_reports_reason_instead_of_pretending(self) -> None:
         """没连上核心时必须失败，并且说清原因 —— 不能静默、不能假装成功。"""
@@ -550,6 +656,9 @@ class TestOfflineCommands(unittest.TestCase):
         self.assertIn("未找到核心程序", offline.update_project(project_id="p1").message)
         self.assertIn("未找到核心程序", offline.archive_project(project_id="p1").message)
         self.assertIn("未找到核心程序", offline.control_task(task_id="t1").message)
+        self.assertIn("未找到核心程序", offline.decide_approval().message)
+        self.assertIn("未找到核心程序", offline.create_authorization_baseline().message)
+        self.assertIn("未找到核心程序", offline.revoke_authorization_baseline().message)
 # 「授权范围」模块已整体删除，TestScopeFullPortsFlag（parse_scope_lines /
 # allow_full_ports）随之移除。
 # 「审批」模块已整体删除，TestDecideApproval / TestExtendApprovalTimeout

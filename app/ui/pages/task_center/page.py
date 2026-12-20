@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QStackedWidget, QVBoxLayout, QWidget
 
 from ...widgets.button import SecondaryButton
@@ -9,8 +10,11 @@ from ...components.dialog import ConfirmDialog
 from ...components.page import PageHeader
 from ..base import BasePage
 from ....services import services
+from ....infrastructure.rpc.client import CoreUnavailable
 from .detail_view import TaskDetailView
 from .list_view import TaskListView
+from .authorization_dialog import AuthorizationBaselineDialog
+from .execution_plan_dialog import ExecutionPlanDialog
 
 #: 这些动作改变任务自身状态或对外发包，先确认再动手；
 #: 重试 / 重新执行是"派生新任务"，直接执行（「暂停 / 恢复」已撤，急停由取消承担）
@@ -29,7 +33,7 @@ class TaskCenterPage(BasePage):
     """任务中心。
 
     SagePT 的统一执行管理中心：AI 助手 / MCP 客户端 / Agent / 工作流 / 信息探测 /
-    漏洞验证 / 定时任务 / 人工 产生的执行最终都汇入这里，
+    漏洞验证 / 人工产生的执行最终都汇入这里；旧版本定时任务的历史也保留在这里，
     由任务中心统一调度与追溯。
 
     任务来源共 8 类（设计方案 §6.1.6，见 `specs/tasks.py` 的 `SOURCE_ENUM`；
@@ -50,18 +54,25 @@ class TaskCenterPage(BasePage):
         list_lay.setContentsMargins(0, 0, 0, 0)
         list_lay.setSpacing(16)
 
-        export_btn = SecondaryButton("导出任务记录", icon="download")
-        # 导出**当前筛选出的全部任务**（列表没有勾选框）。流程全在共用件里。
+        export_btn = SecondaryButton("导出当前页", icon="download")
+        # 服务端分页后不再把当前页冒充成“筛选出的全部任务”。
         export_btn.clicked.connect(lambda: self.task_list.export_filtered(self.toast))
+        baseline_btn = SecondaryButton("授权基线", icon="shield-check")
+        baseline_btn.clicked.connect(lambda: self.open_baseline_dialog())
+        plan_btn = SecondaryButton("执行计划", icon="list")
+        plan_btn.clicked.connect(lambda: self.open_plan_dialog())
         self.header = PageHeader(
             "任务中心",
             description="所有异步执行的统一入口：统一调度、状态管理、结果追溯。",
-            actions=[export_btn],
+            actions=[plan_btn, baseline_btn, export_btn],
         )
         list_lay.addWidget(self.header)
 
         self.task_list = TaskListView(window)
         self.task_list.openRequested.connect(self.open_task)
+        self.task_list.openWithTabRequested.connect(
+            lambda task_id, tab: self.open_task(task_id, tab=tab)
+        )
         self.task_list.controlRequested.connect(self._on_task_control)
         self.task_list.batchRequested.connect(self._on_batch_control)
         list_lay.addWidget(self.task_list, 1)
@@ -70,6 +81,21 @@ class TaskCenterPage(BasePage):
         self.detail_view = TaskDetailView(window)
         self.detail_view.backRequested.connect(self.show_list)
         self.detail_view.actionRequested.connect(self._on_task_control)
+        self.detail_view.taskLinkRequested.connect(self.open_task)
+        self.detail_view.originLinkRequested.connect(self._on_open_origin)
+        self.detail_view.approvalDecisionRequested.connect(
+            self._on_approval_decision
+        )
+        self.detail_view.baselineRequested.connect(
+            lambda project_id="": self.open_baseline_dialog(project_id=project_id)
+        )
+
+        # 核心事件常成批到达（进度、日志、审计）。短窗口合并同一批刷新；
+        # 最后一条事件仍会触发一次，状态和日志不会停在旧画面。
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(120)
+        self._refresh_timer.timeout.connect(self._refresh_from_core)
 
         self.stack.addWidget(self.list_view)
         self.stack.addWidget(self.detail_view)
@@ -87,6 +113,35 @@ class TaskCenterPage(BasePage):
     def show_list(self) -> None:
         self.stack.setCurrentWidget(self.list_view)
         self.task_list.refresh()
+
+    def _on_open_origin(self, channel: str, root_ref: str) -> None:
+        """从任务来源卡片跳回来源页面；编号不存在时不猜、不造页面。"""
+        router = getattr(self.window_ref, "router", None)
+        if channel == "workflow" and root_ref:
+            if router is not None and router.navigate("workflow"):
+                page = router.page("workflow")
+                if hasattr(page, "open_run"):
+                    page.open_run(root_ref)
+                    return
+        elif channel == "ai" and root_ref:
+            try:
+                session = services.chat.session(root_ref)
+                if session is not None:
+                    if router is not None and router.navigate("ai_assistant"):
+                        page = router.page("ai_assistant")
+                        if hasattr(page, "open_session"):
+                            page.open_session(root_ref)
+                            return
+                run = services.agent.trace(root_ref)
+                if run is not None:
+                    if router is not None and router.navigate("agents"):
+                        page = router.page("agents")
+                        if hasattr(page, "open_run_trace"):
+                            page.open_run_trace(root_ref)
+                            return
+            except CoreUnavailable:
+                pass
+        self.toast("该来源没有可打开的页面，来源编号已保留在概览卡片中")
 
     def _on_task_control(self, task_id: str, action: str) -> None:
         """单个控制动作：确认 → 后台 → 如实回话 → 刷新。
@@ -113,6 +168,47 @@ class TaskCenterPage(BasePage):
         derived = result.data.get("derived_task_id")
         if derived:
             self.open_task(derived)
+
+    def _on_approval_decision(self, approval_id: str, approve: bool) -> None:
+        if not approval_id:
+            self.toast("缺少审批单编号", icon="alert-triangle")
+            return
+        result = services.task.decide_approval(
+            approval_id=approval_id, approve=approve,
+            reason="界面审批" if approve else "界面拒绝",
+        )
+        if not result.ok:
+            self.toast(result.message, icon="alert-triangle")
+            return
+        self.toast(result.message, icon="check-circle")
+        cur = self.detail_view.current_task_id()
+        self.task_list.refresh()
+        if cur and self.stack.currentWidget() is self.detail_view:
+            self.detail_view.load(cur)
+
+    def open_baseline_dialog(self, *, project_id: str = "") -> None:
+        dialog = AuthorizationBaselineDialog(
+            self.window_ref, project_id=project_id,
+        )
+        dialog.changed.connect(self._on_baseline_changed)
+        dialog.exec()
+
+    def _on_baseline_changed(self) -> None:
+        self.task_list.refresh()
+        cur = self.detail_view.current_task_id()
+        if cur and self.stack.currentWidget() is self.detail_view:
+            self.detail_view.load(cur)
+
+    def open_plan_dialog(self, *, project_id: str = "") -> None:
+        dialog = ExecutionPlanDialog(self.window_ref, project_id=project_id)
+        dialog.changed.connect(self._on_plan_changed)
+        dialog.exec()
+
+    def _on_plan_changed(self) -> None:
+        self.task_list.refresh()
+        cur = self.detail_view.current_task_id()
+        if cur and self.stack.currentWidget() is self.detail_view:
+            self.detail_view.load(cur)
 
     def _on_batch_control(self, action: str) -> None:
         """批量控制：逐条发指令（后台没有批量指令），结果如实汇总。"""
@@ -155,6 +251,11 @@ class TaskCenterPage(BasePage):
         "来了事件就是任务变了"** —— 但刷新本身仍然是安全的：这里只重取
         任务列表与当前详情，一次 RPC，且只在**本页可见**时做。
         """
+        if not self.isVisible():
+            return
+        self._refresh_timer.start()
+
+    def _refresh_from_core(self) -> None:
         if not self.isVisible():
             return
         self.task_list.refresh()

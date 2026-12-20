@@ -163,21 +163,18 @@ func (x *AuditRecord) GetBusinessRef() string {
 
 type QueryAuditLogRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// 按项目过滤。空串 = 不按项目过滤（全部项目的记录 —— 系统设置 → 日志
-	// 的全局检索就走这条路，设计方案 D-23 / C-14 把审计入口定在那里）。
-	ProjectId string `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	// 分页。审计记录量大，沿用资产/变化记录的 keyset 游标约定（§6.2 大列表性能预算）。
-	Page *PageRequest `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	Page *PageRequest `protobuf:"bytes,1,opt,name=page,proto3" json:"page,omitempty"`
 	// 按操作者过滤（`audit_log.actor`）。空串 = 不过滤。
 	// 取值（`audit.Actor*` 常量）：`user`（人在界面上做的）、
 	// `ai-agent`（AI 进程经专线发起的，2026-09-26 起 `tool.invoke` 建任务即产生）、
 	// `system`（核心自己记的，如 `audit_degraded`）、`mcp-client`（表结构预留，
 	// MCP 双向落地前不会有记录）。
-	Actor string `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
+	Actor string `protobuf:"bytes,2,opt,name=actor,proto3" json:"actor,omitempty"`
 	// 按事件类型过滤。取值是**核心写进审计库的原样字符串**（带 `_intent` 后缀），
 	// 与事件总线的 `event_type` 是两套词汇表 —— 界面下拉里的显示名走
 	// `mapping.AUDIT_EVENT_NAME`，透传的仍是原样字符串。空串 = 不过滤。
-	EventType     string `protobuf:"bytes,4,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	EventType     string `protobuf:"bytes,3,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -210,13 +207,6 @@ func (x *QueryAuditLogRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use QueryAuditLogRequest.ProtoReflect.Descriptor instead.
 func (*QueryAuditLogRequest) Descriptor() ([]byte, []int) {
 	return file_core_v1_audit_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *QueryAuditLogRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
 }
 
 func (x *QueryAuditLogRequest) GetPage() *PageRequest {
@@ -318,14 +308,12 @@ const file_core_v1_audit_proto_rawDesc = "" +
 	"\x06ts_utc\x18\b \x01(\tR\x05tsUtc\x12\x16\n" +
 	"\x06status\x18\t \x01(\tR\x06status\x12!\n" +
 	"\fbusiness_ref\x18\n" +
-	" \x01(\tR\vbusinessRef\"\x94\x01\n" +
-	"\x14QueryAuditLogRequest\x12\x1d\n" +
+	" \x01(\tR\vbusinessRef\"u\n" +
+	"\x14QueryAuditLogRequest\x12(\n" +
+	"\x04page\x18\x01 \x01(\v2\x14.core.v1.PageRequestR\x04page\x12\x14\n" +
+	"\x05actor\x18\x02 \x01(\tR\x05actor\x12\x1d\n" +
 	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12(\n" +
-	"\x04page\x18\x02 \x01(\v2\x14.core.v1.PageRequestR\x04page\x12\x14\n" +
-	"\x05actor\x18\x03 \x01(\tR\x05actor\x12\x1d\n" +
-	"\n" +
-	"event_type\x18\x04 \x01(\tR\teventType\"\x9b\x01\n" +
+	"event_type\x18\x03 \x01(\tR\teventType\"\x9b\x01\n" +
 	"\x15QueryAuditLogResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12.\n" +
 	"\arecords\x18\x02 \x03(\v2\x14.core.v1.AuditRecordR\arecords\x12)\n" +

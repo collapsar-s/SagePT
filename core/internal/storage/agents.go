@@ -19,7 +19,9 @@ import (
 // C-30/C-31 整体移除，能力范围 = 技能绑定）；也**没有知识库列**（P0-3：知识库未建，
 // 不放假列）。SkillIDs 从 agent_skills 关联表读出，不属于 agents 表本身的列。
 type AgentRow struct {
-	ID string
+	ID        string
+	OwnerKind string
+	ProjectID string
 	// Name 是它被选中时的唯一人话标识（UNIQUE 约束兜底）。
 	Name         string
 	Description  string
@@ -120,6 +122,8 @@ const (
 )
 
 // NewAgent 构造一个待建的智能体。id 与时间戳在这里生成。
+// NewAgent constructs an unbound agent value only for upgrade/test fixtures.
+// It is not writable: CreateAgentTx requires an explicit project.
 func NewAgent(name, systemPrompt string) AgentRow {
 	now := time.Now().UTC().Format(time.RFC3339)
 	return AgentRow{
@@ -134,6 +138,13 @@ func NewAgent(name, systemPrompt string) AgentRow {
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
+}
+
+func NewAgentForProject(projectID, name, systemPrompt string) AgentRow {
+	ag := NewAgent(name, systemPrompt)
+	ag.OwnerKind = "project"
+	ag.ProjectID = strings.TrimSpace(projectID)
+	return ag
 }
 
 // NewAgentRun 构造一次待跑的运行。状态固定 running：调用方**先建记录再立刻开跑**
@@ -155,7 +166,7 @@ func NewAgentRun(agentID, goal, projectID string, maxIterations, maxToolCalls in
 	}
 }
 
-const agentSelect = `SELECT id, name, COALESCE(description,''), system_prompt,
+const agentSelect = `SELECT id, owner_kind, project_id, name, COALESCE(description,''), system_prompt,
 	COALESCE(channel_id,''), max_iterations, tool_call_limit, step_timeout_seconds,
 	run_timeout_seconds, max_retries, use_knowledge, created_at, updated_at FROM agents`
 
@@ -169,16 +180,24 @@ const agentRunSelect = `SELECT id, agent_id, goal, project_id, status,
 // CreateAgentTx 在事务里写入智能体 + 整组绑定（同一事务：绑定写一半的智能体
 // 比"没写进去"更糟 —— 界面显示绑了 3 个技能，实际只有 2 个）。
 func (s *Store) CreateAgentTx(ctx context.Context, tx *sql.Tx, ag AgentRow) error {
+	projectID, serr := scopeProjectID(ctx, ag.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	if projectID != "" {
+		ag.ProjectID = projectID
+	}
+	ag.OwnerKind = "project"
 	if err := checkAgentRow(ag); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agents
-		  (id, name, description, system_prompt, channel_id, max_iterations,
+		  (id, owner_kind, project_id, name, description, system_prompt, channel_id, max_iterations,
 		   tool_call_limit, step_timeout_seconds, run_timeout_seconds,
 		   max_retries, use_knowledge, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ag.ID, ag.Name, nullable(ag.Description), ag.SystemPrompt,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ag.ID, ag.OwnerKind, ag.ProjectID, ag.Name, nullable(ag.Description), ag.SystemPrompt,
 		nullable(ag.ChannelID), ag.MaxIterations,
 		ag.ToolCallLimit, ag.StepTimeoutSeconds, ag.RunTimeoutSeconds,
 		ag.MaxRetries, ag.UseKnowledge,
@@ -200,18 +219,30 @@ func (s *Store) CreateAgent(ctx context.Context, ag AgentRow) error {
 //
 // 返回影响的行数：0 表示智能体不存在（调用方据此报 NOT_FOUND，而不是"改好了"）。
 func (s *Store) UpdateAgentTx(ctx context.Context, tx *sql.Tx, ag AgentRow) (int64, error) {
+	projectID, serr := scopeProjectID(ctx, ag.ProjectID)
+	if serr != nil {
+		return 0, serr
+	}
+	if projectID != "" {
+		ag.ProjectID = projectID
+	}
 	if err := checkAgentRow(ag); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `
+	query := `
 		UPDATE agents SET name = ?, description = ?, system_prompt = ?, channel_id = ?,
 		  max_iterations = ?, tool_call_limit = ?, step_timeout_seconds = ?,
 		  run_timeout_seconds = ?, max_retries = ?, use_knowledge = ?, updated_at = ?
-		WHERE id = ?`,
-		ag.Name, nullable(ag.Description), ag.SystemPrompt, nullable(ag.ChannelID),
+		WHERE id = ?`
+	args := []any{ag.Name, nullable(ag.Description), ag.SystemPrompt, nullable(ag.ChannelID),
 		ag.MaxIterations, ag.ToolCallLimit, ag.StepTimeoutSeconds,
 		ag.RunTimeoutSeconds, ag.MaxRetries, ag.UseKnowledge,
-		time.Now().UTC().Format(time.RFC3339), ag.ID)
+		time.Now().UTC().Format(time.RFC3339), ag.ID}
+	if projectID != "" {
+		query += ` AND owner_kind = 'project' AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return 0, status.AlreadyExists("智能体名已存在：%s（名字是它被选中时的唯一标识，不能重名）", ag.Name)
@@ -266,10 +297,34 @@ func replaceAgentSkillsTx(ctx context.Context, tx *sql.Tx, agentID string, skill
 // 顺序：先清绑定再删主体。同一事务，任何一步失败整体回滚 ——
 // 删了一半（主体没了、绑定还在 / 反过来）比"没删"更难收拾。
 func (s *Store) DeleteAgentTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_skills WHERE agent_id = ?`, id); err != nil {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	if projectID != "" {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM agents
+				 WHERE id = ? AND owner_kind = 'project' AND project_id = ?
+			)`, id, projectID).Scan(&exists); err != nil {
+			return 0, fmt.Errorf("确认项目内智能体失败: %w", err)
+		}
+		if !exists {
+			return 0, status.ProjectObjectNotFound("当前项目内不存在")
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM agent_skills WHERE agent_id = ?`, id); err != nil {
 		return 0, fmt.Errorf("清理智能体技能绑定失败: %w", err)
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM agents WHERE id = ?`, id)
+	query := `DELETE FROM agents WHERE id = ?`
+	args := []any{id}
+	if projectID != "" {
+		query += ` AND owner_kind = 'project' AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("删除智能体失败: %w", err)
 	}
@@ -285,12 +340,20 @@ func (s *Store) DeleteAgentTx(ctx context.Context, tx *sql.Tx, id string) (int64
 // 判据从状态机派生（`agent.TerminalRunStatuses()`）—— **不写裸的 NOT IN ('succeeded',…)**
 // 手抄清单：将来加一个中间态，手抄的清单会把它当"已结束"，删除就会放行一条还在跑的运行。
 func (s *Store) AgentOpenRunCount(ctx context.Context, agentID string) (int64, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return 0, serr
+	}
 	terminal := agent.TerminalRunStatuses()
 	args := append([]any{agentID}, argsOf(terminal)...)
+	query := `SELECT COUNT(1) FROM agent_runs WHERE agent_id = ? AND status NOT IN (` +
+		inPlaceholders(terminal) + `)`
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
 	var n int64
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM agent_runs WHERE agent_id = ? AND status NOT IN (`+
-			inPlaceholders(terminal)+`)`, args...).Scan(&n)
+	err := s.reader.QueryRowContext(ctx, query, args...).Scan(&n)
 	if err != nil {
 		return 0, status.Internal("统计智能体未完成的运行失败: %v", err)
 	}
@@ -299,9 +362,14 @@ func (s *Store) AgentOpenRunCount(ctx context.Context, agentID string) (int64, *
 
 // AgentSkillExists 查一个技能编号在不在 skills 表（UpsertAgent 前置校验用）。
 func (s *Store) AgentSkillExists(ctx context.Context, skillID string) (bool, *status.Error) {
+	filter, filterArgs, serr := skillReadFilter(ctx)
+	if serr != nil {
+		return false, serr
+	}
+	query := `SELECT COUNT(1) FROM skills WHERE id = ?` + filter
+	args := append([]any{strings.TrimSpace(skillID)}, filterArgs...)
 	var n int64
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM skills WHERE id = ?`, strings.TrimSpace(skillID)).Scan(&n)
+	err := s.reader.QueryRowContext(ctx, query, args...).Scan(&n)
 	if err != nil {
 		return false, status.Internal("查技能是否存在失败: %v", err)
 	}
@@ -310,9 +378,24 @@ func (s *Store) AgentSkillExists(ctx context.Context, skillID string) (bool, *st
 
 // GetAgent 按 id 读取（含绑定）。不存在时返回 NOT_FOUND ——「没有」和「共 0 条」是两件事。
 func (s *Store) GetAgent(ctx context.Context, id string) (AgentRow, *status.Error) {
-	row := s.reader.QueryRowContext(ctx, agentSelect+` WHERE id = ?`, id)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return AgentRow{}, serr
+	}
+	query := agentSelect + ` WHERE id = ?`
+	args := []any{id}
+	if projectID != "" {
+		query += ` AND owner_kind = 'project' AND project_id = ?`
+		args = append(args, projectID)
+	} else {
+		query += ` AND owner_kind <> 'unassigned'`
+	}
+	row := s.reader.QueryRowContext(ctx, query, args...)
 	ag, err := scanAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if projectID != "" {
+			return AgentRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return AgentRow{}, status.NotFound("智能体不存在：%s", id)
 	}
 	if err != nil {
@@ -328,8 +411,18 @@ func (s *Store) GetAgent(ctx context.Context, id string) (AgentRow, *status.Erro
 
 // ListAgents 列智能体（keyword 匹配名称与描述），附绑定。
 func (s *Store) ListAgents(ctx context.Context, keyword string, limit, offset int) ([]AgentRow, int64, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, 0, serr
+	}
 	cond := "1=1"
 	var args []any
+	if projectID != "" {
+		cond += " AND owner_kind = 'project' AND project_id = ?"
+		args = append(args, projectID)
+	} else {
+		cond += " AND owner_kind <> 'unassigned'"
+	}
 	if kw := strings.TrimSpace(keyword); kw != "" {
 		cond += " AND (name LIKE ? OR COALESCE(description,'') LIKE ?)"
 		args = append(args, "%"+kw+"%", "%"+kw+"%")
@@ -428,8 +521,16 @@ func (s *Store) agentSkillIDs(ctx context.Context, agentID string) ([]string, *s
 
 // ------------------------------------------------------------------ 运行
 
-// CreateRunTx 在事务里写入一次运行（status=running）。
+// CreateRunTx 在事务里写入一次运行。正常新运行是 running；高危预检会先写
+// waiting_confirmation + finish_reason=preflight_confirmation，确认前绝不执行。
 func (s *Store) CreateRunTx(ctx context.Context, tx *sql.Tx, run AgentRunRow) error {
+	projectID, serr := scopeProjectID(ctx, run.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	if projectID != "" {
+		run.ProjectID = projectID
+	}
 	if err := checkAgentRunRow(run); err != nil {
 		return err
 	}
@@ -438,9 +539,10 @@ func (s *Store) CreateRunTx(ctx context.Context, tx *sql.Tx, run AgentRunRow) er
 		  (id, agent_id, goal, project_id, status, finish_reason, iterations, max_iterations,
 		   max_tool_calls, model, text, thinking, tool_calls, untrusted, prompt_tokens,
 		   token_used, error, elapsed_ms, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, NULL, 0, ?, ?, '', '', '', '', 0, 0, 0, NULL, NULL, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, '', '', '', '', 0, 0, 0, ?, NULL, ?, ?)`,
 		run.ID, run.AgentID, run.Goal, run.ProjectID, run.Status,
-		run.MaxIterations, run.MaxToolCalls, run.CreatedAt, run.UpdatedAt)
+		nullable(run.FinishReason), run.MaxIterations, run.MaxToolCalls,
+		nullable(run.Error), run.CreatedAt, run.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("写入智能体运行失败: %w", err)
 	}
@@ -454,9 +556,22 @@ func (s *Store) CreateRun(ctx context.Context, run AgentRunRow) error {
 
 // GetRun 按 id 读取一次运行。不存在时返回 NOT_FOUND。
 func (s *Store) GetRun(ctx context.Context, id string) (AgentRunRow, *status.Error) {
-	row := s.reader.QueryRowContext(ctx, agentRunSelect+` WHERE id = ?`, id)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return AgentRunRow{}, serr
+	}
+	query := agentRunSelect + ` WHERE id = ?`
+	args := []any{id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	row := s.reader.QueryRowContext(ctx, query, args...)
 	run, err := scanAgentRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if projectID != "" {
+			return AgentRunRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return AgentRunRow{}, status.NotFound("智能体运行不存在：%s", id)
 	}
 	if err != nil {
@@ -467,8 +582,16 @@ func (s *Store) GetRun(ctx context.Context, id string) (AgentRunRow, *status.Err
 
 // ListRuns 列运行，按开始时间倒序（最新在最上），可按智能体过滤。
 func (s *Store) ListRuns(ctx context.Context, agentID string, limit, offset int) ([]AgentRunRow, int64, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, 0, serr
+	}
 	cond := "1=1"
 	var args []any
+	if projectID != "" {
+		cond += " AND project_id = ?"
+		args = append(args, projectID)
+	}
 	if id := strings.TrimSpace(agentID); id != "" {
 		cond += " AND agent_id = ?"
 		args = append(args, id)
@@ -511,11 +634,20 @@ func (s *Store) ListRuns(ctx context.Context, agentID string, limit, offset int)
 // 而不是把 aborted 的结论盖掉。
 func (s *Store) UpdateRunProgressTx(ctx context.Context, tx *sql.Tx, runID string,
 	iterations int64, toolCallsJSON string, untrusted bool) (int64, error) {
-	res, err := tx.ExecContext(ctx, `
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	query := `
 		UPDATE agent_runs SET iterations = ?, tool_calls = ?, untrusted = ?, updated_at = ?
-		WHERE id = ? AND status = ?`,
-		iterations, nullable(toolCallsJSON), boolToInt(untrusted),
-		time.Now().UTC().Format(time.RFC3339), runID, agent.RunRunning)
+		WHERE id = ? AND status = ?`
+	args := []any{iterations, nullable(toolCallsJSON), boolToInt(untrusted),
+		time.Now().UTC().Format(time.RFC3339), runID, agent.RunRunning}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("更新智能体运行进度失败: %w", err)
 	}
@@ -534,11 +666,21 @@ func (s *Store) ResumeRunTx(ctx context.Context, tx *sql.Tx, runID string,
 	if newMaxToolCalls < MinAgentToolCallLimit {
 		return 0, status.InvalidArgument("继续跑后的工具调用上限至少为 %d 次，收到 %d", MinAgentToolCallLimit, newMaxToolCalls)
 	}
-	res, err := tx.ExecContext(ctx, `
-		UPDATE agent_runs SET status = ?, max_iterations = ?, max_tool_calls = ?, updated_at = ?
-		WHERE id = ? AND status = ?`,
-		agent.RunRunning, newMaxIterations, newMaxToolCalls,
-		time.Now().UTC().Format(time.RFC3339), runID, agent.RunWaitingConfirmation)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	query := `
+		UPDATE agent_runs SET status = ?, finish_reason = NULL, error = NULL,
+		  max_iterations = ?, max_tool_calls = ?, updated_at = ?
+		WHERE id = ? AND status = ?`
+	args := []any{agent.RunRunning, newMaxIterations, newMaxToolCalls,
+		time.Now().UTC().Format(time.RFC3339), runID, agent.RunWaitingConfirmation}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("续跑智能体运行失败: %w", err)
 	}
@@ -562,15 +704,27 @@ func (s *Store) FinishRunTx(ctx context.Context, tx *sql.Tx, run AgentRunRow) (i
 			return 0, status.InvalidArgument("落终态 %s 必须带 finish_reason（结论不能是空的）", run.Status)
 		}
 	}
-	res, err := tx.ExecContext(ctx, `
+	projectID, serr := scopeProjectID(ctx, run.ProjectID)
+	if serr != nil {
+		return 0, serr
+	}
+	if projectID != "" {
+		run.ProjectID = projectID
+	}
+	query := `
 		UPDATE agent_runs SET status = ?, finish_reason = ?, iterations = ?, max_iterations = ?,
 		  max_tool_calls = ?, model = ?, text = ?, thinking = ?, tool_calls = ?, untrusted = ?,
 		  prompt_tokens = ?, token_used = ?, error = ?, elapsed_ms = ?, updated_at = ?
-		WHERE id = ? AND status IN ('running','waiting_confirmation')`,
-		run.Status, nullable(run.FinishReason), run.Iterations, run.MaxIterations,
+		WHERE id = ? AND status IN ('running','waiting_confirmation')`
+	args := []any{run.Status, nullable(run.FinishReason), run.Iterations, run.MaxIterations,
 		run.MaxToolCalls, nullable(run.Model), nullable(run.Text), nullable(run.Thinking),
 		nullable(run.ToolCalls), boolToInt(run.Untrusted), run.PromptTokens, run.TokenUsed,
-		nullable(run.Error), nullableInt(run.ElapsedMs), time.Now().UTC().Format(time.RFC3339), run.ID)
+		nullable(run.Error), nullableInt(run.ElapsedMs), time.Now().UTC().Format(time.RFC3339), run.ID}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("落智能体运行终态失败: %w", err)
 	}
@@ -581,10 +735,20 @@ func (s *Store) FinishRunTx(ctx context.Context, tx *sql.Tx, run AgentRunRow) (i
 // 已到终态的拒绝（返回 0 行）。finish_reason 固定 aborted —— 人为什么中止
 // 属于审计详情，不进这一列。
 func (s *Store) AbortRunTx(ctx context.Context, tx *sql.Tx, runID string) (int64, error) {
-	res, err := tx.ExecContext(ctx, `
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	query := `
 		UPDATE agent_runs SET status = ?, finish_reason = ?, updated_at = ?
-		WHERE id = ? AND status IN ('running','waiting_confirmation')`,
-		agent.RunAborted, agent.RunAborted, time.Now().UTC().Format(time.RFC3339), runID)
+		WHERE id = ? AND status IN ('running','waiting_confirmation')`
+	args := []any{agent.RunAborted, agent.RunAborted,
+		time.Now().UTC().Format(time.RFC3339), runID}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("中止智能体运行失败: %w", err)
 	}
@@ -595,9 +759,18 @@ func (s *Store) AbortRunTx(ctx context.Context, tx *sql.Tx, runID string) (int64
 // 之一，§5.10.2）。查不到的运行 = 不是智能体运行，返回 false（调用方先查
 // 对话账本那半判据）。
 func (s *Store) AgentRunHasUntrusted(ctx context.Context, runID string) (bool, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return false, serr
+	}
+	query := `SELECT COUNT(1) FROM agent_runs WHERE id = ? AND untrusted = 1`
+	args := []any{runID}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
 	var n int64
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM agent_runs WHERE id = ? AND untrusted = 1`, runID).Scan(&n)
+	err := s.reader.QueryRowContext(ctx, query, args...).Scan(&n)
 	if err != nil {
 		return false, status.Internal("查运行不可信标记失败: %v", err)
 	}
@@ -611,8 +784,13 @@ func (s *Store) CountRunsByStatus(ctx context.Context) (map[string]int64, *statu
 	for _, st := range agent.AllRunStatuses() {
 		out[st] = 0
 	}
+	condition, args, serr := projectColumnScope(ctx, "project_id")
+	if serr != nil {
+		return nil, serr
+	}
 	rows, err := s.reader.QueryContext(ctx,
-		`SELECT status, COUNT(*) FROM agent_runs GROUP BY status`)
+		`SELECT status, COUNT(*) FROM agent_runs WHERE 1=1`+condition+
+			` GROUP BY status`, args...)
 	if err != nil {
 		return nil, status.Internal("统计智能体运行状态失败: %v", err)
 	}
@@ -661,6 +839,9 @@ func (s *Store) FailStaleAgentRuns(ctx context.Context) (int64, *status.Error) {
 // ------------------------------------------------------------------ 内部
 
 func checkAgentRow(ag AgentRow) *status.Error {
+	if strings.TrimSpace(ag.ProjectID) == "" {
+		return status.InvalidArgument("智能体必须绑定项目")
+	}
 	if strings.TrimSpace(ag.Name) == "" {
 		return status.InvalidArgument("智能体名不能为空")
 	}
@@ -718,7 +899,8 @@ func checkAgentRunRow(run AgentRunRow) *status.Error {
 
 func scanAgent(r rowScanner) (AgentRow, error) {
 	var ag AgentRow
-	if err := r.Scan(&ag.ID, &ag.Name, &ag.Description, &ag.SystemPrompt,
+	if err := r.Scan(&ag.ID, &ag.OwnerKind, &ag.ProjectID,
+		&ag.Name, &ag.Description, &ag.SystemPrompt,
 		&ag.ChannelID, &ag.MaxIterations, &ag.ToolCallLimit,
 		&ag.StepTimeoutSeconds, &ag.RunTimeoutSeconds,
 		&ag.MaxRetries, &ag.UseKnowledge, &ag.CreatedAt, &ag.UpdatedAt); err != nil {

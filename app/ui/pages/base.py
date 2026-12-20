@@ -29,6 +29,27 @@ class BasePage(QWidget):
 
     page_key: str = ""
 
+    def __init_subclass__(cls, **kwargs):
+        """Bind the owning window's workspace for direct/test page calls."""
+
+        super().__init_subclass__(**kwargs)
+        for name in ("on_enter", "refresh", "on_core_events"):
+            method = cls.__dict__.get(name)
+            if method is None or getattr(method, "_workspace_bound", False):
+                continue
+
+            def _bound(self, *args, _method=method, **kw):
+                workspace = getattr(self, "workspace", None)
+                if workspace is None:
+                    return _method(self, *args, **kw)
+                with workspace.bind():
+                    return _method(self, *args, **kw)
+
+            _bound._workspace_bound = True  # type: ignore[attr-defined]
+            _bound.__name__ = getattr(method, "__name__", name)
+            _bound.__doc__ = getattr(method, "__doc__", None)
+            setattr(cls, name, _bound)
+
     def __init__(
         self,
         window: QWidget | None = None,
@@ -40,6 +61,7 @@ class BasePage(QWidget):
     ):
         super().__init__(parent)
         self.window_ref = window
+        self.workspace = getattr(window, "workspace", None)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -207,11 +229,12 @@ class BasePage(QWidget):
         if callable(show):
             show(text, icon=icon)
 
-    def navigate(self, page_key: str, *, tab: int | None = None) -> None:
+    def navigate(self, page_key: str, *, tab: int | None = None) -> bool:
         """跨页面导航。"""
         go = getattr(self.window_ref, "navigate", None)
         if callable(go):
-            go(page_key, tab=tab)
+            return bool(go(page_key, tab=tab))
+        return False
 
 
 __all__ = ["BasePage", "stretch_spacer"]

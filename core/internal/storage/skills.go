@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/status"
 )
 
@@ -21,6 +22,8 @@ import (
 // 也没有 `Command` —— 技能的执行只能是"绑定工具 + 参数"，见迁移 0023 的文件头。
 type SkillRow struct {
 	ID          string
+	OwnerKind   string
+	ProjectID   string
 	Name        string
 	Category    string
 	Description string
@@ -133,6 +136,7 @@ func NewSkill(name, category, tool, inputSchema, status string) SkillRow {
 	now := time.Now().UTC().Format(time.RFC3339)
 	return SkillRow{
 		ID:             uuid.NewString(),
+		OwnerKind:      "platform",
 		Name:           strings.TrimSpace(name),
 		Category:       strings.TrimSpace(category),
 		Tool:           strings.TrimSpace(tool),
@@ -145,22 +149,39 @@ func NewSkill(name, category, tool, inputSchema, status string) SkillRow {
 	}
 }
 
-const skillSelect = `SELECT id, name, COALESCE(category,''), COALESCE(description,''),
+func NewProjectSkill(
+	projectID, name, category, tool, inputSchema, status string,
+) SkillRow {
+	skill := NewSkill(name, category, tool, inputSchema, status)
+	skill.OwnerKind = "project"
+	skill.ProjectID = strings.TrimSpace(projectID)
+	return skill
+}
+
+const skillSelect = `SELECT id, owner_kind, COALESCE(project_id,''),
+	name, COALESCE(category,''), COALESCE(description,''),
 	COALESCE(version,''), COALESCE(status,''), tool, input_schema,
 	COALESCE(timeout_seconds,0), COALESCE(max_concurrency,1),
 	created_at, updated_at FROM skills`
 
 // CreateSkillTx 在事务里写入技能（供服务层把业务写入与审计三段式放进同一事务）。
 func (s *Store) CreateSkillTx(ctx context.Context, tx *sql.Tx, sk SkillRow) error {
+	ownerKind, projectID, serr := catalogOwnership(ctx, sk.OwnerKind, sk.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	sk.OwnerKind = ownerKind
+	sk.ProjectID = projectID
 	if err := checkSkillRow(sk); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO skills
-		  (id, name, category, description, version, status, tool, input_schema,
-		   timeout_seconds, max_concurrency, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sk.ID, sk.Name, sk.Category, nullable(sk.Description), sk.Version, sk.Status,
+		  (id, owner_kind, project_id, name, category, description, version, status,
+		   tool, input_schema, timeout_seconds, max_concurrency, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sk.ID, sk.OwnerKind, nullable(sk.ProjectID), sk.Name, sk.Category,
+		nullable(sk.Description), sk.Version, sk.Status,
 		sk.Tool, sk.InputSchema, nullableInt(sk.TimeoutSeconds), sk.MaxConcurrency,
 		sk.CreatedAt, sk.UpdatedAt)
 	if err != nil {
@@ -184,14 +205,21 @@ func (s *Store) UpdateSkillTx(ctx context.Context, tx *sql.Tx, sk SkillRow) (int
 	if err := checkSkillRow(sk); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `
+	query := `
 		UPDATE skills SET name = ?, category = ?, description = ?, version = ?,
 		  status = ?, tool = ?, input_schema = ?, timeout_seconds = ?,
 		  max_concurrency = ?, updated_at = ?
-		WHERE id = ?`,
-		sk.Name, sk.Category, nullable(sk.Description), sk.Version, sk.Status,
+		WHERE id = ?`
+	args := []any{sk.Name, sk.Category, nullable(sk.Description), sk.Version, sk.Status,
 		sk.Tool, sk.InputSchema, nullableInt(sk.TimeoutSeconds), sk.MaxConcurrency,
-		time.Now().UTC().Format(time.RFC3339), sk.ID)
+		time.Now().UTC().Format(time.RFC3339), sk.ID}
+	condition, scopeArgs, serr := skillWriteCondition(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	query += condition
+	args = append(args, scopeArgs...)
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return 0, status.AlreadyExists("技能名已存在：%s（技能名是它被选中时的唯一标识，不能重名）", sk.Name)
@@ -214,9 +242,13 @@ func (s *Store) SetSkillStatusTx(ctx context.Context, tx *sql.Tx, id, st string)
 	if !ValidSkillStatus(st) {
 		return 0, status.InvalidArgument("技能状态必须是 %v 之一，收到「%s」", SkillStatuses(), st)
 	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE skills SET status = ?, updated_at = ? WHERE id = ?`,
-		st, time.Now().UTC().Format(time.RFC3339), id)
+	condition, args, serr := skillWriteCondition(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	query := `UPDATE skills SET status = ?, updated_at = ? WHERE id = ?` + condition
+	queryArgs := append([]any{st, time.Now().UTC().Format(time.RFC3339), id}, args...)
+	res, err := tx.ExecContext(ctx, query, queryArgs...)
 	if err != nil {
 		return 0, fmt.Errorf("更新技能状态失败: %w", err)
 	}
@@ -229,7 +261,12 @@ func (s *Store) SetSkillStatusTx(ctx context.Context, tx *sql.Tx, id, st string)
 
 // DeleteSkillTx 在事务里删掉一个技能，返回删掉的行数（0 = 不存在）。
 func (s *Store) DeleteSkillTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM skills WHERE id = ?`, id)
+	condition, args, serr := skillWriteCondition(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM skills WHERE id = ?`+condition,
+		append([]any{id}, args...)...)
 	if err != nil {
 		return 0, fmt.Errorf("删除技能失败: %w", err)
 	}
@@ -249,9 +286,22 @@ func (s *Store) DeleteSkillTx(ctx context.Context, tx *sql.Tx, id string) (int64
 // ⚠️ 它是**预检**，不是判据的终点：两个并发导入仍可能同时查到"不存在"，
 // 真正兜底的是数据库上的唯一约束（`CreateSkillTx` 会报 ALREADY_EXISTS）。
 func (s *Store) SkillNameExists(ctx context.Context, name string) (bool, *status.Error) {
+	ownerKind, projectID, serr := scopeSkillRead(ctx)
+	if serr != nil {
+		return false, serr
+	}
+	query := `SELECT COUNT(1) FROM skills WHERE name = ?`
+	args := []any{strings.TrimSpace(name)}
+	if ownerKind != "" {
+		query += ` AND owner_kind = ?`
+		args = append(args, ownerKind)
+	}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
 	var n int64
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM skills WHERE name = ?`, strings.TrimSpace(name)).Scan(&n)
+	err := s.reader.QueryRowContext(ctx, query, args...).Scan(&n)
 	if err != nil {
 		return false, status.Internal("按名字查技能失败: %v", err)
 	}
@@ -260,9 +310,18 @@ func (s *Store) SkillNameExists(ctx context.Context, name string) (bool, *status
 
 // GetSkill 按 id 读取。不存在时返回 NOT_FOUND —— **「没有」和「共 0 条」是两件事**。
 func (s *Store) GetSkill(ctx context.Context, id string) (SkillRow, *status.Error) {
-	row := s.reader.QueryRowContext(ctx, skillSelect+` WHERE id = ?`, id)
+	query, args, serr := skillReadFilter(ctx)
+	if serr != nil {
+		return SkillRow{}, serr
+	}
+	query = skillSelect + ` WHERE id = ?` + query
+	args = append([]any{id}, args...)
+	row := s.reader.QueryRowContext(ctx, query, args...)
 	sk, err := scanSkill(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if _, ok := projectscope.FromContext(ctx); ok {
+			return SkillRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return SkillRow{}, status.NotFound("技能不存在：%s", id)
 	}
 	if err != nil {
@@ -279,6 +338,12 @@ func (s *Store) ListSkills(ctx context.Context, keyword, category, statusFilter 
 	if err != nil {
 		return nil, 0, err
 	}
+	scopeCond, scopeArgs, serr := skillReadFilter(ctx)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	cond += scopeCond
+	args = append(args, scopeArgs...)
 
 	var total int64
 	if err := s.reader.QueryRowContext(ctx,
@@ -318,8 +383,13 @@ func (s *Store) ListSkills(ctx context.Context, keyword, category, statusFilter 
 // 这是"AI 这一轮能用哪些能力"的取数口（技能中心生效链路的输入）。
 // 只返回 enabled —— 停用与草稿都不该出现在给模型的清单里。
 func (s *Store) ListEnabledSkills(ctx context.Context) ([]SkillRow, *status.Error) {
+	scopeCond, scopeArgs, serr := skillReadFilter(ctx)
+	if serr != nil {
+		return nil, serr
+	}
+	query := skillSelect + ` WHERE status = ?` + scopeCond + ` ORDER BY name, id`
 	rows, err := s.reader.QueryContext(ctx,
-		skillSelect+` WHERE status = ? ORDER BY name, id`, SkillStatusEnabled)
+		query, append([]any{SkillStatusEnabled}, scopeArgs...)...)
 	if err != nil {
 		return nil, status.Internal("查询已启用技能失败: %v", err)
 	}
@@ -348,8 +418,13 @@ func (s *Store) CountSkillsByStatus(ctx context.Context) (map[string]int64, *sta
 	for _, st := range SkillStatuses() {
 		out[st] = 0
 	}
+	scopeCond, scopeArgs, serr := skillReadFilter(ctx)
+	if serr != nil {
+		return nil, serr
+	}
 	rows, err := s.reader.QueryContext(ctx,
-		`SELECT status, COUNT(*) FROM skills GROUP BY status`)
+		`SELECT status, COUNT(*) FROM skills WHERE 1=1`+scopeCond+
+			` GROUP BY status`, scopeArgs...)
 	if err != nil {
 		return nil, status.Internal("统计技能状态失败: %v", err)
 	}
@@ -420,10 +495,59 @@ func checkSkillRow(sk SkillRow) *status.Error {
 
 func scanSkill(r rowScanner) (SkillRow, error) {
 	var sk SkillRow
-	if err := r.Scan(&sk.ID, &sk.Name, &sk.Category, &sk.Description, &sk.Version,
+	if err := r.Scan(&sk.ID, &sk.OwnerKind, &sk.ProjectID,
+		&sk.Name, &sk.Category, &sk.Description, &sk.Version,
 		&sk.Status, &sk.Tool, &sk.InputSchema, &sk.TimeoutSeconds,
 		&sk.MaxConcurrency, &sk.CreatedAt, &sk.UpdatedAt); err != nil {
 		return SkillRow{}, err
 	}
 	return sk, nil
+}
+
+func skillReadFilter(ctx context.Context) (string, []any, *status.Error) {
+	resolved, ok := projectscope.FromContext(ctx)
+	if !ok {
+		return " AND owner_kind <> 'unassigned'", nil, nil
+	}
+	switch resolved.Class {
+	case projectscope.ClassPlatform:
+		return " AND owner_kind = 'platform'", nil, nil
+	case projectscope.ClassProject:
+		return ` AND (owner_kind = 'platform'
+			OR (owner_kind = 'project' AND project_id = ?))`,
+			[]any{resolved.ProjectID}, nil
+	default:
+		return "", nil, status.ProjectScopeRequired("缺少有效技能访问作用域")
+	}
+}
+
+func scopeSkillRead(ctx context.Context) (string, string, *status.Error) {
+	resolved, ok := projectscope.FromContext(ctx)
+	if !ok {
+		return "platform", "", nil
+	}
+	switch resolved.Class {
+	case projectscope.ClassPlatform:
+		return "platform", "", nil
+	case projectscope.ClassProject:
+		return "project", resolved.ProjectID, nil
+	default:
+		return "", "", status.ProjectScopeRequired("缺少有效技能访问作用域")
+	}
+}
+
+func skillWriteCondition(ctx context.Context) (string, []any, *status.Error) {
+	resolved, ok := projectscope.FromContext(ctx)
+	if !ok {
+		return "", nil, nil
+	}
+	switch resolved.Class {
+	case projectscope.ClassPlatform:
+		return " AND owner_kind = 'platform'", nil, nil
+	case projectscope.ClassProject:
+		return " AND owner_kind = 'project' AND project_id = ?",
+			[]any{resolved.ProjectID}, nil
+	default:
+		return "", nil, status.ProjectScopeRequired("缺少有效技能写入作用域")
+	}
 }

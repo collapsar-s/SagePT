@@ -34,31 +34,15 @@ class DashboardServiceStub:
         Args:
             channel: A grpc.Channel.
         """
-        self.GetGlobalStats = channel.unary_unary(
-                '/core.v1.DashboardService/GetGlobalStats',
-                request_serializer=core_dot_v1_dot_dashboard__pb2.GetGlobalStatsRequest.SerializeToString,
-                response_deserializer=core_dot_v1_dot_dashboard__pb2.GetGlobalStatsResponse.FromString,
-                _registered_method=True)
         self.GetProjectStats = channel.unary_unary(
                 '/core.v1.DashboardService/GetProjectStats',
                 request_serializer=core_dot_v1_dot_dashboard__pb2.GetProjectStatsRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_dashboard__pb2.GetProjectStatsResponse.FromString,
                 _registered_method=True)
-        self.GetDashboardTrend = channel.unary_unary(
-                '/core.v1.DashboardService/GetDashboardTrend',
-                request_serializer=core_dot_v1_dot_dashboard__pb2.GetDashboardTrendRequest.SerializeToString,
-                response_deserializer=core_dot_v1_dot_dashboard__pb2.GetDashboardTrendResponse.FromString,
-                _registered_method=True)
 
 
 class DashboardServiceServicer:
     """Missing associated documentation comment in .proto file."""
-
-    def GetGlobalStats(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
 
     def GetProjectStats(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -66,31 +50,13 @@ class DashboardServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def GetDashboardTrend(self, request, context):
-        """★ 安全态势趋势（2026-10-26 批）：最近 N 天的每日平台快照。
-        读之前若今天还没记，核心会先补记今天这一行（自愈，见迁移 0033）。
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
 
 def add_DashboardServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
-            'GetGlobalStats': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetGlobalStats,
-                    request_deserializer=core_dot_v1_dot_dashboard__pb2.GetGlobalStatsRequest.FromString,
-                    response_serializer=core_dot_v1_dot_dashboard__pb2.GetGlobalStatsResponse.SerializeToString,
-            ),
             'GetProjectStats': grpc.unary_unary_rpc_method_handler(
                     servicer.GetProjectStats,
                     request_deserializer=core_dot_v1_dot_dashboard__pb2.GetProjectStatsRequest.FromString,
                     response_serializer=core_dot_v1_dot_dashboard__pb2.GetProjectStatsResponse.SerializeToString,
-            ),
-            'GetDashboardTrend': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetDashboardTrend,
-                    request_deserializer=core_dot_v1_dot_dashboard__pb2.GetDashboardTrendRequest.FromString,
-                    response_serializer=core_dot_v1_dot_dashboard__pb2.GetDashboardTrendResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -102,33 +68,6 @@ def add_DashboardServiceServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class DashboardService:
     """Missing associated documentation comment in .proto file."""
-
-    @staticmethod
-    def GetGlobalStats(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/core.v1.DashboardService/GetGlobalStats',
-            core_dot_v1_dot_dashboard__pb2.GetGlobalStatsRequest.SerializeToString,
-            core_dot_v1_dot_dashboard__pb2.GetGlobalStatsResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
 
     @staticmethod
     def GetProjectStats(request,
@@ -147,33 +86,6 @@ class DashboardService:
             '/core.v1.DashboardService/GetProjectStats',
             core_dot_v1_dot_dashboard__pb2.GetProjectStatsRequest.SerializeToString,
             core_dot_v1_dot_dashboard__pb2.GetProjectStatsResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetDashboardTrend(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/core.v1.DashboardService/GetDashboardTrend',
-            core_dot_v1_dot_dashboard__pb2.GetDashboardTrendRequest.SerializeToString,
-            core_dot_v1_dot_dashboard__pb2.GetDashboardTrendResponse.FromString,
             options,
             channel_credentials,
             insecure,

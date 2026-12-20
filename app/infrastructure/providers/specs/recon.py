@@ -80,24 +80,24 @@ CAPABILITIES: list[dict[str, Any]] = [
     # enabled 的口径（工具注册表批次起）：**该能力的工具已在核心注册表登记**
     # （core/internal/tools）。登记一个连实现都没有的工具等于在调度链上
     # 开空转的洞 —— 没登记的能力不再出现在表单里，而不是"建出来永远等待中"。
-    {"key": "port", "name": "端口", "icon": "scan",
+    {"key": "port", "name": "端口", "icon": "scan", "kind": "port_scan",
      "description": "TCP 端口扫描与服务版本识别", "tool": "内置 portscan", "enabled": True},
-    {"key": "port_full", "name": "全端口扫描", "icon": "scan",
+    {"key": "port_full", "name": "全端口扫描", "icon": "scan", "kind": "port_scan",
      "description": "1–65535 全端口 TCP 探测（用时与流量远高于常用端口扫描）",
      "tool": "port_scan_full", "enabled": True},
-    {"key": "subdomain", "name": "子域名", "icon": "network",
+    {"key": "subdomain", "name": "子域名", "icon": "network", "kind": "subdomain",
      "description": "DNS 字典枚举：内置常用前缀逐个解析，不与目标建连（执行器第二批）",
      "tool": "内置 subdomain", "enabled": True},
-    {"key": "dns", "name": "DNS", "icon": "globe",
+    {"key": "dns", "name": "DNS", "icon": "globe", "kind": "dns_records",
      "description": "解析 A / AAAA / CNAME / MX / TXT / NS 记录（执行器第三批）",
      "tool": "内置 dnsx", "enabled": True},
-    {"key": "ip", "name": "IP", "icon": "target",
+    {"key": "ip", "name": "IP", "icon": "target", "kind": "ip_sweep",
      "description": "ICMP 存活探测：逐个 ping，支持网段扩展（执行器第五批）", "tool": "内置 ipsweep", "enabled": True},
-    {"key": "http", "name": "HTTP", "icon": "monitor",
+    {"key": "http", "name": "HTTP", "icon": "monitor", "kind": "http_probe",
      "description": "HTTP/HTTPS 探测：状态码与页面标题（执行器第四批）", "tool": "内置 httpx", "enabled": True},
-    {"key": "fingerprint", "name": "指纹", "icon": "fingerprint",
+    {"key": "fingerprint", "name": "指纹", "icon": "fingerprint", "kind": "fingerprint",
      "description": "Web 指纹与技术栈识别：响应头 / 页面特征 / Cookie（执行器第六批）", "tool": "内置 fingerprint", "enabled": True},
-    {"key": "content", "name": "内容发现", "icon": "folder",
+    {"key": "content", "name": "内容发现", "icon": "folder", "kind": "content_discovery",
      "description": "目录 / 文件 / API 路径发现：内置字典 + 软 404 识别（执行器第七批）", "tool": "内置 dirscan", "enabled": True},
 ]
 

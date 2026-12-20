@@ -33,10 +33,13 @@ type Invoker interface {
 // 执行参数（`Config` 这类执行器内部通道不对外开放，方案 §20）。
 type InvokeRequest struct {
 	Tool    string // AIAlias（MCP 工具名）
-	Project string // 项目名或项目编号，**原样**交出去由 server 层解析（不在这里猜）
 	Target  string
 	Ports   []int
 	IdemKey string
+	// SessionID / CallRef 是 MCP 协议会话与本次外部调用的编号，
+	// 仅用于任务来源关系，不进入执行参数。
+	SessionID string
+	CallRef   string
 }
 
 // InvokeResult 是回给外部 AI 的全部事实。

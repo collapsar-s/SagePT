@@ -121,7 +121,8 @@ func (s *skillServer) createSkillWithAudit(
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "skill_created_intent",
 		Actor:     audit.ActorUser, Source: "ui",
-		Target: sk.Name, Detail: string(detail),
+		ProjectID: sk.ProjectID,
+		Target:    sk.Name, Detail: string(detail),
 	})
 	if aerr != nil {
 		return aerr
@@ -186,7 +187,14 @@ func (s *skillServer) UpsertSkill(ctx context.Context, req *pb.UpsertSkillReques
 		return &pb.UpsertSkillResponse{Status: ToPB(err)}, nil
 	}
 
-	sk := storage.NewSkill(name, req.GetCategory(), spec.Name, req.GetInputSchema(), initialSkillStatus(spec))
+	projectID, serr := projectIDFromContext(ctx)
+	if serr != nil {
+		return &pb.UpsertSkillResponse{Status: ToPB(serr)}, nil
+	}
+	sk := storage.NewProjectSkill(
+		projectID, name, req.GetCategory(), spec.Name, req.GetInputSchema(),
+		initialSkillStatus(spec),
+	)
 	sk.Description = trimEmpty(req.GetDescription())
 	if v := trimEmpty(req.GetVersion()); v != "" {
 		sk.Version = v
@@ -225,7 +233,8 @@ func (s *skillServer) UpsertSkill(ctx context.Context, req *pb.UpsertSkillReques
 		intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 			EventType: "skill_updated_intent",
 			Actor:     audit.ActorUser, Source: "ui",
-			Target: sk.Name, Detail: string(detail),
+			ProjectID: sk.ProjectID,
+			Target:    sk.Name, Detail: string(detail),
 		})
 		if aerr != nil {
 			return &pb.UpsertSkillResponse{Status: ToPB(aerr)}, nil
@@ -295,7 +304,8 @@ func (s *skillServer) SetSkillEnabled(ctx context.Context, req *pb.SetSkillEnabl
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "skill_status_changed_intent",
 		Actor:     audit.ActorUser, Source: "ui",
-		Target: before.Name, Detail: string(detail),
+		ProjectID: before.ProjectID,
+		Target:    before.Name, Detail: string(detail),
 	})
 	if aerr != nil {
 		return &pb.SetSkillEnabledResponse{Status: ToPB(aerr)}, nil
@@ -367,7 +377,8 @@ func (s *skillServer) DeleteSkill(ctx context.Context, req *pb.DeleteSkillReques
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "skill_deleted_intent",
 		Actor:     audit.ActorUser, Source: "ui",
-		Target: before.Name, Detail: string(detail),
+		ProjectID: before.ProjectID,
+		Target:    before.Name, Detail: string(detail),
 	})
 	if aerr != nil {
 		return &pb.DeleteSkillResponse{Status: ToPB(aerr)}, nil

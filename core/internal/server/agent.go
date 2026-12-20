@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -18,6 +19,7 @@ import (
 	"github.com/sagept/sagept/core/internal/aibridge"
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/executionauth"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 	"github.com/sagept/sagept/core/internal/tools"
@@ -172,6 +174,10 @@ func (s *agentServer) ListAgents(ctx context.Context, req *pb.ListAgentsRequest)
 // 绑定**整组替换**（编辑 = 删旧插新，同一事务）：绑定关系是"这张清单"而不是
 // "增量补丁"，增量语义（漏了算删还是不算？）没人说得清，整组替换最诚实。
 func (s *agentServer) UpsertAgent(ctx context.Context, req *pb.UpsertAgentRequest) (*pb.UpsertAgentResponse, error) {
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.UpsertAgentResponse{Status: ToPB(pserr)}, nil
+	}
 	name := trimEmpty(req.GetName())
 	id := trimEmpty(req.GetId())
 	creating := id == ""
@@ -218,7 +224,7 @@ func (s *agentServer) UpsertAgent(ctx context.Context, req *pb.UpsertAgentReques
 		runTimeout = storage.DefaultAgentRunTimeoutSeconds
 	}
 
-	ag := storage.NewAgent(name, req.GetSystemPrompt())
+	ag := storage.NewAgentForProject(projectID, name, req.GetSystemPrompt())
 	ag.Description = trimEmpty(req.GetDescription())
 	ag.ChannelID = trimEmpty(req.GetChannelId())
 	ag.MaxIterations = maxIter
@@ -240,7 +246,7 @@ func (s *agentServer) UpsertAgent(ctx context.Context, req *pb.UpsertAgentReques
 		intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 			EventType: "agent_created_intent",
 			Actor:     audit.ActorUser, Source: "ui",
-			Target: ag.Name, Detail: string(detail),
+			ProjectID: projectID, Target: ag.Name, Detail: string(detail),
 		})
 		if aerr != nil {
 			return &pb.UpsertAgentResponse{Status: ToPB(aerr)}, nil
@@ -276,7 +282,7 @@ func (s *agentServer) UpsertAgent(ctx context.Context, req *pb.UpsertAgentReques
 		intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 			EventType: "agent_updated_intent",
 			Actor:     audit.ActorUser, Source: "ui",
-			Target: ag.Name, Detail: string(detail),
+			ProjectID: projectID, Target: ag.Name, Detail: string(detail),
 		})
 		if aerr != nil {
 			return &pb.UpsertAgentResponse{Status: ToPB(aerr)}, nil
@@ -359,7 +365,8 @@ func (s *agentServer) DeleteAgent(ctx context.Context, req *pb.DeleteAgentReques
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "agent_deleted_intent",
 		Actor:     audit.ActorUser, Source: "ui",
-		Target: before.Name, Detail: string(detail),
+		ProjectID: before.ProjectID,
+		Target:    before.Name, Detail: string(detail),
 	})
 	if aerr != nil {
 		return &pb.DeleteAgentResponse{Status: ToPB(aerr)}, nil
@@ -393,6 +400,7 @@ func (s *agentServer) DeleteAgent(ctx context.Context, req *pb.DeleteAgentReques
 // agentRunLoopParams 是"跑一轮循环"的全部输入（RunAgent 与 ResumeAgentRun 共用）。
 type agentRunLoopParams struct {
 	run       storage.AgentRunRow
+	authToken string
 	system    string
 	goal      string
 	history   []aibridge.ChatHistoryMessage
@@ -417,6 +425,7 @@ type agentRunLoopParams struct {
 type agentEventSink struct {
 	s          *agentServer
 	runID      string
+	projectID  string
 	iterations int64
 	tracker    storageToolCall // 复用对话账本的轨迹条目形状
 	calls      []storageToolCall
@@ -529,7 +538,7 @@ func (k *agentEventSink) auditRetry(step, attempt, maxAttempts int64, reason str
 	seq, err := k.s.deps.Audit.Begin(context.Background(), audit.Record{
 		EventType: "agent_step_retried",
 		Actor:     audit.ActorAIAgent, Source: "ai",
-		Target: k.runID, Detail: string(detail),
+		ProjectID: k.projectID, Target: k.runID, Detail: string(detail),
 	})
 	if err != nil {
 		return
@@ -564,104 +573,208 @@ func (k *agentEventSink) toolCallsJSON() string {
 	return string(encoded)
 }
 
-// RunAgent 新开一次运行（服务端流）。
-func (s *agentServer) RunAgent(req *pb.RunAgentRequest, stream pb.AgentService_RunAgentServer) error {
-	started := time.Now()
-	ctx := stream.Context()
-	agentID := trimEmpty(req.GetAgentId())
-	goal := strings.TrimSpace(req.GetGoal())
-	projectID := trimEmpty(req.GetProjectId())
+// agentRunInit 是"建一次运行"的全部输入。gRPC 入口与 AI 能力入口共用，
+// 差异只在审计归属与是否跳过开始审计（AI 能力已有统一 capability 审计）。
+type agentRunInit struct {
+	AgentID   string
+	Goal      string
+	ProjectID string
+	// ChannelID 空 = 用智能体自己的通道 / 默认通道。
+	ChannelID string
+	Actor     string
+	Source    string
+	// SkipStartAudit=true 时由调用方（capability.invoke）负责开始审计。
+	SkipStartAudit bool
+	CapabilityID   string
+	ParentSession  string
+}
+
+// prepareAgentRun 完成运行前的全部校验、能力清单组装、运行记录与审计。
+//
+// 它是 RunAgent / ResumeAgentRun / capability.agent.run_start 的共同上游；
+// 工具权限仍由 `loadAgentToolBindings` 与 `tool.invoke` 的执行闸门单点判定，
+// 这里不复制第二套技能权限。
+func (s *agentServer) prepareAgentRun(
+	ctx context.Context, init agentRunInit,
+) (storage.AgentRunRow, agentRunLoopParams, *status.Error) {
+	agentID := trimEmpty(init.AgentID)
+	goal := strings.TrimSpace(init.Goal)
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return storage.AgentRunRow{}, agentRunLoopParams{}, pserr
+	}
+	if strings.TrimSpace(init.ProjectID) != "" &&
+		strings.TrimSpace(init.ProjectID) != projectID {
+		return storage.AgentRunRow{}, agentRunLoopParams{},
+			status.ProjectObjectNotFound("当前项目内不存在")
+	}
 	if agentID == "" || goal == "" || projectID == "" {
-		return grpcstatus.Error(codes.InvalidArgument,
+		return storage.AgentRunRow{}, agentRunLoopParams{}, status.InvalidArgument(
 			"智能体编号、目标与项目都不能为空 —— 目标告诉它做什么，项目告诉它在哪里做")
 	}
 	ag, aerr := s.deps.Store.GetAgent(ctx, agentID)
 	if aerr != nil {
-		return grpcstatus.Error(codes.NotFound, aerr.Message)
+		return storage.AgentRunRow{}, agentRunLoopParams{}, aerr
 	}
 	if _, perr := s.deps.Store.GetProject(ctx, projectID); perr != nil {
-		return grpcstatus.Error(codes.NotFound,
-			"项目不存在："+perr.Message+" —— Agent 要动手建任务，任务必须挂在真实项目里")
+		return storage.AgentRunRow{}, agentRunLoopParams{}, status.NotFound(
+			"项目不存在：%s —— Agent 要动手建任务，任务必须挂在真实项目里", perr.Message)
 	}
 
-	// 能力清单：agent_skills 绑定的技能里**当前 enabled 的那部分** → 绑定工具 →
-	// tools.AITools（C-40 判据原样复用）。绑定但已停用的技能如实不进清单。
 	bindings, terr := s.agentToolBindings(ctx, ag)
 	if terr != nil {
-		return grpcstatus.Error(codes.Internal, terr.Message)
+		return storage.AgentRunRow{}, agentRunLoopParams{}, terr
 	}
 	toolsJSON, merr := json.Marshal(tools.AITools(
 		s.deps.Store.GetSettingWithDefault(ctx, tools.ExternalSettingKey, ""), bindings))
 	if merr != nil {
-		return grpcstatus.Error(codes.Internal,
-			"想把这轮可用的工具清单交给 AI 时出错了，这次运行没有开始："+merr.Error())
+		return storage.AgentRunRow{}, agentRunLoopParams{}, status.Internal(
+			"想把这轮可用的工具清单交给 AI 时出错了，这次运行没有开始：%v", merr)
 	}
 
-	channelID := strings.TrimSpace(req.GetChannelId())
+	channelID := strings.TrimSpace(init.ChannelID)
 	if channelID == "" {
-		channelID = strings.TrimSpace(ag.ChannelID) // 空 = 默认通道，AI 层解析
+		channelID = strings.TrimSpace(ag.ChannelID)
 	}
-
-	// 生效刹车（二批）：智能体自己的配置，解析成具体值后随载荷下发 ——
-	// 与存储层范围校验同源（Upsert 已保证 1..100 / 正超时）。重试上限沿用
-	// 设计值 3（清单未把它列为可配项，作为常量下发）。
 	limits := aibridge.ChatLimits{
 		MaxIterations:      int(ag.MaxIterations),
 		MaxRetries:         int(ag.MaxRetries),
 		MaxToolCalls:       int(ag.ToolCallLimit),
 		StepTimeoutSeconds: int(ag.StepTimeoutSeconds),
 	}
-	// ① 留痕 + 建运行记录（先到的人赢的"先到"从这里开始）。
+	effectiveRunTimeout := ag.RunTimeoutSeconds
 	run := storage.NewAgentRun(ag.ID, goal, projectID, ag.MaxIterations, ag.ToolCallLimit)
-	// 硬闸登记：run_id 当 session_id，运行的生效上限登记进共享计数器 ——
-	// 分发器的硬闸按它放行（软闸在 Python 循环，触顶即停；硬闸只兜失控）。
+	allowedTools := make([]string, 0, len(bindings))
+	for _, b := range tools.AITools(
+		s.deps.Store.GetSettingWithDefault(ctx, tools.ExternalSettingKey, ""), bindings,
+	) {
+		allowedTools = append(allowedTools, b.Name)
+	}
+	auth, aerr := issueExecutionAuthorization(ctx, s.deps, executionauth.IssueRequest{
+		Kind: executionauth.KindAgentRun, ProjectID: projectID, RunID: run.ID,
+		Caller: init.Source, Tools: allowedTools,
+	})
+	if aerr != nil {
+		return storage.AgentRunRow{}, agentRunLoopParams{}, aerr
+	}
 	if tb := s.deps.ToolBudget; tb != nil {
 		tb.SetSessionLimit(run.ID, int(ag.ToolCallLimit))
 	}
-	detail, _ := json.Marshal(map[string]any{
+
+	detailMap := map[string]any{
 		"run_id": run.ID, "agent_id": ag.ID, "goal": goal,
 		"project_id": projectID, "max_iterations": ag.MaxIterations,
 		"tool_call_limit":      ag.ToolCallLimit,
 		"step_timeout_seconds": ag.StepTimeoutSeconds,
-		"run_timeout_seconds":  ag.RunTimeoutSeconds,
-	})
-	intentSeq, aerr2 := s.deps.Audit.Begin(ctx, audit.Record{
-		EventType: "agent_run_started_intent",
-		Actor:     audit.ActorUser, Source: "ui",
-		Target: ag.Name, Detail: string(detail),
-	})
-	if aerr2 != nil {
-		return grpcstatus.Error(codes.Internal, aerr2.Message)
+		"run_timeout_seconds":  effectiveRunTimeout,
+	}
+	if effectiveRunTimeout != ag.RunTimeoutSeconds {
+		detailMap["configured_run_timeout_seconds"] = ag.RunTimeoutSeconds
+	}
+	if init.CapabilityID != "" {
+		detailMap["capability_id"] = init.CapabilityID
+	}
+	if init.ParentSession != "" {
+		detailMap["parent_session_id"] = init.ParentSession
+	}
+	detail, _ := json.Marshal(detailMap)
+
+	var intentSeq int64
+	if !init.SkipStartAudit {
+		actor := init.Actor
+		if actor == "" {
+			actor = audit.ActorUser
+		}
+		source := init.Source
+		if source == "" {
+			source = "ui"
+		}
+		seq, aerr2 := s.deps.Audit.Begin(ctx, audit.Record{
+			EventType: "agent_run_started_intent",
+			Actor:     actor, Source: source,
+			ProjectID: projectID,
+			Target:    ag.Name, Detail: string(detail),
+		})
+		if aerr2 != nil {
+			s.deps.ExecAuth.Revoke(auth.Token)
+			return storage.AgentRunRow{}, agentRunLoopParams{}, aerr2
+		}
+		intentSeq = seq
 	}
 	if werr := s.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
 		return s.deps.Store.CreateRunTx(ctx, tx, run)
 	}); werr != nil {
-		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
-		return status.As(werr)
+		s.deps.ExecAuth.Revoke(auth.Token)
+		if !init.SkipStartAudit {
+			_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
+		}
+		return storage.AgentRunRow{}, agentRunLoopParams{}, status.As(werr)
 	}
-	if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, run.ID); err != nil {
-		s.deps.Bus.Publish(event.Event{
-			Type: event.AuditDegraded, Source: "core", Actor: audit.ActorSystem,
-			Payload: `{"reason":"智能体运行开始的 committed 标记失败，将由启动自愈补记"}`,
-		})
+	if !init.SkipStartAudit {
+		if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, run.ID); err != nil {
+			s.deps.Bus.Publish(event.Event{
+				Type: event.AuditDegraded, Source: "core", Actor: audit.ActorSystem,
+				Payload: `{"reason":"智能体运行开始的 committed 标记失败，将由启动自愈补记"}`,
+			})
+		}
 	}
 
 	loop := agentRunLoopParams{
-		run: run, system: ag.SystemPrompt, goal: goal,
-		useKnowledge: ag.UseKnowledge,
+		run: run, authToken: auth.Token, system: ag.SystemPrompt, goal: goal,
+		useKnowledge: false,
 		channelID:    channelID, toolsJSON: toolsJSON,
 		limits:     limits,
-		runTimeout: time.Duration(ag.RunTimeoutSeconds) * time.Second,
+		runTimeout: time.Duration(effectiveRunTimeout) * time.Second,
 	}
-	return s.streamRun(ctx, stream, loop, started)
+	return run, loop, nil
 }
 
-// ResumeAgentRun 「继续跑」（P0-2）：只接 waiting_confirmation，两级上限都再抬一轮
-// （迭代 + 工具调用，同一事务 —— 二批起触顶原因有三种，抬升语义完全一致）。
-func (s *agentServer) ResumeAgentRun(req *pb.ResumeAgentRunRequest, stream pb.AgentService_ResumeAgentRunServer) error {
+func grpcErrorFromStatus(err *status.Error) error {
+	switch err.Code {
+	case status.CodeInvalidArgument:
+		return grpcstatus.Error(codes.InvalidArgument, err.Message)
+	case status.CodeNotFound:
+		return grpcstatus.Error(codes.NotFound, err.Message)
+	case status.CodeConflict:
+		return grpcstatus.Error(codes.FailedPrecondition, err.Message)
+	default:
+		return grpcstatus.Error(codes.Internal, err.Message)
+	}
+}
+
+// RunAgent 新开一次运行（服务端流）。
+func (s *agentServer) RunAgent(req *pb.RunAgentRequest, stream pb.AgentService_RunAgentServer) error {
 	started := time.Now()
 	ctx := stream.Context()
-	runID := trimEmpty(req.GetRunId())
+	_, loop, serr := s.prepareAgentRun(ctx, agentRunInit{
+		AgentID: req.GetAgentId(), Goal: req.GetGoal(),
+		ChannelID: req.GetChannelId(),
+		Actor:     audit.ActorUser, Source: "ui",
+	})
+	if serr != nil {
+		return grpcErrorFromStatus(serr)
+	}
+	return s.streamRun(ctx, func(ev *pb.AgentRunEvent) {
+		_ = stream.Send(ev)
+	}, loop, started)
+}
+
+// ResumeAgentRun 「继续跑」：只接 waiting_confirmation。触顶续跑会再抬一轮
+// 迭代与工具额度；高危预检的 preflight_confirmation 只做人工确认，不抬额度。
+func (s *agentServer) ResumeAgentRun(req *pb.ResumeAgentRunRequest, stream pb.AgentService_ResumeAgentRunServer) error {
+	return s.resumeAgentRun(
+		stream.Context(), trimEmpty(req.GetRunId()),
+		audit.ActorUser, "ui", false, nil,
+		func(ev *pb.AgentRunEvent) { _ = stream.Send(ev) })
+}
+
+// resumeAgentRun 是界面续跑与 AI 能力续跑共用的状态机实现。
+// skipStartAudit=true 时由 capability.invoke 的统一审计承担开始留痕。
+func (s *agentServer) resumeAgentRun(
+	ctx context.Context, runID, actor, source string, skipStartAudit bool,
+	onReady func(), emit func(*pb.AgentRunEvent),
+) error {
+	started := time.Now()
 	if runID == "" {
 		return grpcstatus.Error(codes.InvalidArgument, "运行编号不能为空")
 	}
@@ -673,37 +786,60 @@ func (s *agentServer) ResumeAgentRun(req *pb.ResumeAgentRunRequest, stream pb.Ag
 		return grpcstatus.Error(codes.FailedPrecondition,
 			"只有「等待确认」的运行才能继续跑，这次运行当前状态是 "+run.Status)
 	}
+	preflight := run.FinishReason == "preflight_confirmation"
 	ag, aerr := s.deps.Store.GetAgent(ctx, run.AgentID)
 	if aerr != nil {
 		return grpcstatus.Error(codes.NotFound, aerr.Message)
+	}
+	if preflight {
+		profile := capabilityAgentInspect(ctx, s.deps, ag)
+		if !profile.Runnable {
+			return grpcstatus.Error(codes.FailedPrecondition,
+				"智能体当前不可启动："+profile.Reason)
+		}
 	}
 
 	// 上限再抬一轮（迭代与工具调用两级同语义）：抬多少用智能体**当前配置**
 	// 的一轮（配置改过就按新配置 —— 引用不复制）；智能体已不存在（理论到不了）
 	// 就按运行自己的上限抬。
-	step := ag.MaxIterations
-	if step < storage.MinAgentMaxIterations {
-		step = run.MaxIterations
+	newMax := run.MaxIterations
+	newToolMax := run.MaxToolCalls
+	if !preflight {
+		// 触顶续跑才抬一轮；高危预检确认还没用过任何额度，不抬。
+		step := ag.MaxIterations
+		if step < storage.MinAgentMaxIterations {
+			step = run.MaxIterations
+		}
+		newMax = run.MaxIterations + step
+		toolStep := ag.ToolCallLimit
+		if toolStep < storage.MinAgentToolCallLimit {
+			toolStep = run.MaxToolCalls
+		}
+		newToolMax = run.MaxToolCalls + toolStep
 	}
-	newMax := run.MaxIterations + step
-	toolStep := ag.ToolCallLimit
-	if toolStep < storage.MinAgentToolCallLimit {
-		toolStep = run.MaxToolCalls
-	}
-	newToolMax := run.MaxToolCalls + toolStep
 
-	// ① 留痕 + 状态推进（waiting_confirmation → running，同一事务里抬两级上限）。
+	// ① 留痕 + 状态推进（waiting_confirmation → running）。
 	detail, _ := json.Marshal(map[string]any{
 		"run_id": run.ID, "from_max": run.MaxIterations, "to_max": newMax,
 		"from_tool_calls": run.MaxToolCalls, "to_tool_calls": newToolMax,
+		"preflight_confirmation": preflight,
 	})
-	intentSeq, aerr2 := s.deps.Audit.Begin(ctx, audit.Record{
-		EventType: "agent_run_resumed_intent",
-		Actor:     audit.ActorUser, Source: "ui",
-		Target: ag.Name, Detail: string(detail),
-	})
-	if aerr2 != nil {
-		return grpcstatus.Error(codes.Internal, aerr2.Message)
+	eventType := "agent_run_resumed_intent"
+	if preflight {
+		eventType = "agent_run_confirmed_intent"
+	}
+	intentSeq := int64(0)
+	if !skipStartAudit {
+		var aerr2 *status.Error
+		intentSeq, aerr2 = s.deps.Audit.Begin(ctx, audit.Record{
+			EventType: eventType,
+			Actor:     actor, Source: source,
+			ProjectID: run.ProjectID,
+			Target:    ag.Name, Detail: string(detail),
+		})
+		if aerr2 != nil {
+			return grpcstatus.Error(codes.Internal, aerr2.Message)
+		}
 	}
 	var resumed int64
 	if werr := s.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
@@ -711,19 +847,25 @@ func (s *agentServer) ResumeAgentRun(req *pb.ResumeAgentRunRequest, stream pb.Ag
 		resumed = n
 		return e
 	}); werr != nil {
-		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
+		if !skipStartAudit {
+			_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
+		}
 		return status.As(werr)
 	}
 	if resumed == 0 {
-		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "运行状态已变化")
+		if !skipStartAudit {
+			_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "运行状态已变化")
+		}
 		return grpcstatus.Error(codes.FailedPrecondition,
 			"这次运行刚结束了（状态已变化），不需要也不能继续跑")
 	}
-	if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, run.ID); err != nil {
-		s.deps.Bus.Publish(event.Event{
-			Type: event.AuditDegraded, Source: "core", Actor: audit.ActorSystem,
-			Payload: `{"reason":"智能体续跑的 committed 标记失败，将由启动自愈补记"}`,
-		})
+	if !skipStartAudit {
+		if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, run.ID); err != nil {
+			s.deps.Bus.Publish(event.Event{
+				Type: event.AuditDegraded, Source: "core", Actor: audit.ActorSystem,
+				Payload: `{"reason":"智能体续跑的 committed 标记失败，将由启动自愈补记"}`,
+			})
+		}
 	}
 
 	// ② 轨迹回放：把已发生的步骤忠实复述给模型（它对上一段没有记忆）。
@@ -740,6 +882,19 @@ func (s *agentServer) ResumeAgentRun(req *pb.ResumeAgentRunRequest, stream pb.Ag
 	if merr != nil {
 		return grpcstatus.Error(codes.Internal,
 			"想把这轮可用的工具清单交给 AI 时出错了，这次运行没有开始："+merr.Error())
+	}
+	allowedTools := make([]string, 0, len(bindings))
+	for _, b := range tools.AITools(
+		s.deps.Store.GetSettingWithDefault(ctx, tools.ExternalSettingKey, ""), bindings,
+	) {
+		allowedTools = append(allowedTools, b.Name)
+	}
+	auth, authErr := issueExecutionAuthorization(ctx, s.deps, executionauth.IssueRequest{
+		Kind: executionauth.KindAgentRun, ProjectID: run.ProjectID, RunID: run.ID,
+		Caller: source, Tools: allowedTools,
+	})
+	if authErr != nil {
+		return grpcErrorFromStatus(authErr)
 	}
 
 	// 硬闸按抬升后的总量重登（计数延续不清零 —— 抬升是"往后多给"）。
@@ -758,14 +913,17 @@ func (s *agentServer) ResumeAgentRun(req *pb.ResumeAgentRunRequest, stream pb.Ag
 		StepTimeoutSeconds: int(ag.StepTimeoutSeconds),
 	}
 	loop := agentRunLoopParams{
-		run: run, system: ag.SystemPrompt, goal: run.Goal,
-		useKnowledge: ag.UseKnowledge,
+		run: run, authToken: auth.Token, system: ag.SystemPrompt, goal: run.Goal,
+		useKnowledge: false,
 		history:      agentResumeHistory(run),
 		channelID:    channelID, toolsJSON: toolsJSON,
 		limits:     limits,
 		runTimeout: time.Duration(ag.RunTimeoutSeconds) * time.Second,
 	}
-	return s.streamRun(ctx, stream, loop, started)
+	if onReady != nil {
+		onReady()
+	}
+	return s.streamRun(ctx, emit, loop, started)
 }
 
 // agentResumeHistory 把 agent_runs.tool_calls 的轨迹拼成回放消息。
@@ -842,9 +1000,28 @@ type agentToolBindingRow struct {
 // 绑定的技能里**当前 enabled 的那部分**（停用的如实不进 —— 详情里看得见）。
 // 按技能名稳定排序：同一工具被多个技能绑定时，参数约定的合并取第一份（C-42）。
 func (s *agentServer) agentToolBindings(ctx context.Context, ag storage.AgentRow) ([]tools.AISkillBinding, *status.Error) {
+	enabled, serr := loadAgentToolBindings(ctx, s.deps.Store, ag)
+	if serr != nil {
+		return nil, serr
+	}
+	bindings := make([]tools.AISkillBinding, 0, len(enabled))
+	for _, r := range enabled {
+		bindings = append(bindings, tools.AISkillBinding{Tool: r.tool, Schema: r.schema})
+	}
+	return bindings, nil
+}
+
+// loadAgentToolBindings 是"一次智能体运行实际可用的技能"的**唯一取数口**。
+//
+// 运行清单（RunAgent）与执行闸门（AIDispatcher 的 tool.invoke）都从这里取：
+// 前者决定模型看得见什么，后者决定核心真正放行什么。两边若各写一份判据，
+// 就会出现"清单里没有、调用却成功"的权限漂移。
+func loadAgentToolBindings(
+	ctx context.Context, store *storage.Store, ag storage.AgentRow,
+) ([]agentToolBindingRow, *status.Error) {
 	var enabled []agentToolBindingRow
 	for _, sid := range ag.SkillIDs {
-		sk, err := s.deps.Store.GetSkill(ctx, sid)
+		sk, err := store.GetSkill(ctx, sid)
 		if err != nil {
 			continue // 绑定的技能已被删：不进清单（详情里照实显示 missing）
 		}
@@ -854,41 +1031,57 @@ func (s *agentServer) agentToolBindings(ctx context.Context, ag storage.AgentRow
 		enabled = append(enabled, agentToolBindingRow{name: sk.Name, tool: sk.Tool, schema: sk.InputSchema})
 	}
 	sort.Slice(enabled, func(i, j int) bool { return enabled[i].name < enabled[j].name })
-	bindings := make([]tools.AISkillBinding, 0, len(enabled))
-	for _, r := range enabled {
-		bindings = append(bindings, tools.AISkillBinding{Tool: r.tool, Schema: r.schema})
-	}
-	return bindings, nil
+	return enabled, nil
 }
 
-// streamRun 是 RunAgent 与 ResumeAgentRun 共用的"调桥 → 转发事件 → 落终态"。
+// streamRun 是 RunAgent / ResumeAgentRun / capability.agent.run_start 共用的
+// "调桥 → 转发事件 → 落终态"。
 //
-// 客户端断开（stream ctx 取消）按"人走了"处理：尽力通知 Python 停，并把运行
-// 收成 aborted（先到的人赢 —— 循环若已自然收尾，这里的结论写不进去）。
+// send 是事件出口：gRPC 入口传 stream.Send；AI 能力入口传空实现（能力调用
+// 是同步等待，结果以能力返回值交付，不再另开一条 UI 事件流）。
+//
+// 调用方 ctx 取消（客户端断开 / 能力外层超时）按"人走了"处理：尽力通知
+// Python 停，并把运行收成 aborted（先到的人赢 —— 循环若已自然收尾，这里的
+// 结论写不进去）。
 func (s *agentServer) streamRun(
-	ctx context.Context, stream pb.AgentService_RunAgentServer,
+	ctx context.Context, send func(*pb.AgentRunEvent),
 	loop agentRunLoopParams, started time.Time,
 ) error {
+	if send == nil {
+		send = func(*pb.AgentRunEvent) {}
+	}
 	runID := loop.run.ID
+	projectID := loop.run.ProjectID
+	storeCtx := runLifecycleContext(projectID)
+	defer s.deps.ExecAuth.Revoke(loop.authToken)
 
 	if s.deps.AIBridge == nil {
-		// AI 层未接线：运行记录已建立，如实收成失败 —— 不让一条"没人跑"的记录
-		// 永远挂在运行中（终态必须真的到得了）。
-		s.finishRun(ctx, runID, agentRunConclusion{
+		s.finishRun(storeCtx, runID, agentRunConclusion{
 			Status: agent.RunFailed, FinishReason: "error",
 			Error: "AI 进程当前不可用（未接线）：这次运行已记录为失败",
 		})
-		stream.Send(&pb.AgentRunEvent{RunId: runID, Payload: &pb.AgentRunEvent_Error{
-			Error: &pb.AgentRunError{Code: "AI_RUN_FAILED",
-				Message: "AI 进程当前不可用（未接线）：这次运行已记录为失败"},
-		}})
+		if ctx.Err() == nil {
+			send(&pb.AgentRunEvent{RunId: runID, Payload: &pb.AgentRunEvent_Error{
+				Error: &pb.AgentRunError{Code: "AI_RUN_FAILED",
+					Message: "AI 进程当前不可用（未接线）：这次运行已记录为失败"},
+			}})
+		}
+		return nil
+	}
+	if _, _, serr := validateExecutionAuthorization(
+		storeCtx, s.deps, loop.authToken, executionauth.KindAgentRun, runID,
+	); serr != nil {
+		s.finishRun(storeCtx, runID, agentRunConclusion{
+			Status: agent.RunAborted, FinishReason: "project_scope_closed",
+			Error: "项目已关闭或没有活动作用域，已停止后续模型与工具派发",
+		})
+		return nil
+	}
+	if current, rerr := s.deps.Store.GetRun(storeCtx, runID); rerr != nil ||
+		current.Status != agent.RunRunning {
 		return nil
 	}
 
-	// 整跑超时（P0-3）：核心侧 context deadline 单点强制 —— 循环挂死（模型
-	// 不吐字 / 专线僵住）时终态照样到得了，这是"运行不会永远挂在运行中"的
-	// 运行时兜底（启动时的 FailStaleAgentRuns 管不了本进程还活着的挂死）。
-	// 到点 → failed + finish_reason=timeout（cerr 分支识别 DeadlineExceeded）。
 	var runCtx context.Context
 	var cancel context.CancelFunc
 	if loop.runTimeout > 0 {
@@ -899,48 +1092,72 @@ func (s *agentServer) streamRun(
 	defer cancel()
 	s.runs.add(runID, cancel)
 	defer s.runs.remove(runID)
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
 
-	// 客户端断开 → 尽力通知 Python 停 + 收成 aborted（goroutine 里做，
-	// 不阻塞主路径；先到的人赢由 FinishRunTx 的 WHERE 守卫保证）。
+	var scopeAborted atomic.Bool
 	go func() {
-		select {
-		case <-ctx.Done():
-			s.stopLoop(runID)
-			s.finishRun(contextWithoutCancel(ctx), runID, agentRunConclusion{
-				Status: agent.RunAborted, FinishReason: agent.RunAborted,
-				Error: "使用者离开了运行页面，这次运行已中止",
-			})
-		case <-runCtx.Done():
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopWatch:
+				return
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				if projectStillActive(s.deps, projectID) {
+					continue
+				}
+				scopeAborted.Store(true)
+				s.stopLoop(runID)
+				cancel()
+				s.finishRun(storeCtx, runID, agentRunConclusion{
+					Status: agent.RunAborted, FinishReason: "project_scope_closed",
+					Error: "项目已关闭或最后一个活动作用域失效，已停止后续模型与工具派发",
+				})
+				return
+			}
 		}
 	}()
 
-	sink := &agentEventSink{s: s, runID: runID}
+	sink := &agentEventSink{s: s, runID: runID, projectID: projectID}
 	onEvent := func(method string, params json.RawMessage) {
+		if scopeAborted.Load() || runCtx.Err() != nil ||
+			!projectStillActive(s.deps, projectID) {
+			return
+		}
 		if ev := sink.handle(method, params); ev != nil {
-			_ = stream.Send(ev) // 客户端断开时 Send 失败，ctx 会收掉整条链
+			if ctx.Err() == nil {
+				send(ev)
+			}
 		}
 	}
 	raw, cerr := s.deps.AIBridge.Agent(runCtx, aibridge.AgentRunParams{
-		RunID:        runID,
-		AgentID:      loop.run.AgentID,
-		SystemPrompt: loop.system,
-		Goal:         loop.goal,
-		ProjectID:    loop.run.ProjectID,
-		ChannelID:    loop.channelID,
-		History:      loop.history,
-		Limits:       loop.limits,
-		UseKnowledge: loop.useKnowledge,
-		Tools:        loop.toolsJSON,
+		ExecutionAuth: loop.authToken,
+		SystemPrompt:  loop.system,
+		Goal:          loop.goal,
+		ChannelID:     loop.channelID,
+		History:       loop.history,
+		Limits:        loop.limits,
+		UseKnowledge:  loop.useKnowledge,
+		Tools:         loop.toolsJSON,
 	}, onEvent)
 	if cerr != nil {
-		// 桥上的失败（模型连不上 / AI 进程不在 / 中止 / 整跑超时）：轨迹已在
-		// 库里，收成 failed 并把原因发出去（aborted 的结论可能已被中止路径
-		// 落库 —— FinishRunTx 的先到者赢守卫会挡住这里的覆盖）。
+		if scopeAborted.Load() {
+			return nil
+		}
+		if _, _, serr := validateExecutionAuthorization(
+			storeCtx, s.deps, loop.authToken, executionauth.KindAgentRun, runID,
+		); serr != nil {
+			s.finishRun(storeCtx, runID, agentRunConclusion{
+				Status: agent.RunAborted, FinishReason: "project_scope_closed",
+				Error: "执行授权已失效，已停止后续模型与工具派发",
+			})
+			return nil
+		}
 		msg := cerr.Error()
 		finishReason := "error"
-		// 整跑超时（P0-3）：deadline 到点把桥调用掐断到这里。整跑超时 =
-		// failed（不是 waiting_confirmation）—— 超时场景多为使用者不在场，
-		// 挂"等待确认"等人是假诚实（清单 P0-3 原话）。
 		if loop.runTimeout > 0 && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			finishReason = "timeout"
 			msg = fmt.Sprintf("整跑超过 %d 秒没有完成，已按失败收场（可在智能体配置里调大整跑超时）",
@@ -950,10 +1167,24 @@ func (s *agentServer) streamRun(
 			Status: agent.RunFailed, FinishReason: finishReason, Error: msg,
 			Iterations: sink.iterations, ToolCalls: sink.toolCallsJSON(), Untrusted: sink.untrusted,
 		}
-		s.finishRun(contextWithoutCancel(ctx), runID, conc)
-		stream.Send(&pb.AgentRunEvent{RunId: runID, Payload: &pb.AgentRunEvent_Error{
-			Error: &pb.AgentRunError{Code: "AI_RUN_FAILED", Message: msg},
-		}})
+		s.finishRun(storeCtx, runID, conc)
+		if ctx.Err() == nil {
+			send(&pb.AgentRunEvent{RunId: runID, Payload: &pb.AgentRunEvent_Error{
+				Error: &pb.AgentRunError{Code: "AI_RUN_FAILED", Message: msg},
+			}})
+		}
+		return nil
+	}
+	if scopeAborted.Load() {
+		return nil
+	}
+	if _, _, serr := validateExecutionAuthorization(
+		storeCtx, s.deps, loop.authToken, executionauth.KindAgentRun, runID,
+	); serr != nil {
+		s.finishRun(storeCtx, runID, agentRunConclusion{
+			Status: agent.RunAborted, FinishReason: "project_scope_closed",
+			Error: "执行授权已失效，迟到的模型结果未写入运行",
+		})
 		return nil
 	}
 
@@ -975,15 +1206,17 @@ func (s *agentServer) streamRun(
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		s.finishRun(contextWithoutCancel(ctx), runID, agentRunConclusion{
+		s.finishRun(storeCtx, runID, agentRunConclusion{
 			Status: agent.RunFailed, FinishReason: "error",
 			Error:     "AI 侧返回的结果不是约定形状，这次运行没有完成",
 			ToolCalls: sink.toolCallsJSON(), Untrusted: sink.untrusted,
 		})
-		stream.Send(&pb.AgentRunEvent{RunId: runID, Payload: &pb.AgentRunEvent_Error{
-			Error: &pb.AgentRunError{Code: "AI_RUN_FAILED",
-				Message: "AI 侧返回的结果不是约定形状，这次运行没有完成"},
-		}})
+		if ctx.Err() == nil {
+			send(&pb.AgentRunEvent{RunId: runID, Payload: &pb.AgentRunEvent_Error{
+				Error: &pb.AgentRunError{Code: "AI_RUN_FAILED",
+					Message: "AI 侧返回的结果不是约定形状，这次运行没有完成"},
+			}})
+		}
 		return nil
 	}
 
@@ -1004,7 +1237,7 @@ func (s *agentServer) streamRun(
 		ToolCalls:     sink.toolCallsJSON(),
 		ElapsedMs:     time.Since(started).Milliseconds(),
 	}
-	s.finishRun(contextWithoutCancel(ctx), runID, conc)
+	s.finishRun(storeCtx, runID, conc)
 
 	done := &pb.AgentRunDone{
 		Status: st, FinishReason: fr,
@@ -1014,7 +1247,9 @@ func (s *agentServer) streamRun(
 		PromptTokens: reply.Usage.PromptTokens, CompletionTokens: reply.Usage.CompletionTokens,
 		Estimated: reply.Usage.Estimated, ElapsedMs: conc.ElapsedMs,
 	}
-	stream.Send(&pb.AgentRunEvent{RunId: runID, Payload: &pb.AgentRunEvent_Done{Done: done}})
+	if ctx.Err() == nil {
+		send(&pb.AgentRunEvent{RunId: runID, Payload: &pb.AgentRunEvent_Done{Done: done}})
+	}
 	return nil
 }
 
@@ -1112,7 +1347,8 @@ func (s *agentServer) finishRun(ctx context.Context, runID string, c agentRunCon
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "agent_run_finished_intent",
 		Actor:     audit.ActorAIAgent, Source: "ai",
-		Target: runID, Detail: string(detail),
+		ProjectID: row.ProjectID,
+		Target:    runID, Detail: string(detail),
 	})
 	if aerr != nil {
 		return // fail-closed：拿不到审计就不落终态 —— 下次启动 FailStaleAgentRuns 会收尾
@@ -1142,16 +1378,29 @@ func (s *agentServer) finishRun(ctx context.Context, runID string, c agentRunCon
 // AbortAgent 中止一次运行：先落结论（先到的人赢），再尽力通知 Python 停。
 func (s *agentServer) AbortAgent(ctx context.Context, req *pb.AbortAgentRequest) (*pb.AbortAgentResponse, error) {
 	runID := trimEmpty(req.GetRunId())
-	if runID == "" {
-		return &pb.AbortAgentResponse{Status: ToPB(status.InvalidArgument("运行编号不能为空"))}, nil
+	run, serr := s.abortAgent(ctx, runID, audit.ActorUser, "ui")
+	if serr != nil {
+		return &pb.AbortAgentResponse{Run: run, Status: ToPB(serr)}, nil
 	}
+	return &pb.AbortAgentResponse{Run: run, Status: OK()}, nil
+}
+
+// abortAgent 是 AgentService 与 capability.agent.run_cancel 共用的中止实现。
+// actor/source 由真实入口指定，避免 AI 发起的中止被记成使用者操作。
+func (s *agentServer) abortAgent(
+	ctx context.Context, runID, actor, source string,
+) (*pb.AgentRun, *status.Error) {
+	if runID == "" {
+		return nil, status.InvalidArgument("运行编号不能为空")
+	}
+	runID = trimEmpty(runID)
 	before, rerr := s.deps.Store.GetRun(ctx, runID)
 	if rerr != nil {
-		return &pb.AbortAgentResponse{Status: ToPB(rerr)}, nil
+		return nil, rerr
 	}
 	if agent.RunIsTerminal(before.Status) {
-		return &pb.AbortAgentResponse{Status: ToPB(status.Conflict(
-			"这次运行已经结束（%s），不需要中止", before.Status))}, nil
+		return s.toPBRun(ctx, before, nil), status.Conflict(
+			"这次运行已经结束（%s），不需要中止", before.Status)
 	}
 
 	detail, _ := json.Marshal(map[string]any{
@@ -1160,11 +1409,12 @@ func (s *agentServer) AbortAgent(ctx context.Context, req *pb.AbortAgentRequest)
 	})
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "agent_run_aborted_intent",
-		Actor:     audit.ActorUser, Source: "ui",
-		Target: runID, Detail: string(detail),
+		Actor:     actor, Source: source,
+		ProjectID: before.ProjectID,
+		Target:    runID, Detail: string(detail),
 	})
 	if aerr != nil {
-		return &pb.AbortAgentResponse{Status: ToPB(aerr)}, nil
+		return nil, aerr
 	}
 	var n int64
 	werr := s.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
@@ -1174,16 +1424,16 @@ func (s *agentServer) AbortAgent(ctx context.Context, req *pb.AbortAgentRequest)
 	})
 	if werr != nil {
 		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
-		return &pb.AbortAgentResponse{Status: ToPB(status.As(werr))}, nil
+		return nil, status.As(werr)
 	}
 	if n == 0 {
 		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "运行结论已被更早的动作落定")
 		after, gerr := s.deps.Store.GetRun(ctx, runID)
 		if gerr != nil {
-			return &pb.AbortAgentResponse{Status: ToPB(gerr)}, nil
+			return nil, gerr
 		}
-		return &pb.AbortAgentResponse{Run: s.toPBRun(ctx, after, nil), Status: ToPB(status.Conflict(
-			"这次运行刚结束了（%s），没能中止", after.Status))}, nil
+		return s.toPBRun(ctx, after, nil), status.Conflict(
+			"这次运行刚结束了（%s），没能中止", after.Status)
 	}
 	if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, runID); err != nil {
 		s.deps.Bus.Publish(event.Event{
@@ -1199,9 +1449,9 @@ func (s *agentServer) AbortAgent(ctx context.Context, req *pb.AbortAgentRequest)
 
 	after, gerr := s.deps.Store.GetRun(ctx, runID)
 	if gerr != nil {
-		return &pb.AbortAgentResponse{Status: ToPB(gerr)}, nil
+		return nil, gerr
 	}
-	return &pb.AbortAgentResponse{Run: s.toPBRun(ctx, after, nil), Status: OK()}, nil
+	return s.toPBRun(ctx, after, nil), nil
 }
 
 // agentCancelTimeout 是"通知 Python 停"的等待上限。
@@ -1215,9 +1465,16 @@ func (s *agentServer) stopLoop(runID string) {
 	if s.deps.AIBridge == nil {
 		return
 	}
+	token := ""
+	if s.deps.ExecAuth != nil {
+		token = s.deps.ExecAuth.TokenForRun(executionauth.KindAgentRun, runID)
+	}
+	if token == "" {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), agentCancelTimeout)
 	defer cancel()
-	_, _ = s.deps.AIBridge.AgentCancel(ctx, runID)
+	_, _ = s.deps.AIBridge.AgentCancel(ctx, token)
 }
 
 // ListAgentRuns 列运行（按开始时间倒序）。

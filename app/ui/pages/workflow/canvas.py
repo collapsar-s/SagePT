@@ -279,6 +279,9 @@ class FlowNode(QFrame):
         self.style().unpolish(self)
         self.style().polish(self)
 
+    def set_title(self, title: str) -> None:
+        self._title.setText(str(title or ""))
+
     # -----------------------------------------------------------------
     # 输入 / 输出口（画在节点边缘上的小圆点）
     # -----------------------------------------------------------------
@@ -620,12 +623,16 @@ class WorkflowCanvas(QFrame):
         self._workflow_id = ""
         self._version = 0
         self._nodes: list[dict[str, Any]] = []
+        self._inputs_declared = False
+        self._inputs: list[dict[str, Any]] = []
         self._node_widgets: dict[str, FlowNode] = {}
         self._selected: str | None = None
         # 显式连线模型：{"from","to","label"}，label ∈ {"", "是", "否"}。
         self._edges: list[dict[str, str]] = []
         # 定义里有读不懂的边 → 拦保存（读不懂还硬存 = 丢边）
         self._edges_corrupt = False
+        # 批量改边（条件分支替换）期间压住中间刷新，最后统一通知一次
+        self._suspend_edge_refresh = False
         # 拖连线进行中：起点节点 id + 光标位置（画布内容区坐标）
         self._connecting_from: str | None = None
         self._rubber_pos: QPoint | None = None
@@ -754,6 +761,8 @@ class WorkflowCanvas(QFrame):
             text=workflow["status"],
         )
         self._nodes = [dict(n) for n in services.workflow.nodes(workflow_id)]
+        self._inputs_declared = bool(workflow.get("inputs_declared"))
+        self._inputs = list(workflow.get("input_schema") or [])
         self._selected = None
         # 连线模型的唯一真相 = **库里的 definition**（核心按它执行）。
         # 读不懂的边不拦打开、只拦保存 —— 能看能跑，硬存才危险。
@@ -791,6 +800,27 @@ class WorkflowCanvas(QFrame):
         """当前打开的工作流名（「查看执行记录」预填搜索框用）。"""
         return self._title.text()
 
+    def input_declarations(self) -> tuple[bool, list[dict[str, Any]]]:
+        return self._inputs_declared, [dict(item) for item in self._inputs]
+
+    def inputs_declared(self) -> bool:
+        return bool(self._inputs_declared)
+
+    def input_schema(self) -> list[dict[str, Any]]:
+        return [dict(item) for item in self._inputs]
+
+    def node_summaries(self) -> list[dict[str, Any]]:
+        return [{
+            "id": str(n.get("id", "")),
+            "title": str(n.get("title", "") or ""),
+            "type": str(n.get("type", "") or ""),
+        } for n in self._nodes]
+
+    def set_input_declarations(self, declared: bool, inputs: list[dict[str, Any]]) -> None:
+        self._inputs_declared = bool(declared)
+        self._inputs = [dict(item) for item in inputs]
+        self._notify("流程输入已更新 —— 记得点「保存」写进工作流")
+
     def rename_display(self, name: str) -> None:
         """画布标题跟着改名走（**只改标题，不重载**）。
 
@@ -815,6 +845,8 @@ class WorkflowCanvas(QFrame):
         self._workflow_id = ""
         self._version = 0
         self._nodes = []
+        self._inputs_declared = False
+        self._inputs = []
         self._selected = None
         self._edges = []
         self._edges_corrupt = False
@@ -844,8 +876,12 @@ class WorkflowCanvas(QFrame):
         if not isinstance(nodes_def, list) or not nodes_def:
             self._notify("生成的定义里没有节点 —— 请再生成一次")
             return False
-        from ....infrastructure.providers.specs import recon as recon_spec
-
+        tool_choices = workflow_spec.tool_choices()
+        needs_skills = any(
+            isinstance(n, dict) and n.get("type") == "skill"
+            for n in nodes_def
+        )
+        skill_choices = self._skill_choices() if needs_skills else []
         built: list[dict[str, Any]] = []
         for n in nodes_def:
             if not isinstance(n, dict) or not n.get("id"):
@@ -864,18 +900,16 @@ class WorkflowCanvas(QFrame):
                 "props": workflow_spec.node_props(
                     node_type,
                     title=str(n.get("title", "") or meta["name"]),
-                    tool_label=recon_spec.tool_label(str(cfg.get("tool", "") or "")),
-                    expression=str(cfg.get("expression", "") or ""),
-                    key=str(cfg.get("key", "") or ""),
-                    target=str(cfg.get("target", "") or ""),
-                    ports=", ".join(str(x) for x in cfg.get("ports") or [])
-                    if isinstance(cfg.get("ports"), list) else str(cfg.get("ports", "") or ""),
-                    **self._skill_prop_kwargs(node_type, cfg),
+                    config=dict(cfg),
+                    available_tools=tool_choices,
+                    available_skills=skill_choices,
                 ),
             })
         edges = [{"from": e[0], "to": e[1], "label": (e[2] if len(e) > 2 else "")}
                  for e in (defn.get("edges") or []) if isinstance(e, (list, tuple)) and len(e) >= 2]
         self._nodes = built
+        self._inputs_declared = isinstance(defn.get("inputs"), list)
+        self._inputs = list(defn.get("inputs") or []) if self._inputs_declared else []
         self._edges = edges
         self._edges_corrupt = False
         self._selected = None
@@ -909,7 +943,8 @@ class WorkflowCanvas(QFrame):
         self._sync_positions_from_widgets()
         result = services.workflow.save(
             workflow_id=self._workflow_id, nodes=self._nodes,
-            edges=self._edges, version=self._version)
+            edges=self._edges, version=self._version,
+            inputs=self._inputs if self._inputs_declared else None)
         self._notify(result.message)
         issues = result.data.get("issues") or []
         # 校验清单（清尾 P0-3）：完整问题清单不再丢在地上 ——
@@ -945,19 +980,19 @@ class WorkflowCanvas(QFrame):
            替谁做主都不诚实，宁可空着让弹窗问）；
         ③ 都没有 → 空。
         """
-        def prop_of(node: dict[str, Any], label: str) -> str:
+        def prop_of(node: dict[str, Any], key: str) -> str:
             for prop in node.get("props", []):
-                if prop.get("label") == label:
+                if prop.get("key") == key:
                     return str(prop.get("value", "") or "").strip()
             return ""
 
         selected = self.selected_node()
         if selected and selected.get("type") == "tool":
-            target = prop_of(selected, "目标")
+            target = prop_of(selected, "target")
             if target:
-                return {"target": target, "ports": prop_of(selected, "端口")}
+                return {"target": target, "ports": prop_of(selected, "ports")}
         tool_nodes = [n for n in self._nodes if n.get("type") == "tool"]
-        pairs = {(prop_of(n, "目标"), prop_of(n, "端口")) for n in tool_nodes}
+        pairs = {(prop_of(n, "target"), prop_of(n, "ports")) for n in tool_nodes}
         targets = {t for t, _ in pairs} - {""}
         if len(targets) == 1:
             target = targets.pop()
@@ -1055,6 +1090,67 @@ class WorkflowCanvas(QFrame):
         self._notify("已删除连线 —— 记得点「保存」写进工作流")
         return True
 
+    def set_condition_branch_target(
+        self, source_id: str, label: str, target_id: str,
+    ) -> bool:
+        """简单条件模式的「是 / 否」目标维护（复用现有连线编排改边）。"""
+        source = next((n for n in self._nodes if n["id"] == source_id), None)
+        if source is None or source.get("type") != "condition":
+            self._notify("只有条件判断节点可以设置分支目标")
+            return False
+        if label not in BRANCH_LABELS:
+            self._notify("分支标注只认「是」/「否」")
+            return False
+        target_id = str(target_id or "").strip()
+        outs = [e for e in self._edges if e["from"] == source_id]
+        if any(e.get("label") not in ("", *BRANCH_LABELS) for e in outs):
+            self._notify("条件节点的连线状态异常，请先在画布上整理连线")
+            return False
+        labeled_yes = [e for e in outs if e.get("label") == "是"]
+        labeled_no = [e for e in outs if e.get("label") == "否"]
+        unlabeled = [e for e in outs if not e.get("label")]
+        if (len(labeled_yes) > 1 or len(labeled_no) > 1 or len(unlabeled) > 1
+                or (unlabeled and (labeled_yes or labeled_no))):
+            self._notify("当前条件连线无法用简单分支表示，请先在画布上整理连线")
+            return False
+        legacy_edge = (
+            unlabeled[0] if len(unlabeled) == 1 and not labeled_yes and not labeled_no
+            else None
+        )
+        if label == "否" and legacy_edge is not None:
+            self._notify("当前是旧式单出线，请先设置「成立时执行」分支")
+            return False
+
+        labeled = labeled_yes if label == "是" else labeled_no
+        other_labeled = labeled_no if label == "是" else labeled_yes
+        current_edge = labeled[0] if labeled else None
+        ids = {str(n["id"]) for n in self._nodes}
+        if target_id and (target_id not in ids or target_id == source_id):
+            self._notify("目标节点不存在，不能连接")
+            return False
+        if target_id and any(e["to"] == target_id for e in other_labeled):
+            self._notify("这个节点已经连接到另一条分支了")
+            return False
+        if target_id and current_edge is not None and current_edge["to"] == target_id:
+            return True
+        if not target_id and current_edge is None and not (
+                legacy_edge is not None and label == "是"):
+            return True
+
+        self._suspend_edge_refresh = True
+        ok = True
+        try:
+            if current_edge is not None:
+                self.remove_edge(source_id, current_edge["to"])
+            if legacy_edge is not None and label == "是":
+                self.remove_edge(source_id, legacy_edge["to"])
+            if target_id:
+                ok = self.connect_nodes(source_id, target_id, label=label)
+        finally:
+            self._suspend_edge_refresh = False
+        self._refresh_selected_props()
+        return ok
+
     def edges(self) -> list[dict[str, str]]:
         """当前边模型的快照（验收与页面层取用；改动请走 connect/remove）。"""
         return [dict(e) for e in self._edges]
@@ -1077,7 +1173,7 @@ class WorkflowCanvas(QFrame):
         if node.get("type") not in ("tool", "skill", "http", "loop", "condition", "transform"):
             return
         props = node.setdefault("props", [])
-        existing = next((p for p in props if p.get("label") == "汇聚策略"), None)
+        existing = next((p for p in props if p.get("key") == "join_strategy"), None)
         if self.incoming_count(str(node["id"])) < 2:
             if existing is not None:
                 props.remove(existing)
@@ -1085,18 +1181,12 @@ class WorkflowCanvas(QFrame):
         if existing is not None:
             return
         cfg = node.get("config") if isinstance(node.get("config"), dict) else {}
-        props.append({
-            "label": "汇聚策略",
-            "kind": "select",
-            "value": workflow_spec.join_strategy_name(
-                str((cfg or {}).get("join_strategy", "") or "")),
-            "options": workflow_spec.join_strategy_options(),
-        })
+        props.append(workflow_spec.make_join_strategy_prop(cfg))
 
     def _refresh_selected_props(self) -> None:
         """连线变动后重发一次选中：右栏按"现在的图"重算配置项
         （汇聚点多了/少了第二条入边，「汇聚策略」字段要跟着出现/消失）。"""
-        if self._selected:
+        if self._selected and not self._suspend_edge_refresh:
             self.nodeSelected.emit(self._selected)
 
     # -----------------------------------------------------------------
@@ -1178,7 +1268,7 @@ class WorkflowCanvas(QFrame):
         self._edge_layer.raise_()
         self._sync_edges()
         if self._selected:
-            self.select(self._selected)
+            self.select(self._selected, emit=not self._suspend_edge_refresh)
 
     def _update_body_size(self) -> None:
         """画布内容区的大小 = 视口与"节点包围盒 + 边距"的较大者。"""
@@ -1394,27 +1484,40 @@ class WorkflowCanvas(QFrame):
         self.connect_nodes(from_id, to_id, label=label)
 
     # -----------------------------------------------------------------
-    def select(self, node_id: str) -> None:
+    def select(self, node_id: str, *, emit: bool = True) -> None:
         self._selected = node_id
         for key, widget in self._node_widgets.items():
             widget.set_selected(key == node_id)
-        self.nodeSelected.emit(node_id)
+        if emit:
+            self.nodeSelected.emit(node_id)
 
-    def _skill_prop_kwargs(self, node_type: str, cfg: dict[str, Any]) -> dict[str, Any]:
-        """技能节点的下拉数据 kwargs（加节点 / 打开定义共用一次取数）。
+    def update_node_title(self, node_id: str, title: str) -> None:
+        """配置面板改标题后同步节点与画布卡片（不重建整张图）。"""
+        for node in self._nodes:
+            if node.get("id") == node_id:
+                node["title"] = str(title or "")
+                widget = self._node_widgets.get(node_id)
+                if widget is not None:
+                    widget.set_title(str(title or ""))
+                return
+
+    def _skill_choices(self) -> list[dict[str, Any]]:
+        """已启用技能的选择器选项（核心没连上时如实给空）。
 
         ⚠️ 与数据层 `_enabled_skill_options` 同一判据（**已启用**）：
         停用的技能出现在可选清单里，就会"选得进、存不下"（保存时核心按
         同一判据拒绝）。核心没连上时如实给空 —— 节点照常加，下拉空着。
         """
-        if node_type != "skill":
-            return {}
-        names, codes = services.skill.enabled_options()
-        skill_id = str((cfg or {}).get("skill", "") or "")
-        label = next((n for n, sid in codes.items() if sid == skill_id), skill_id)
-        return {"skill_label": label, "skill_options": names, "skill_codes": codes}
+        try:
+            return list(services.skill.enabled_choices())
+        except Exception:  # noqa: BLE001
+            return []
 
-    def add_node(self, node_type: str) -> None:
+    def add_node(
+        self,
+        node_type: str,
+        initial_config: dict[str, Any] | None = None,
+    ) -> None:
         meta = NODE_TYPES.get(node_type)
         if meta is None:
             return
@@ -1422,17 +1525,27 @@ class WorkflowCanvas(QFrame):
         index = len(self._nodes)
         if self._nodes and self._nodes[-1]["type"] == "end":
             index = len(self._nodes) - 1
+        existing_ids = {str(n.get("id", "")) for n in self._nodes}
+        serial = len(self._nodes) + 1
+        node_id = f"n{serial}_{node_type}"
+        while node_id in existing_ids:
+            serial += 1
+            node_id = f"n{serial}_{node_type}"
+        cfg = dict(initial_config or {})
         node = {
-            "id": f"n{len(self._nodes) + 1}_{node_type}",
+            "id": node_id,
             "type": node_type,
             "title": meta["name"],
+            "config": cfg,
             # 配置项**与"从库里读回节点"共用同一份构造**（`specs/workflows.node_props`）：
             # 各写一份的话，刚拖上画布的节点会缺「工具」「条件表达式」字段，
             # 于是它永远填不了、也永远存不进去。
             "props": workflow_spec.node_props(
                 node_type,
                 title=meta["name"],
-                **self._skill_prop_kwargs(node_type, {}),
+                config=cfg,
+                available_tools=workflow_spec.tool_choices(),
+                available_skills=self._skill_choices() if node_type == "skill" else None,
             ),
             # 新节点摆在**全图最下方**（拖走再摆是使用者的事 —— 第一版不猜位置）
             "position": self._next_node_position(),

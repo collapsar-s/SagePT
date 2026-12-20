@@ -27,12 +27,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ProjectService_CreateProject_FullMethodName  = "/core.v1.ProjectService/CreateProject"
-	ProjectService_UpdateProject_FullMethodName  = "/core.v1.ProjectService/UpdateProject"
-	ProjectService_ListProjects_FullMethodName   = "/core.v1.ProjectService/ListProjects"
-	ProjectService_ArchiveProject_FullMethodName = "/core.v1.ProjectService/ArchiveProject"
-	ProjectService_ExportProject_FullMethodName  = "/core.v1.ProjectService/ExportProject"
-	ProjectService_ImportProject_FullMethodName  = "/core.v1.ProjectService/ImportProject"
+	ProjectService_CreateProject_FullMethodName     = "/core.v1.ProjectService/CreateProject"
+	ProjectService_UpdateProject_FullMethodName     = "/core.v1.ProjectService/UpdateProject"
+	ProjectService_ListProjects_FullMethodName      = "/core.v1.ProjectService/ListProjects"
+	ProjectService_ArchiveProject_FullMethodName    = "/core.v1.ProjectService/ArchiveProject"
+	ProjectService_ExportProject_FullMethodName     = "/core.v1.ProjectService/ExportProject"
+	ProjectService_ImportProject_FullMethodName     = "/core.v1.ProjectService/ImportProject"
+	ProjectService_OpenProjectScope_FullMethodName  = "/core.v1.ProjectService/OpenProjectScope"
+	ProjectService_RenewProjectScope_FullMethodName = "/core.v1.ProjectService/RenewProjectScope"
+	ProjectService_CloseProjectScope_FullMethodName = "/core.v1.ProjectService/CloseProjectScope"
 )
 
 // ProjectServiceClient is the client API for ProjectService service.
@@ -45,6 +48,9 @@ type ProjectServiceClient interface {
 	ArchiveProject(ctx context.Context, in *ArchiveProjectRequest, opts ...grpc.CallOption) (*ArchiveProjectResponse, error)
 	ExportProject(ctx context.Context, in *ExportProjectRequest, opts ...grpc.CallOption) (*ExportProjectResponse, error)
 	ImportProject(ctx context.Context, in *ImportProjectRequest, opts ...grpc.CallOption) (*ImportProjectResponse, error)
+	OpenProjectScope(ctx context.Context, in *OpenProjectScopeRequest, opts ...grpc.CallOption) (*OpenProjectScopeResponse, error)
+	RenewProjectScope(ctx context.Context, in *RenewProjectScopeRequest, opts ...grpc.CallOption) (*RenewProjectScopeResponse, error)
+	CloseProjectScope(ctx context.Context, in *CloseProjectScopeRequest, opts ...grpc.CallOption) (*CloseProjectScopeResponse, error)
 }
 
 type projectServiceClient struct {
@@ -115,6 +121,36 @@ func (c *projectServiceClient) ImportProject(ctx context.Context, in *ImportProj
 	return out, nil
 }
 
+func (c *projectServiceClient) OpenProjectScope(ctx context.Context, in *OpenProjectScopeRequest, opts ...grpc.CallOption) (*OpenProjectScopeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenProjectScopeResponse)
+	err := c.cc.Invoke(ctx, ProjectService_OpenProjectScope_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *projectServiceClient) RenewProjectScope(ctx context.Context, in *RenewProjectScopeRequest, opts ...grpc.CallOption) (*RenewProjectScopeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenewProjectScopeResponse)
+	err := c.cc.Invoke(ctx, ProjectService_RenewProjectScope_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *projectServiceClient) CloseProjectScope(ctx context.Context, in *CloseProjectScopeRequest, opts ...grpc.CallOption) (*CloseProjectScopeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CloseProjectScopeResponse)
+	err := c.cc.Invoke(ctx, ProjectService_CloseProjectScope_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ProjectServiceServer is the server API for ProjectService service.
 // All implementations must embed UnimplementedProjectServiceServer
 // for forward compatibility.
@@ -125,6 +161,9 @@ type ProjectServiceServer interface {
 	ArchiveProject(context.Context, *ArchiveProjectRequest) (*ArchiveProjectResponse, error)
 	ExportProject(context.Context, *ExportProjectRequest) (*ExportProjectResponse, error)
 	ImportProject(context.Context, *ImportProjectRequest) (*ImportProjectResponse, error)
+	OpenProjectScope(context.Context, *OpenProjectScopeRequest) (*OpenProjectScopeResponse, error)
+	RenewProjectScope(context.Context, *RenewProjectScopeRequest) (*RenewProjectScopeResponse, error)
+	CloseProjectScope(context.Context, *CloseProjectScopeRequest) (*CloseProjectScopeResponse, error)
 	mustEmbedUnimplementedProjectServiceServer()
 }
 
@@ -152,6 +191,15 @@ func (UnimplementedProjectServiceServer) ExportProject(context.Context, *ExportP
 }
 func (UnimplementedProjectServiceServer) ImportProject(context.Context, *ImportProjectRequest) (*ImportProjectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ImportProject not implemented")
+}
+func (UnimplementedProjectServiceServer) OpenProjectScope(context.Context, *OpenProjectScopeRequest) (*OpenProjectScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenProjectScope not implemented")
+}
+func (UnimplementedProjectServiceServer) RenewProjectScope(context.Context, *RenewProjectScopeRequest) (*RenewProjectScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RenewProjectScope not implemented")
+}
+func (UnimplementedProjectServiceServer) CloseProjectScope(context.Context, *CloseProjectScopeRequest) (*CloseProjectScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CloseProjectScope not implemented")
 }
 func (UnimplementedProjectServiceServer) mustEmbedUnimplementedProjectServiceServer() {}
 func (UnimplementedProjectServiceServer) testEmbeddedByValue()                        {}
@@ -282,6 +330,60 @@ func _ProjectService_ImportProject_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProjectService_OpenProjectScope_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenProjectScopeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectServiceServer).OpenProjectScope(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectService_OpenProjectScope_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectServiceServer).OpenProjectScope(ctx, req.(*OpenProjectScopeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ProjectService_RenewProjectScope_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenewProjectScopeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectServiceServer).RenewProjectScope(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectService_RenewProjectScope_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectServiceServer).RenewProjectScope(ctx, req.(*RenewProjectScopeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ProjectService_CloseProjectScope_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CloseProjectScopeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectServiceServer).CloseProjectScope(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectService_CloseProjectScope_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectServiceServer).CloseProjectScope(ctx, req.(*CloseProjectScopeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ProjectService_ServiceDesc is the grpc.ServiceDesc for ProjectService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -312,6 +414,18 @@ var ProjectService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ImportProject",
 			Handler:    _ProjectService_ImportProject_Handler,
+		},
+		{
+			MethodName: "OpenProjectScope",
+			Handler:    _ProjectService_OpenProjectScope_Handler,
+		},
+		{
+			MethodName: "RenewProjectScope",
+			Handler:    _ProjectService_RenewProjectScope_Handler,
+		},
+		{
+			MethodName: "CloseProjectScope",
+			Handler:    _ProjectService_CloseProjectScope_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

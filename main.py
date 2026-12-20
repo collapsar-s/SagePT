@@ -28,6 +28,7 @@ from app.core import config  # noqa: E402
 from app.infrastructure import bootstrap  # noqa: E402
 from app.infrastructure import logging as applog  # noqa: E402
 from app.ui.shell import MainWindow  # noqa: E402
+from app.ui.shell.workspace_context import install_workspace_event_context  # noqa: E402
 from app.ui.theme import apply_theme  # noqa: E402
 
 
@@ -44,6 +45,7 @@ def main() -> int:
         "界面启动 · 数据目录 %s · 日志文件 %s", config.DATA_DIR, log_path or "（未启用）")
 
     app = QApplication(sys.argv)
+    install_workspace_event_context(app)
     app.setApplicationName(config.APP_NAME)
     app.setOrganizationName(config.ORG_NAME)
     app.setOrganizationDomain(config.ORG_DOMAIN)

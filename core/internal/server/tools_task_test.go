@@ -64,9 +64,9 @@ func TestExternalToolTaskNeedsNoApproval(t *testing.T) {
 	fake := fakeTool(t, "fake-subfinder", "echo www.example.com\necho api.example.com\n")
 	id := registerExternal(t, h, "subfinder", "subfinder", fake)
 
-	pid := newProject(t, conn, "外部工具项目")
+	newProject(t, conn, "外部工具项目")
 	created, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: id, Target: "example.com", Source: "ui",
+		Type: "recon", Tool: id, Target: "example.com", Source: "ui",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -89,11 +89,11 @@ func TestExternalToolRefusals(t *testing.T) {
 
 	fake := fakeTool(t, "fake-httpx", "echo http://example.com [200]\n")
 	id := registerExternal(t, h, "httpx", "httpx", fake)
-	pid := newProject(t, conn, "拒绝项目")
+	newProject(t, conn, "拒绝项目")
 
 	// 未登记
 	unknown, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: "不存在的工具", Target: "example.com", Source: "ui",
+		Type: "recon", Tool: "不存在的工具", Target: "example.com", Source: "ui",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestExternalToolRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	disabled, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: id, Target: "example.com", Source: "ui",
+		Type: "recon", Tool: id, Target: "example.com", Source: "ui",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -130,10 +130,10 @@ func TestExternalNmapNeedsPorts(t *testing.T) {
 
 	fake := fakeTool(t, "fake-nmap", "echo '80/tcp open http'\n")
 	id := registerExternal(t, h, "nmap", "nmap", fake)
-	pid := newProject(t, conn, "外部 nmap 项目")
+	newProject(t, conn, "外部 nmap 项目")
 
 	res, err := pb.NewTaskServiceClient(conn).CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: id, Target: "127.0.0.1", Source: "ui",
+		Type: "port_scan", Tool: id, Target: "127.0.0.1", Source: "ui",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestExternalSubfinderExecutionWritesFindings(t *testing.T) {
 	pid := newProject(t, conn, "子域名项目")
 
 	created, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: id, Target: "example.com", Source: "ui",
+		Type: "recon", Tool: id, Target: "example.com", Source: "ui",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +227,7 @@ func TestExternalNmapExecutionWritesScanResults(t *testing.T) {
 
 	pid := newProject(t, conn, "外部 nmap 端口项目")
 	created, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: id, Target: "127.0.0.1",
+		Type: "port_scan", Tool: id, Target: "127.0.0.1",
 		Ports: []int32{80, 443}, Source: "ui",
 	})
 	if err != nil {
@@ -289,7 +289,7 @@ func TestExternalHttpxExecutionWritesFindings(t *testing.T) {
 
 	pid := newProject(t, conn, "外部 httpx 项目")
 	created, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: id, Target: "127.0.0.1",
+		Type: "recon", Tool: id, Target: "127.0.0.1",
 		Ports: []int32{80}, Source: "ui",
 	})
 	if err != nil {
@@ -334,10 +334,10 @@ func TestExternalToolMissingBinaryFailsHonestly(t *testing.T) {
 	tc := pb.NewTaskServiceClient(conn)
 
 	id := registerExternal(t, h, "subfinder", "subfinder", "/no/such/binary/subfinder")
-	pid := newProject(t, conn, "缺工具项目")
+	newProject(t, conn, "缺工具项目")
 
 	created, _ := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: id, Target: "example.com", Source: "ui",
+		Type: "recon", Tool: id, Target: "example.com", Source: "ui",
 	})
 	tid := created.GetTask().GetId()
 	started, err := tc.StartTask(ctx, &pb.StartTaskRequest{Id: tid})
@@ -371,10 +371,10 @@ func TestExternalToolTaskCanBeRetried(t *testing.T) {
 
 	fake := fakeTool(t, "fake-subfinder", "echo www.example.com\n")
 	id := registerExternal(t, h, "subfinder", "subfinder", fake)
-	pid := newProject(t, conn, "外部工具重试项目")
+	newProject(t, conn, "外部工具重试项目")
 
 	created, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: id, Target: "example.com", Source: "ui",
+		Type: "recon", Tool: id, Target: "example.com", Source: "ui",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -416,10 +416,10 @@ func TestStartRefusalListsAllThreeReasons(t *testing.T) {
 
 	fake := fakeTool(t, "fake-httpx", "echo http://example.com [200]\n")
 	id := registerExternal(t, h, "httpx", "httpx", fake)
-	pid := newProject(t, conn, "执行侧拒绝项目")
+	newProject(t, conn, "执行侧拒绝项目")
 
 	created, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: id, Target: "example.com", Source: "ui",
+		Type: "recon", Tool: id, Target: "example.com", Source: "ui",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -482,9 +482,9 @@ func TestBadKindRefusalListsTheWholeWhitelist(t *testing.T) {
 		t.Fatalf("写外部工具登记失败：%v", werr)
 	}
 
-	pid := newProject(t, conn, "坏类型项目")
+	newProject(t, conn, "坏类型项目")
 	res, err := pb.NewTaskServiceClient(conn).CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "recon", Tool: "t-bad", Target: "example.com", Source: "ui",
+		Type: "recon", Tool: "t-bad", Target: "example.com", Source: "ui",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -87,6 +87,19 @@ message McpStatus {
   string last_denied_utc    = 18; // 最近一次业务层拒绝（RFC3339 UTC；空 = 没被拒过）
   string last_denied_tool   = 19; // 被拒的工具（模型侧调用名；解析不出时为空）
   string last_denied_reason = 20; // 核心给的原因原话（已是中文，界面不另造一套）
+
+  // 当前是否存在绑定到已打开项目的内存绑定（核心重启/作用域失效即清零）。
+  bool project_bound = 21;
+  string bound_project_id = 22;
+}
+
+message McpProjectBinding {
+  string binding_id = 1;
+  string project_id = 2;
+  string scope_id = 3;
+  string window_id = 4;
+  string service = 5;
+  string created_at = 6;
 }
 
 message GetMcpStatusRequest {}
@@ -119,6 +132,19 @@ message RegenerateMcpTokenResponse {
   McpStatus mcp = 2;
 }
 
+message BindMcpToCurrentProjectRequest {}
+message BindMcpToCurrentProjectResponse {
+  Status status = 1;
+  McpProjectBinding binding = 2;
+  McpStatus mcp = 3;
+}
+
+message UnbindMcpFromCurrentProjectRequest {}
+message UnbindMcpFromCurrentProjectResponse {
+  Status status = 1;
+  McpStatus mcp = 2;
+}
+
 // GetMcpDoc 取"给外部 agent 看的说明书"全文（Markdown，**不含令牌**，A-12）。
 // 纯函数在核心生成（唯一出处），界面只负责落盘（复用通用导出件）——
 // 两处各拼一份说明书迟早分叉。
@@ -137,4 +163,6 @@ service McpService {
   rpc SetMcpHighRiskAllowed (SetMcpHighRiskAllowedRequest) returns (SetMcpHighRiskAllowedResponse);
   rpc RegenerateMcpToken (RegenerateMcpTokenRequest) returns (RegenerateMcpTokenResponse);
   rpc GetMcpDoc (GetMcpDocRequest) returns (GetMcpDocResponse);
+  rpc BindMcpToCurrentProject (BindMcpToCurrentProjectRequest) returns (BindMcpToCurrentProjectResponse);
+  rpc UnbindMcpFromCurrentProject (UnbindMcpFromCurrentProjectRequest) returns (UnbindMcpFromCurrentProjectResponse);
 }

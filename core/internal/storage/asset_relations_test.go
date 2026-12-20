@@ -37,13 +37,14 @@ func TestSubdomainLinkIsLabelStrict(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	p := mustProject(t, s, "严格匹配项目")
+	tk := mustTask(t, s, p.ID, "example.com")
 
 	// ⚠️ **顺序很关键**：先建子域名、后建域名资产 —— 这样才会走到
 	//    "域名资产的反向补边"那条路（本批反向对照当场证明：反过来写的话，
 	//    域名先于子域名存在，反向补边根本不会跑，这条用例就变成了空转）。
 	for _, host := range []string{"a.example.com", "www.notexample.com", "a.b.example.com"} {
 		if err := s.WithWriteTx(ctx, func(tx *sql.Tx) error {
-			_, _, werr := s.IngestSubdomainAssetTx(ctx, tx, "task-1", p.ID, host)
+			_, _, werr := s.IngestSubdomainAssetTx(ctx, tx, tk.ID, p.ID, host)
 			return werr
 		}); err != nil {
 			t.Fatalf("沉淀子域名 %s 失败: %v", host, err)
@@ -343,7 +344,7 @@ func TestListAssetRelationsWithoutProjectReturnsAll(t *testing.T) {
 	ingestFindings(t, s, "task-1", p1.ID, []FindingRow{
 		findingOf(p1.ID, FindingTypeDnsRecord, "A 1.2.3.4", "a.example.com"),
 	})
-	ingestFindings(t, s, "task-1", p2.ID, []FindingRow{
+	ingestFindings(t, s, "task-2", p2.ID, []FindingRow{
 		findingOf(p2.ID, FindingTypeDnsRecord, "A 5.6.7.8", "b.example.com"),
 	})
 
@@ -366,7 +367,7 @@ func TestListAssetRelationsIsProjectScoped(t *testing.T) {
 	ingestFindings(t, s, "task-1", p1.ID, []FindingRow{
 		findingOf(p1.ID, FindingTypeDnsRecord, "A 1.2.3.4", "a.example.com"),
 	})
-	ingestFindings(t, s, "task-1", p2.ID, []FindingRow{
+	ingestFindings(t, s, "task-2", p2.ID, []FindingRow{
 		findingOf(p2.ID, FindingTypeDnsRecord, "A 5.6.7.8", "b.example.com"),
 	})
 

@@ -99,6 +99,11 @@ func normalizeHTTPHeaders(raw json.RawMessage) (map[string]string, *string) {
 }
 
 func (e *Executor) runHTTPRequest(ctx context.Context, t storage.TaskRow, spec tools.Spec) {
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行", nil, nil,
+			[]string{"授权状态已失效，请求未发出"})
+		return
+	}
 	lines := []string{}
 
 	// ① 目标必须是完整 URL（协议 + 主机一个不少）。这里不是校验的重复 ——

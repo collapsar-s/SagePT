@@ -17,7 +17,9 @@ import (
 
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/executionauth"
 	"github.com/sagept/sagept/core/internal/mcp"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 	"github.com/sagept/sagept/core/internal/task"
@@ -45,113 +47,133 @@ func NewMCPInvoker(deps Deps) mcp.Invoker { return mcpInvoker{deps: deps} }
 
 type mcpInvoker struct{ deps Deps }
 
+func (i mcpInvoker) serviceRunning() bool {
+	if i.deps.McpBindings != nil && i.deps.McpBindings.ServiceRunning() {
+		return true
+	}
+	return i.deps.Mcp != nil && i.deps.Mcp.Status().State == mcp.StateRunning
+}
+
+func (i mcpInvoker) highRiskAllowed() bool {
+	if i.deps.McpBindings != nil && i.deps.McpBindings.ServiceRunning() {
+		return i.deps.McpBindings.HighRiskAllowed()
+	}
+	return i.deps.Mcp != nil && i.deps.Mcp.HighRiskAllowed()
+}
+
 // Invoke 实现 mcp.Invoker。
 func (i mcpInvoker) Invoke(ctx context.Context, req mcp.InvokeRequest) (mcp.InvokeResult, *status.Error) {
-	// ① 客户端在建任务**之前**就断了 → 不建任务（方案 §7）。
-	// 判断放在最前面是刻意的：建了再发现没人要，就是一条白跑的任务 + 一条审计。
 	if err := ctx.Err(); err != nil {
-		reason := "客户端已断开，这次调用没有创建任务"
-		publishRejection(i.deps, req.Tool, "", reason)
-		return mcp.InvokeResult{}, status.InvalidArgument("%s", reason)
+		return mcp.InvokeResult{}, status.InvalidArgument(
+			"客户端已断开，这次调用没有创建任务")
 	}
-
-	// ② 工具必须仍然在对外名单里。**这一道不能省**：`tools/list` 与 `tools/call`
-	// 之间可能隔着很久（外部模型想半天），期间工具可能被禁用、档位可能被关掉。
-	spec, _, terr := resolveToolSpec(ctx, i.deps, req.Tool, "对外 MCP 调用")
+	if required, serr := i.deps.Store.IsolationRequired(ctx); serr != nil || required {
+		return mcp.InvokeResult{}, status.IsolationMigrationRequired(
+			"旧数据项目隔离迁移尚未完成；外部 MCP 调用保持关闭",
+		)
+	}
+	if !i.serviceRunning() {
+		return mcp.InvokeResult{}, status.ProjectScopeRequired(
+			"对外 MCP 服务未开启，本次调用没有执行")
+	}
+	resolveBinding := func() (executionauth.McpBinding, context.Context, *status.Error) {
+		if i.deps.McpBindings == nil {
+			return executionauth.McpBinding{}, ctx, status.ProjectScopeRequired(
+				"外部 MCP 尚未接线项目绑定")
+		}
+		binding, serr := i.deps.McpBindings.Resolve(ctx, executionauth.MCPServiceName)
+		if serr != nil {
+			return executionauth.McpBinding{}, ctx, serr
+		}
+		if !i.serviceRunning() {
+			i.deps.McpBindings.Clear()
+			return executionauth.McpBinding{}, ctx, status.ProjectScopeClosed(
+				"对外 MCP 服务已停用，绑定已撤销")
+		}
+		projectCtx := projectscope.WithContext(ctx, projectscope.Resolved{
+			Class: projectscope.ClassProject, ScopeID: binding.ScopeID,
+			WindowID: binding.WindowID, ProjectID: binding.ProjectID,
+			Generation: binding.Generation,
+		})
+		return binding, projectCtx, nil
+	}
+	binding, authCtx, berr := resolveBinding()
+	if berr != nil {
+		return mcp.InvokeResult{}, berr
+	}
+	spec, _, terr := resolveToolSpec(authCtx, i.deps, req.Tool, "对外 MCP 调用")
 	if terr != nil {
-		publishRejection(i.deps, req.Tool, "", terr.Message)
 		return mcp.InvokeResult{}, terr
 	}
-	if !mcpToolExposed(spec) {
-		publishRejection(i.deps, req.Tool, "",
-			fmt.Sprintf("工具 %s 没有对外授权（可能刚被关掉），本次未执行", spec.DisplayName))
+	if !mcpToolExposed(spec) ||
+		(mcp.TierOf(spec) == mcp.TierHigh && !i.highRiskAllowed()) {
 		return mcp.InvokeResult{}, status.InvalidArgument(
 			"工具 %s 没有对外授权（可能刚被关掉），本次未执行", spec.DisplayName)
 	}
 
-	// ③ 项目：名字或编号，**逐字比对**，歧义报错列候选（方案 §26 / 断言 A-14）。
-	projectID, perr := resolveProjectArg(ctx, i.deps, req.Project)
-	if perr != nil {
-		publishRejection(i.deps, req.Tool, "", perr.Message)
-		return mcp.InvokeResult{}, perr
+	binding, authCtx, berr = resolveBinding()
+	if berr != nil {
+		return mcp.InvokeResult{}, berr
 	}
-
-	// ④ 建任务 —— 唯一入口。审计字段是 MCP 与 AI 两条链**唯一**的差异。
-	// `Source` 回答"从哪条通道进来"，`Actor` 回答"谁发起的"，两个字段各管一件事。
-	t, serr := createTaskCore(ctx, i.deps, createTaskArgs{
-		ProjectID:      projectID,
-		Type:           taskTypeForTool(spec.Name),
-		Tool:           spec.Name,
-		Target:         req.Target,
-		Source:         audit.SourceMCP,
-		Actor:          audit.ActorMCPClient,
-		Ports:          req.Ports,
-		IdemKey:        req.IdemKey,
+	if err := ctx.Err(); err != nil {
+		return mcp.InvokeResult{}, status.InvalidArgument(
+			"客户端已断开，这次调用没有创建任务")
+	}
+	lifecycle := newTaskLifecycle(i.deps)
+	t, submitErr := lifecycle.submit(authCtx, createTaskArgs{
+		ProjectID: binding.ProjectID,
+		Type:      taskTypeForTool(spec.Name),
+		Tool:      spec.Name,
+		Target:    req.Target,
+		Source:    audit.SourceMCP,
+		Actor:     audit.ActorMCPClient,
+		Ports:     req.Ports,
+		IdemKey:   req.IdemKey,
+		Origin: storage.TaskOriginRow{
+			Channel: audit.SourceMCP, RootRef: req.SessionID,
+			ItemRef: req.CallRef, Label: "外部 MCP 调用",
+		},
 		Purpose:        "为外部 MCP 客户端创建任务",
 		ArchivePurpose: "通过外部 MCP 调用创建任务",
 	})
-	if serr != nil {
-		// 项目已归档 / 工具未登记 / 参数不合法 —— **原话带回去**，别吞成"执行失败"。
-		// 这里 projectID 已经解析出来了，事件带上它（界面能定位到项目）。
-		publishRejection(i.deps, spec.AIAlias, projectID, serr.Message)
-		return mcp.InvokeResult{}, serr
+	if submitErr != nil {
+		return mcp.InvokeResult{}, submitErr
 	}
 	publishTaskEvent(i.deps, t.ProjectID, t.ID, t.Status, t.Progress, "")
 
-	// ⑤ 起执行。⚠️ 从这里开始**不跟随请求的 ctx**：客户端断开是它的事，
-	// 任务已经建了就必须跑完（方案 §7）。否则会出现"任务卡在 queued、
-	// 没人推、界面上一片等待中"——那比失败更难查。
-	runCtx, cancel := context.WithTimeout(context.Background(), mcpWaitTimeout(spec)+time.Minute)
+	runCtx, cancel := context.WithTimeout(
+		runLifecycleContext(t.ProjectID), mcpWaitTimeout(spec)+time.Minute)
 	defer cancel()
-
-	started, serr := i.deps.Executor.Start(runCtx, t.ID)
-	if serr != nil {
-		// 幂等命中（方案 A-17）：同一个 `idem_key` 的第二次调用拿回的是**同一条**
-		// 任务，而那条任务已经被前一次跑起来了（或早就跑完了）。
-		//
-		// ⚠️ 2026-10-17（B5 端到端）实测的真缺陷：这里原先是**直接返回错误**
-		//    `当前状态「运行中」不支持「start」`，于是"拿同一个 idem_key 重发"
-		//    会得到一个失败 —— 而幂等的定义恰恰是"重发不该失败，也不该多建一条"。
-		//
-		// 判据不是"错误长什么样"，而是**库里这条任务现在是什么状态**：
-		// 已经离开 pending = 前一次调用接手了它 → 我们只负责等结果。
-		// 仍是 pending 却起不来 = 真的起不来（工具被禁用 / 项目刚归档）→ 原话返回。
+	started, startErr := lifecycle.start(runCtx, t.ID)
+	if startErr != nil {
 		cur, gerr := i.deps.Store.GetTask(runCtx, t.ID)
-		if gerr != nil || cur.Status == "pending" {
-			return mcp.InvokeResult{}, serr
+		if gerr != nil || cur.Status == task.StatusPending {
+			if startErr.Code == status.CodeApprovalRequired {
+				return mcp.InvokeResult{}, startErr.WithMessage(
+					"%s（任务编号 %s，请在任务中心完成审批后再执行）", startErr.Message, t.ID)
+			}
+			return mcp.InvokeResult{}, startErr
 		}
 		started = &cur
 	}
 	publishTaskEvent(i.deps, started.ProjectID, started.ID, started.Status, started.Progress, "")
 
-	// ⑥ 等终态：**轮询数据库，以库为唯一真值**。
 	final, timeout := waitTaskTerminal(runCtx, i.deps, t.ID, mcpWaitTimeout(spec))
 	if timeout {
 		return mcp.InvokeResult{
-			TaskID:  final.ID,
-			Status:  final.Status,
-			Summary: final.ResultSummary,
-			Timeout: true,
+			TaskID: final.ID, Status: final.Status,
+			Summary: final.ResultSummary, Timeout: true,
 		}, nil
 	}
-
 	res := mcp.InvokeResult{
-		TaskID:  final.ID,
-		Status:  final.Status,
-		Summary: final.ResultSummary,
+		TaskID: final.ID, Status: final.Status, Summary: final.ResultSummary,
 	}
-	// ⑦ 终态翻译（方案 §14）：**超时不报失败**（上面已返回），
-	// 失败 / 取消 / 中断都是 `isError=true` + 人话 + task_id。
 	if msg := terminalProblem(final); msg != "" {
 		res.Err = msg
 		return res, nil
 	}
-
-	// ⑧ 取明细（三张表现成，方案 §22）。
 	items, total, derr := mcpDetails(runCtx, i.deps, spec, final)
 	if derr != nil {
-		// 取明细失败**不改判任务结果**：任务确实成功了，只是这一趟没把明细读出来。
-		// 如实说明，别让外部以为"扫失败了"（那会诱导它重扫一遍）。
 		res.Summary = strings.TrimSpace(res.Summary + "（明细读取失败：" + derr.Message + "）")
 		return res, nil
 	}
@@ -275,64 +297,4 @@ func mcpToolExposed(spec tools.Spec) bool {
 		}
 	}
 	return false
-}
-
-// resolveProjectArg 把"项目名或编号"解析成项目 id（方案 §26）。
-//
-// ⚠️ **不能直接用 `ListProjects` 的结果**：它的 Keyword 是
-// `name LIKE %kw% OR description LIKE %kw%`。项目叫「内部演练2026」时，
-// 说「内部演练」也会命中 —— **恰好一条就会被静默采用**，任务挂错项目。
-// 所以：LIKE 只用来缩小范围，判据在 Go 里逐字比对（断言 A-14）。
-func resolveProjectArg(ctx context.Context, deps Deps, raw string) (string, *status.Error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", status.InvalidArgument("必须指定项目：可以填项目名称，或项目编号（界面「项目」列里那串 UUID）")
-	}
-	// 先按**编号**取一次（主键查询，最便宜）。命中就是它。
-	// ⚠️ 项目编号是 **UUID**（形如 `1189d180-7882-…`），**不是**方案 §26 写的
-	// `p-xxxx` —— 那是方案里对编号形态的误记，实测以库里的值为准。
-	// 所以这里**不按前缀判断**，直接查：查不到再当名字找。
-	if p, err := deps.Store.GetProject(ctx, raw); err == nil {
-		return p.ID, nil
-	}
-
-	list, _, lerr := deps.Store.ListProjects(ctx, storage.ProjectFilter{Keyword: raw, Limit: 50})
-	if lerr != nil {
-		return "", lerr
-	}
-	var hits []storage.Project
-	for _, p := range list {
-		if p.Name == raw {
-			hits = append(hits, p)
-		}
-	}
-	switch len(hits) {
-	case 1:
-		return hits[0].ID, nil
-	case 0:
-		return "", status.NotFound("找不到项目「%s」。%s", raw, candidateHint(ctx, deps))
-	default:
-		names := make([]string, 0, len(hits))
-		for _, p := range hits {
-			names = append(names, fmt.Sprintf("%s（%s）", p.ID, p.Status))
-		}
-		return "", status.InvalidArgument(
-			"项目名「%s」不唯一，有 %d 个同名项目：%s。请改用项目编号",
-			raw, len(hits), strings.Join(names, "、"))
-	}
-}
-
-// candidateHint 在"找不到项目"时给出候选，让模型能自己纠正而不是反复猜。
-//
-// 只列前 10 个：这是提示，不是清单接口 —— 真要看全量请到界面。
-func candidateHint(ctx context.Context, deps Deps) string {
-	list, _, err := deps.Store.ListProjects(ctx, storage.ProjectFilter{Limit: 10})
-	if err != nil || len(list) == 0 {
-		return "当前没有任何项目，请先在 SagePT 界面创建项目。"
-	}
-	names := make([]string, 0, len(list))
-	for _, p := range list {
-		names = append(names, p.Name)
-	}
-	return "现有项目：" + strings.Join(names, "、") + "（名称须逐字一致）"
 }

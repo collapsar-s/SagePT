@@ -173,7 +173,7 @@ DIAL_TIMEOUT_CHOICES: tuple[tuple[str, str], ...] = (
 #
 # 「任务失败自动重试」接真。与扫描参数同一个契约：存核心 `settings` 表、
 # 启动装配读一次、**改完重启核心才生效**。
-# ⚠️ Go 侧常量 = `executor/retry.go::SettingKeyTaskRetryAuto`（契约测试扫源码比对）。
+# ⚠️ Go 侧常量 = `server/task_retry.go::SettingKeyTaskRetryAuto`。
 # ⚠️ 出厂默认 **0 = 关闭** —— 接了这个配置但**不改变任何已有部署的行为**
 #    （与本项目所有"接参数"的批次同一条规矩：默认值 = 改造前的行为）。
 
@@ -183,7 +183,7 @@ KEY_TASK_RETRY_AUTO = "task.retry.auto"
 #: 「任务失败自动重试」的出厂默认 = 关闭（改造前：失败就是失败，得手动点重试）。
 DEFAULT_TASK_RETRY_AUTO = "0"
 
-#: 档位。⚠️ **白名单制**：核心只认 0~3（`executor.AutoRetryMax`），
+#: 档位。⚠️ **白名单制**：核心只认 0~3（`server.AutoRetryMax`），
 #: 档外一律回落关闭 —— 加档要两端同批（与并发档位/拨号超时同一条纪律）。
 TASK_RETRY_AUTO_CHOICES: tuple[tuple[str, str], ...] = (
     ("0", "关闭（默认）"),
@@ -306,7 +306,7 @@ DEFAULTS: dict[str, str] = {
     KEY_CONCURRENCY: DEFAULT_CONCURRENCY,
     KEY_DIAL_TIMEOUT: DEFAULT_DIAL_TIMEOUT,
     KEY_PORTS_DEFAULT: DEFAULT_PORTS_DEFAULT,
-    # 调度器批 · 第一件（★ 2026-10-26）—— Go 侧在 executor/retry.go
+    # 自动重试：Go 侧在 server/task_retry.go（持久化延迟任务）
     KEY_TASK_RETRY_AUTO: DEFAULT_TASK_RETRY_AUTO,
     KEY_LOG_CORE_LEVEL: LOG_LEVEL_DEFAULT,
     KEY_LOG_AI_LEVEL: LOG_LEVEL_DEFAULT,

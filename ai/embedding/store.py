@@ -27,7 +27,6 @@ from ai.embedding import download as dl
 logger = logging.getLogger(__name__)
 
 VECTORS_DIR_NAME = "vectors"
-COLLECTION_NAME = "kb_chunks"
 
 
 def store_exists(data_root: Path | str) -> bool:
@@ -61,10 +60,15 @@ class VectorStore:
             path=str(path),
             settings=Settings(anonymized_telemetry=False))
 
-    def collection(self):
-        """取（无则建）知识库切片集合，metadata 登记"哪个模型、多少维"。"""
+    def collection(self, name: str):
+        """取（无则建）指定作用域集合；集合名必须由核心显式给出。
+
+        system / 各平台发布版本 / 各项目各自独立，绝不建立跨项目合并集合。"""
+        name = str(name or "").strip()
+        if not name:
+            raise ValueError("作用域向量集合名不能为空")
         return self._client.get_or_create_collection(
-            COLLECTION_NAME,
+            name,
             metadata={"hnsw:space": "cosine",
                       "model_id": dl.MODEL_ID,
                       "embed_dim": dl.MODEL_DIM})
@@ -72,21 +76,25 @@ class VectorStore:
     # ------------------------------------------------------------------ 写
 
     def upsert(self, ids: Sequence[str], vectors: np.ndarray,
-               metadatas: Sequence[dict]) -> None:
+               metadatas: Sequence[dict], *, collection_name: str) -> None:
         """按切片 id 幂等写入（同 id 覆盖，不产生重复向量 —— 验收④的底座）。"""
         assert len(ids) == len(metadatas) == len(vectors), "ids/向量/元数据必须等长"
         if not ids:
             return
-        self.collection().upsert(
+        self.collection(collection_name).upsert(
             ids=list(ids), embeddings=np.asarray(vectors, dtype=np.float32).tolist(),
             metadatas=list(metadatas))
 
     # ------------------------------------------------------------------ 读
 
     def query(self, vector: np.ndarray, top_k: int = 5,
-              where: dict | None = None) -> list[VectorHit]:
+              where: dict | None = None,
+              *, collection_name: str) -> list[VectorHit]:
         """按向量取最近邻（cosine 距离，越小越近）。"""
-        res = self.collection().query(
+        coll = self.collection(collection_name)
+        if coll.count() == 0:
+            return []
+        res = coll.query(
             query_embeddings=[np.asarray(vector, dtype=np.float32).tolist()],
             n_results=max(1, top_k), where=where,
             include=["metadatas", "distances"])
@@ -99,65 +107,66 @@ class VectorStore:
                                   metadata=metas[i] if i < len(metas) else {}))
         return hits
 
-    def count(self) -> int:
-        return self.collection().count()
+    def count(self, collection_name: str) -> int:
+        coll = self.collection(collection_name)
+        return coll.count()
+
+    def collection_names(self) -> list[str]:
+        """Existing vector collection names (metadata only, never content)."""
+        out = []
+        for item in self._client.list_collections():
+            out.append(getattr(item, "name", str(item)))
+        return sorted(out)
 
     # ------------------------------------------------------------------ 对账
     # 「状态表 + 对账」降级的向量库半边：SQLite 侧删掉的文档 / 重写后缩水的切片，
     # 向量库里会留下孤儿 —— 这里按 doc_id 清理（向量库是 Python 的独占地盘，
     # 对账发生在 Python 侧；未完成项由调用方放进 protect，绝不清错）。
 
-    def all_doc_ids(self) -> set[str]:
-        """向量库里现存向量的全部 doc_id（元数据里登记的）。"""
-        got = self.collection().get(include=["metadatas"])
-        out: set[str] = set()
-        for meta in got.get("metadatas") or []:
-            if meta and meta.get("doc_id"):
-                out.add(str(meta["doc_id"]))
-        return out
-
-    def delete_doc_vectors(self, doc_id: str) -> int:
+    def delete_doc_vectors(self, doc_id: str, collection_name: str) -> int:
         """删掉一份文档的全部向量（重写前先删 = 幂等重跑不产生重复）。"""
         doc_id = str(doc_id)
-        got = self.collection().get(where={"doc_id": doc_id})
+        coll = self.collection(collection_name)
+        got = coll.get(where={"doc_id": doc_id})
         ids = list(got.get("ids") or [])
         if ids:
-            self.collection().delete(ids=ids)
+            coll.delete(ids=ids)
         return len(ids)
 
-    def delete_orphan_vectors(self, live_doc_ids: set[str],
-                              protect: set[str] = ()) -> int:
-        """清掉 doc_id 不在 live_doc_ids 里的孤儿向量；protect 里的绝不碰。
-
-        protect = 正在处理中的文档（状态机在飞）—— 对账不许把"还没算完的"
-        当垃圾清掉（验收③/批次③清单第 3 条）。
-        """
-        stale = self.all_doc_ids() - set(live_doc_ids) - set(protect)
+    def delete_orphan_vectors_in(self, collection_name: str,
+                                 live_doc_ids: set[str],
+                                 protect: set[str] = ()) -> int:
+        """Delete orphan vectors only inside one explicit scope collection."""
+        coll = self.collection(collection_name)
+        got = coll.get(include=["metadatas"])
+        stale: set[str] = set()
+        for meta in got.get("metadatas") or []:
+            if meta and meta.get("doc_id"):
+                doc_id = str(meta["doc_id"])
+                if doc_id not in live_doc_ids and doc_id not in protect:
+                    stale.add(doc_id)
         removed = 0
         for doc_id in sorted(stale):
-            removed += self.delete_doc_vectors(doc_id)
+            removed += self.delete_doc_vectors(doc_id, collection_name)
         return removed
 
-    def reset_collection(self) -> None:
-        """清空向量库（整集合删除重建）—— D-17「换模型强制全量重建」的向量半边。
-
-        配套顺序：核心侧 ResetVectorStates + DeleteVectorCollectionInfo（SQLite），
-        本方法清向量，然后重跑建索引。重建期间语义检索因指纹缺失如实降级
-        （模型登记已删 → hybrid_search 查不到登记 → 走纯关键词）。
-        """
-        self._client.delete_collection(COLLECTION_NAME)
-        self.collection()
-
-    def model_info(self) -> dict[str, Any] | None:
-        """读 collection metadata 里登记的模型指纹。
-
-        空库（0 条向量）返回 None —— 登记在集合创建时就写上了，但"登记了模型、
-        一条向量都没有"对检索方来说等同"语义未启用"：没有内容可贡献，
-        如实返回 None 让上层走降级提示，而不是让空库冒充"融合在工作"。
-        """
-        if self.count() == 0:
+    def model_info_for(self, collection_name: str) -> dict[str, Any] | None:
+        coll = self.collection(collection_name)
+        if coll.count() == 0:
             return None
-        meta = self.collection().metadata or {}
+        meta = coll.metadata or {}
         if not meta.get("model_id"):
             return None
         return {"model_id": meta.get("model_id"), "embed_dim": meta.get("embed_dim")}
+
+    def clear_all_collections(self) -> None:
+        """清空向量库（P4 起删除全部作用域集合；不重建旧全局单集合）。
+
+        配套顺序：核心侧重置状态与撤销登记（SQLite），本方法清向量，然后按
+        作用域重跑建索引。重建期间语义检索因指纹缺失如实降级（走纯关键词）。
+        """
+        for name in self.collection_names():
+            try:
+                self._client.delete_collection(name)
+            except Exception:  # noqa: BLE001 — 已不存在的集合视为已清理
+                continue

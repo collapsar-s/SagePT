@@ -284,20 +284,6 @@ func TestWorkflowSaveDetectsVersionConflict(t *testing.T) {
 	}
 }
 
-// 本批不支持把工作流绑到项目上：**直接拒绝**，不"忽略"（忽略会让人以为绑成功了）。
-func TestWorkflowCreateRejectsProjectBinding(t *testing.T) {
-	h := newHarness(t)
-	conn := dialWithToken(t, h.addr)
-	resp, err := pb.NewWorkflowServiceClient(conn).CreateWorkflow(context.Background(),
-		&pb.CreateWorkflowRequest{Name: "绑项目", ProjectId: "p-123"})
-	if err != nil {
-		t.Fatalf("RPC 本身失败: %v", err)
-	}
-	if code := resp.GetStatus().GetCode(); code != "INVALID_ARGUMENT" {
-		t.Fatalf("应拒绝绑项目，实际 code=%q", code)
-	}
-}
-
 // 写入必须留痕：审计链上要能查到这次新建 / 保存。
 func TestWorkflowWritesLeaveAuditTrail(t *testing.T) {
 	h := newHarness(t)

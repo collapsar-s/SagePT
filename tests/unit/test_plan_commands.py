@@ -58,8 +58,8 @@ class FakePlanClient:
 class TestPlanUpsert(unittest.TestCase):
     def test_success_reports_next_run(self):
         client = FakePlanClient(resp=_plan_saved())
-        result = Commands(client).plan_upsert(
-            name="每天早上扫一遍", project_id="p1", tool="内置 portscan",
+        result = Commands(client, project_id="p1").plan_upsert(
+            name="每天早上扫一遍", tool="内置 portscan",
             target="127.0.0.1", ports=[1],
             schedule_kind="daily", schedule_value="09:00",
         )
@@ -75,8 +75,8 @@ class TestPlanUpsert(unittest.TestCase):
 
     def test_update_passes_id(self):
         client = FakePlanClient(resp=_plan_saved(created=False))
-        result = Commands(client).plan_upsert(
-            name="每天早上扫一遍", project_id="p1", tool="内置 portscan",
+        result = Commands(client, project_id="p1").plan_upsert(
+            name="每天早上扫一遍", tool="内置 portscan",
             target="127.0.0.2", schedule_kind="daily", schedule_value="09:00",
             id="pl9",
         )
@@ -86,8 +86,8 @@ class TestPlanUpsert(unittest.TestCase):
 
     def test_missing_name_rejected_before_rpc(self):
         client = FakePlanClient(resp=_plan_saved())
-        result = Commands(client).plan_upsert(
-            name="  ", project_id="p1", tool="t", target="x",
+        result = Commands(client, project_id="p1").plan_upsert(
+            name="  ", tool="t", target="x",
             schedule_kind="daily", schedule_value="09:00",
         )
         self.assertFalse(result.ok)
@@ -96,7 +96,7 @@ class TestPlanUpsert(unittest.TestCase):
     def test_missing_project_rejected_before_rpc(self):
         client = FakePlanClient(resp=_plan_saved())
         result = Commands(client).plan_upsert(
-            name="n", project_id="", tool="t", target="x",
+            name="n", tool="t", target="x",
             schedule_kind="daily", schedule_value="09:00",
         )
         self.assertFalse(result.ok)
@@ -107,16 +107,16 @@ class TestPlanUpsert(unittest.TestCase):
         rejected = plan_pb2.UpsertPlanResponse(
             status=common_pb2.Status(code="ALREADY_EXISTS", message="计划名已存在：重名")
         )
-        result = Commands(FakePlanClient(resp=rejected)).plan_upsert(
-            name="重名", project_id="p1", tool="t", target="x",
+        result = Commands(FakePlanClient(resp=rejected), project_id="p1").plan_upsert(
+            name="重名", tool="t", target="x",
             schedule_kind="daily", schedule_value="09:00",
         )
         self.assertFalse(result.ok)
         self.assertIn("计划名已存在", result.message)
 
     def test_core_unavailable_is_failure_not_exception(self):
-        result = Commands(FakePlanClient(resp=None, fail=True)).plan_upsert(
-            name="n", project_id="p1", tool="t", target="x",
+        result = Commands(FakePlanClient(resp=None, fail=True), project_id="p1").plan_upsert(
+            name="n", tool="t", target="x",
             schedule_kind="daily", schedule_value="09:00",
         )
         self.assertFalse(result.ok)

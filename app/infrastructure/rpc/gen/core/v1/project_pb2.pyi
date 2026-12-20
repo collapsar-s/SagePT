@@ -8,7 +8,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Project(_message.Message):
-    __slots__ = ("id", "name", "description", "status", "roe_level", "owner_id", "created_at", "updated_at", "asset_count", "vuln_count", "high_risk_vuln_count")
+    __slots__ = ("id", "name", "description", "status", "roe_level", "owner_id", "created_at", "updated_at")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
@@ -17,9 +17,6 @@ class Project(_message.Message):
     OWNER_ID_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
-    ASSET_COUNT_FIELD_NUMBER: _ClassVar[int]
-    VULN_COUNT_FIELD_NUMBER: _ClassVar[int]
-    HIGH_RISK_VULN_COUNT_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
     description: str
@@ -28,10 +25,7 @@ class Project(_message.Message):
     owner_id: str
     created_at: str
     updated_at: str
-    asset_count: int
-    vuln_count: int
-    high_risk_vuln_count: int
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., status: _Optional[str] = ..., roe_level: _Optional[str] = ..., owner_id: _Optional[str] = ..., created_at: _Optional[str] = ..., updated_at: _Optional[str] = ..., asset_count: _Optional[int] = ..., vuln_count: _Optional[int] = ..., high_risk_vuln_count: _Optional[int] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., status: _Optional[str] = ..., roe_level: _Optional[str] = ..., owner_id: _Optional[str] = ..., created_at: _Optional[str] = ..., updated_at: _Optional[str] = ...) -> None: ...
 
 class CreateProjectRequest(_message.Message):
     __slots__ = ("name", "description", "roe_level")
@@ -134,3 +128,65 @@ class ImportProjectResponse(_message.Message):
     project: Project
     status: _common_pb2.Status
     def __init__(self, project: _Optional[_Union[Project, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
+
+class OpenProjectScopeRequest(_message.Message):
+    __slots__ = ("project_id", "window_id")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    WINDOW_ID_FIELD_NUMBER: _ClassVar[int]
+    project_id: str
+    window_id: str
+    def __init__(self, project_id: _Optional[str] = ..., window_id: _Optional[str] = ...) -> None: ...
+
+class ProjectScope(_message.Message):
+    __slots__ = ("scope_id", "project_id", "window_id", "created_at", "last_renewed_at", "expires_at")
+    SCOPE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    WINDOW_ID_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    LAST_RENEWED_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    scope_id: str
+    project_id: str
+    window_id: str
+    created_at: str
+    last_renewed_at: str
+    expires_at: str
+    def __init__(self, scope_id: _Optional[str] = ..., project_id: _Optional[str] = ..., window_id: _Optional[str] = ..., created_at: _Optional[str] = ..., last_renewed_at: _Optional[str] = ..., expires_at: _Optional[str] = ...) -> None: ...
+
+class OpenProjectScopeResponse(_message.Message):
+    __slots__ = ("scope", "status")
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    scope: ProjectScope
+    status: _common_pb2.Status
+    def __init__(self, scope: _Optional[_Union[ProjectScope, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
+
+class RenewProjectScopeRequest(_message.Message):
+    __slots__ = ("scope_id", "window_id")
+    SCOPE_ID_FIELD_NUMBER: _ClassVar[int]
+    WINDOW_ID_FIELD_NUMBER: _ClassVar[int]
+    scope_id: str
+    window_id: str
+    def __init__(self, scope_id: _Optional[str] = ..., window_id: _Optional[str] = ...) -> None: ...
+
+class RenewProjectScopeResponse(_message.Message):
+    __slots__ = ("scope", "status")
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    scope: ProjectScope
+    status: _common_pb2.Status
+    def __init__(self, scope: _Optional[_Union[ProjectScope, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
+
+class CloseProjectScopeRequest(_message.Message):
+    __slots__ = ("scope_id", "window_id")
+    SCOPE_ID_FIELD_NUMBER: _ClassVar[int]
+    WINDOW_ID_FIELD_NUMBER: _ClassVar[int]
+    scope_id: str
+    window_id: str
+    def __init__(self, scope_id: _Optional[str] = ..., window_id: _Optional[str] = ...) -> None: ...
+
+class CloseProjectScopeResponse(_message.Message):
+    __slots__ = ("status",)
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...

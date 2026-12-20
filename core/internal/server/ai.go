@@ -63,11 +63,16 @@ func toPBAIMessage(msg storage.AIMessageRow) *pb.AIMessage {
 // project_id 给了就必须是真实存在的项目：外键也会拦，但这里先拦能给出
 // 中文的人话（"项目不存在"），而不是把 SQLite 的约束报错原样抛给界面。
 func (s *aiServer) CreateAISession(ctx context.Context, req *pb.CreateAISessionRequest) (*pb.CreateAISessionResponse, error) {
-	projectID := trimEmpty(req.GetProjectId())
-	if projectID != "" {
-		if _, err := s.deps.Store.GetProject(ctx, projectID); err != nil {
-			return &pb.CreateAISessionResponse{Status: ToPB(err)}, nil
-		}
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.CreateAISessionResponse{Status: ToPB(pserr)}, nil
+	}
+	if projectID == "" {
+		return &pb.CreateAISessionResponse{Status: ToPB(status.ProjectScopeRequired(
+			"AI 会话必须绑定当前打开项目"))}, nil
+	}
+	if _, err := s.deps.Store.GetProject(ctx, projectID); err != nil {
+		return &pb.CreateAISessionResponse{Status: ToPB(err)}, nil
 	}
 
 	sess := storage.NewSession(req.GetTitle(), projectID)
@@ -111,12 +116,16 @@ func (s *aiServer) CreateAISession(ctx context.Context, req *pb.CreateAISessionR
 }
 
 func (s *aiServer) ListAISessions(ctx context.Context, req *pb.ListAISessionsRequest) (*pb.ListAISessionsResponse, error) {
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListAISessionsResponse{Status: ToPB(pserr)}, nil
+	}
 	page := req.GetPage()
 	limit := int(page.GetPageSize())
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, total, err := s.deps.Store.ListSessions(ctx, req.GetProjectId(), req.GetKeyword(),
+	rows, total, err := s.deps.Store.ListSessions(ctx, projectID, req.GetKeyword(),
 		limit, cursorOffset(page.GetCursor()))
 	if err != nil {
 		return &pb.ListAISessionsResponse{Status: ToPB(err)}, nil
@@ -229,6 +238,9 @@ func (s *aiServer) DeleteAISession(ctx context.Context, req *pb.DeleteAISessionR
 		return &pb.DeleteAISessionResponse{Status: ToPB(status.NotFound(
 			"这场会话已经不在了：%s", id))}, nil
 	}
+	if s.deps.ExecAuth != nil {
+		s.deps.ExecAuth.RevokeSession(id)
+	}
 
 	return &pb.DeleteAISessionResponse{DeletedMessages: msgCount, Status: OK()}, nil
 }
@@ -248,9 +260,16 @@ func (s *aiServer) ListAIMessages(ctx context.Context, req *pb.ListAIMessagesReq
 		return &pb.ListAIMessagesResponse{Status: ToPB(err)}, nil
 	}
 
+	sess, serr := s.deps.Store.GetSession(ctx, sessionID)
+	if serr != nil {
+		return &pb.ListAIMessagesResponse{Status: ToPB(serr)}, nil
+	}
 	out := &pb.ListAIMessagesResponse{Page: &pb.PageResponse{Total: total}, Status: OK()}
 	for _, msg := range rows {
-		out.Messages = append(out.Messages, toPBAIMessage(msg))
+		pbMsg := toPBAIMessage(msg)
+		pbMsg.Citations = toPBCitations(s.resolveStoredCitations(ctx, sess, msg))
+		pbMsg.LegacyHistory = sess.LegacyHistory && isLegacyHistoryMessage(msg.CreatedAt, sess.LegacyCutoverAt)
+		out.Messages = append(out.Messages, pbMsg)
 	}
 	if off := cursorOffset(page.GetCursor()); off+len(rows) < int(total) {
 		out.Page.NextCursor = itoa(off + len(rows))

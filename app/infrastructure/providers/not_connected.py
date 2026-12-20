@@ -164,6 +164,11 @@ class NotConnectedProvider:
     def __init__(self, inner: Any | None = None):
         self._inner = inner if inner is not None else SpecProvider()
 
+    def health(self) -> dict[str, Any]:
+        """Platform health is unavailable without a connected core."""
+
+        return {}
+
     # ---- ★ 2026-10-13：核心配置项必须**显式**定义，不能靠形状推导 ----
     # `_shape_of` 会把 `str | None` 里"非 None 的那一支"（str）当形状 → 返空串 ""。
     # 那界面就会把「**核心没连**」显示成「**用户把它设成了空**」—— 两件相反的事

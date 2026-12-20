@@ -69,6 +69,13 @@ class TestLoadAndSave(PrefsTestCase):
         # 热路径读取也要立刻看到新值（save 内部必须失效缓存）
         self.assertEqual(prefs.ui_density(), "compact")
 
+    def test_clear_table_column_widths_only_removes_target_table(self) -> None:
+        self.assertTrue(prefs.set_table_column_widths("任务记录", {"project": 200}))
+        self.assertTrue(prefs.set_table_column_widths("资产台账", {"name": 300}))
+        self.assertTrue(prefs.clear_table_column_widths("任务记录"))
+        self.assertEqual(prefs.table_column_widths("任务记录"), {})
+        self.assertEqual(prefs.table_column_widths("资产台账"), {"name": 300})
+
     def test_save_failure_returns_false_and_keeps_old_value(self) -> None:
         self.assertTrue(prefs.save(prefs.UI_DENSITY, "compact"))
         # 把配置目录换成一个**已存在的文件** → mkdir 失败 → OSError → False

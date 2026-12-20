@@ -31,21 +31,34 @@ from typing import Any
 #: §3.9.4 明文"不去改上面那几张表"）—— 本表只描述"界面现在列什么"。
 NODE_TYPES: dict[str, dict[str, Any]] = {
     "start": {"name": "开始", "icon": "play-circle", "tone": "success",
-              "desc": "工作流的入口，定义触发方式"},
+              "desc": "流程入口，手动触发"},
     "end": {"name": "结束", "icon": "stop", "tone": "neutral",
-            "desc": "工作流的出口，定义结果输出方式"},
+            "desc": "当前执行分支在此结束"},
     "condition": {"name": "条件判断", "icon": "split", "tone": "warning",
-                  "desc": "按表达式分流到不同分支"},
+                  "desc": "按条件选择不同后续步骤"},
     "loop": {"name": "循环", "icon": "refresh", "tone": "warning",
-             "desc": "对集合逐项执行后续节点"},
+             "desc": "逐项执行一个工具"},
     "tool": {"name": "工具", "icon": "wrench", "tone": "primary",
-             "desc": "调用内置 / 外部工具执行"},
-    "skill": {"name": "Skill", "icon": "zap", "tone": "purple",
-              "desc": "调用标准化技能（Skill）"},
+             "desc": "执行内置或外部工具"},
+    "skill": {"name": "技能", "icon": "zap", "tone": "purple",
+              "desc": "执行已启用的技能"},
     "transform": {"name": "数据转换", "icon": "layers", "tone": "cyan",
-                  "desc": "对上游输出做映射 / 过滤 / 聚合"},
+                  "desc": "提取或拼接字段"},
     "http": {"name": "HTTP / API", "icon": "globe", "tone": "cyan",
-             "desc": "调用外部 HTTP / API 接口"},
+             "desc": "调用外部接口"},
+}
+
+
+#: 节点库搜索的别名（名称、用途之外的常用说法；大小写不敏感）。
+NODE_SEARCH_ALIASES: dict[str, list[str]] = {
+    "start": ["开始", "入口", "start"],
+    "end": ["结束", "出口", "end"],
+    "condition": ["判断", "分支", "条件", "if", "condition"],
+    "loop": ["循环", "遍历", "for", "loop"],
+    "tool": ["工具", "扫描", "执行", "tool"],
+    "skill": ["技能", "skill"],
+    "http": ["HTTP", "API", "请求", "http", "api"],
+    "transform": ["转换", "取值", "映射", "transform"],
 }
 
 
@@ -59,8 +72,8 @@ HTTP_METHODS: list[str] = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"]
 # 唯一权威在 Go：`core/internal/workflow/loop.go` 的 LoopTruncateFirst/Sample。
 # ============================================================================
 LOOP_TRUNCATE_POLICIES: list[dict[str, str]] = [
-    {"code": "first", "name": "取前 N 个",
-     "desc": "按清单原顺序只跑前 N 个（顺序敏感的清单用它）"},
+    {"code": "first", "name": "只取前 N 项",
+     "desc": "按清单原顺序只跑前 N 项（顺序敏感的清单用它）"},
     {"code": "sample", "name": "均匀抽样",
      "desc": "全清单等距抽 N 个（首尾必含、可复现 —— 覆盖说明要能写进报告）"},
 ]
@@ -115,7 +128,8 @@ NODE_USAGE_NOTES: dict[str, list[dict[str, Any]]] = {
     ],
     "tool": [
         {"title": "怎么配",
-         "lines": ["「工具」下拉选登记的能力（内置 / 外部）；目标与端口可留空"
+         "lines": ["点击「工具」打开可搜索选择器，选定后直接创建已配置节点；"
+                   "目标与端口可留空"
                    "＝用「运行」时填的。",
                    "每次运行到这里，都会在任务中心产生一条真实任务（可回溯）。"],
          "code": []},
@@ -130,10 +144,10 @@ NODE_USAGE_NOTES: dict[str, list[dict[str, Any]]] = {
         {"title": "怎么用",
          "lines": ["① 先把上游节点连进来 —— 条件判断的是上游的产出"
                    "（比如「扫描发现了几个端口」）。",
-                   "② 在「条件表达式」里写一个比较：字段照下方"
-                   "「可引用的产出字段」抄。",
-                   "③ 从节点右缘圆点拖两条出线，分别标「是」（成立走这条）和"
-                   "「否」（不成立走这条）。"],
+                   "② 默认直接选择字段和比较方式；句式条件无法表达时，再展开底部"
+                   "「高级：直接写条件」。",
+                   "③ 句式条件和手写条件都可以直接选择成立 / 不成立的目标节点；也可以从节点"
+                   "右缘拖出连线并标「是」或「否」。"],
          "code": []},
         {"title": "例子",
          "lines": [],
@@ -160,12 +174,12 @@ NODE_USAGE_NOTES: dict[str, list[dict[str, Any]]] = {
     ],
     "transform": [
         {"title": "怎么用",
-         "lines": ["① 取值表达式里引用上游的一个产出（整串就是一个 {{…}} 时，"
-                   "值原样传下去，不转成文字）。",
-                   "② 「存成变量名」给这个值起个名字（留空默认 value）。",
+         "lines": ["① 可以直接「选择一个字段」，也可以切到「拼接文本」"
+                   "插入变量并拼接普通文字（整串就是一个 {{…}} 时，值原样传下去）。",
+                   "② 「保存为名称」给这个值起个名字（留空默认 value）。",
                    "③ 下游用 {{节点id.变量名}} 引用它。"],
          "code": []},
-        {"title": "取值表达式",
+        {"title": "取值方式",
          "lines": ["是一个模板/引用：整串就是一个 {{…}} 时保持原类型"
                    "（数字、列表照原样传下去）；混了别的文字就拼成字符串。"],
          "code": []},
@@ -177,7 +191,7 @@ NODE_USAGE_NOTES: dict[str, list[dict[str, Any]]] = {
     ],
     "skill": [
         {"title": "怎么配",
-         "lines": ["「技能」下拉只列技能中心里已启用的技能（停用的选不进）；"
+         "lines": ["点击「技能」打开可搜索选择器，只列已启用且绑定工具可用的技能；"
                    "目标与端口可留空＝用「运行」时填的。"],
          "code": []},
         {"title": "执行与产出",
@@ -190,7 +204,7 @@ NODE_USAGE_NOTES: dict[str, list[dict[str, Any]]] = {
         {"title": "怎么配",
          "lines": ["「请求地址」必填（http/https 完整地址，可写模板）；"
                    "方法从 GET / POST / PUT / DELETE / PATCH / HEAD 选；"
-                   "请求头是一段 JSON 文本（可留空）；请求体可留空。"],
+                   "请求头默认用键值表编辑，复杂结构可切到高级 JSON；请求体可留空。"],
          "code": []},
         {"title": "成功与产出",
          "lines": ["拿到响应就算成功（404 / 500 也算——状态码是产出，交给下游判断）；"
@@ -201,8 +215,8 @@ NODE_USAGE_NOTES: dict[str, list[dict[str, Any]]] = {
     ],
     "loop": [
         {"title": "怎么配",
-         "lines": ["「遍历清单」必须引用一个列表字段（上游产出）；"
-                   "每一项跑一次「工具（循环体）」——每项一条真实任务。",
+         "lines": ["「遍历清单」选择一个列表字段；「循环工具」是每项要跑的工具"
+                   "（当前只能执行一个工具），每项一条真实任务。",
                    "最大次数与截断策略必须填：清单超过次数时按策略截断，"
                    "绝不默默少跑。"],
          "code": []},
@@ -221,9 +235,9 @@ NODE_USAGE_NOTES: dict[str, list[dict[str, Any]]] = {
 
 
 NODE_CATEGORIES: list[tuple[str, list[str]]] = [
-    ("基础节点", ["start", "end", "condition", "loop"]),
-    ("执行节点", ["tool", "skill"]),
-    ("数据节点", ["transform", "http"]),
+    ("流程控制", ["start", "condition", "loop", "end"]),
+    ("执行与集成", ["tool", "skill", "http"]),
+    ("数据处理", ["transform"]),
 ]
 
 
@@ -304,7 +318,8 @@ DELETED_WORKFLOW_NAME = "该工作流已删除"
 
 RUN_STATUS_TONE = {
     "运行中": "primary", "已完成": "success", "失败": "danger",
-    "已取消": "neutral", "等待中": "warning",
+    "已取消": "neutral", "等待中": "warning", "正在取消": "warning",
+    "已停止": "neutral",
 }
 
 
@@ -353,139 +368,343 @@ def implemented_node_names() -> str:
     return " / ".join(node_type_name(c) for c in IMPLEMENTED_NODE_TYPES)
 
 
+def _choice(
+    value: str,
+    label: str,
+    description: str = "",
+    *,
+    group: str = "",
+    unavailable: bool = False,
+    detail: str = "",
+) -> dict[str, Any]:
+    return {
+        "value": str(value),
+        "label": str(label),
+        "description": str(description or ""),
+        "detail": str(detail or ""),
+        "group": str(group or ""),
+        "unavailable": bool(unavailable),
+        "available": not bool(unavailable),
+    }
+
+
+def _prop(
+    key: str,
+    label: str,
+    kind: str,
+    value: Any,
+    *,
+    section: str = "main",
+    required: bool = False,
+    placeholder: str = "",
+    help: str = "",
+    options: list[dict[str, Any]] | None = None,
+    insert_refs: bool = False,
+    visible_if: dict[str, Any] | None = None,
+    sensitive: bool = False,
+    **extra: Any,
+) -> dict[str, Any]:
+    """统一字段形状：稳定 key 是唯一写回依据，label 只负责显示。"""
+    prop: dict[str, Any] = {
+        "key": str(key),
+        "label": str(label),
+        "kind": str(kind),
+        "value": value,
+        "section": str(section),
+        "required": bool(required),
+        "placeholder": str(placeholder or ""),
+        "help": str(help or ""),
+        "options": list(options or []),
+        "insert_refs": bool(insert_refs),
+        "visible_if": dict(visible_if) if isinstance(visible_if, dict) else None,
+        "sensitive": bool(sensitive),
+    }
+    prop.update(extra)
+    return prop
+
+
+def _ports_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(item) for item in value)
+    return str(value)
+
+
+#: 工具选择器里的一句话说明；完整能力描述仍保存在 recon.CAPABILITIES，
+#: 由 tool_choices() 放进 ``detail`` 供悬停提示和详情展示。
+TOOL_SHORT_DESCRIPTIONS: dict[str, str] = {
+    "内置 portscan": "TCP 端口扫描与服务版本识别",
+    "port_scan_full": "1–65535 全端口 TCP 探测",
+    "内置 subdomain": "DNS 字典枚举子域名",
+    "内置 dnsx": "解析常见 DNS 记录",
+    "内置 ipsweep": "ICMP 存活探测",
+    "内置 httpx": "HTTP / HTTPS 状态码与标题探测",
+    "内置 fingerprint": "Web 指纹与技术栈识别",
+    "内置 dirscan": "目录、文件与 API 路径发现",
+}
+
+
+def tool_choices() -> list[dict[str, Any]]:
+    """工作流工具选择器的选项：与现有探测能力同源，按核心能力类别分组。"""
+    from ...rpc import mapping
+    from . import recon as recon_spec
+
+    choices: list[dict[str, Any]] = []
+    for capability in recon_spec.CAPABILITIES:
+        kind_code = str(capability.get("kind", "") or "")
+        group = mapping.BUILTIN_KIND_NAME.get(kind_code, "其他工具")
+        tool = str(capability.get("tool", "") or "")
+        full_description = str(capability.get("description", "") or "")
+        choices.append(_choice(
+            tool,
+            str(capability.get("name", "")),
+            TOOL_SHORT_DESCRIPTIONS.get(tool, full_description),
+            group=group,
+            detail=full_description,
+        ))
+    return choices
+
+
+def _normalize_choices(raw: list[Any] | tuple[Any, ...] | None) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in raw or []:
+        if isinstance(item, str):
+            normalized.append(_choice(item, item))
+            continue
+        if not isinstance(item, dict):
+            continue
+        value = str(item.get("value", "") or "")
+        if not value:
+            continue
+        unavailable = bool(item.get("unavailable")) or item.get("available") is False
+        normalized.append(_choice(
+            value,
+            str(item.get("label", "") or value),
+            str(item.get("description", "") or ""),
+            group=str(item.get("group", "") or ""),
+            unavailable=unavailable,
+            detail=str(item.get("detail", "") or ""),
+        ))
+    return normalized
+
+
+def _with_current_choice(
+    options: list[dict[str, Any]],
+    value: str,
+    *,
+    fallback_label: str,
+    unavailable_description: str,
+) -> tuple[list[dict[str, Any]], bool]:
+    """当前值不在可用选项里时**补一个不可用项**，绝不自动替换成第一项。"""
+    if not value:
+        return options, False
+    for option in options:
+        if option.get("value") == value:
+            unavailable = bool(option.get("unavailable"))
+            if unavailable:
+                option["description"] = option.get("description") or unavailable_description
+            return options, unavailable
+    return [
+        *options,
+        _choice(value, fallback_label or value, unavailable_description,
+                group="不可用", unavailable=True),
+    ], True
+
+
+def make_join_strategy_prop(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """汇聚点才显示的「汇聚策略」运行配置（高级设置）。"""
+    cfg = dict(config or {})
+    value = str(cfg.get("join_strategy", "") or "all_merge")
+    options = [
+        _choice(str(item["code"]), str(item["name"]), str(item.get("desc", "")))
+        for item in JOIN_STRATEGIES
+    ]
+    options, unavailable = _with_current_choice(
+        options, value,
+        fallback_label=f"{value}（未知）",
+        unavailable_description="当前汇聚策略不在允许清单里；保留原值，重新选择才会替换",
+    )
+    return _prop(
+        "join_strategy", "汇聚策略", "select", value,
+        section="advanced", options=options, unavailable=unavailable,
+        help="多条上游路线的结果如何合并",
+    )
+
+
 def node_props(
     node_type: str,
     *,
     title: str,
-    tool_label: str = "",
-    expression: str = "",
-    key: str = "",
-    target: str = "",
-    ports: str = "",
-    url: str = "",
-    method: str = "",
-    headers: str = "",
-    body: str = "",
-    over: str = "",
-    max_iterations: str = "",
-    truncate_policy: str = "",
-    skill_label: str = "",
-    skill_options: list[str] | tuple[str, ...] = (),
-    skill_codes: dict[str, str] | None = None,
+    config: dict[str, Any] | None = None,
+    available_tools: list[dict[str, Any]] | None = None,
+    available_skills: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """一个节点的配置项（右栏表单渲染的就是它）。
 
-    ⚠️ **唯一出处**：数据层"从库里读回节点"与画布"刚拖上一个新节点"**都调它**。
-    两边各写一份的话，会出现"从库里读回来的工具节点有「工具」下拉，而刚拖上画布的
-    那个没有" —— 后者**永远填不了工具、也就永远存不进去**（本批实测踩到过：
-    新建的条件节点没有「条件表达式」字段，点保存必然被拒，使用者无从下手）。
-
-    ⚠️ **认不得的节点类型一律不给配置字段**（`agent` / `notify` 2026-10-12 起已从
-    `NODE_TYPES` 拿掉，走的就是这条兜底分支）：它们本来就存不进来（保存时会被校验拒绝），
-    给字段等于暗示能配。**这条兜底要一直留着** —— 它是"不编能力"的落点，
-    不只是给那两类用的（`is_node_implemented()` 的同一条纪律）。
-
-    ⚠️ **字段名就是契约的一部分**：`services/workflow.build_definition` 按这里的
-    `label` 把界面值写回 `config`。加一个字段要同时改那一边（两处不一致的表现是
-    "填了但不生效"，且不报错）。
-
-    技能节点的三个 kwargs（技能批，2026-10-11）——技能是**动态数据**（库里那条
-    启用的技能），选项没法像工具那样写死在规格里，由调用方取好传进来：
-      · `skill_options`：**已启用**技能的显示名清单（下拉选项）；
-      · `skill_label`：当前值的显示名（库里存的是技能 id，读回时翻回名字；
-        翻不回（技能被删）就原样显示 id —— 不编名字）；
-      · `skill_codes`：`{显示名: 技能id}` 的对照，随 prop 以 **`data`** 键带走 ——
-        `build_definition` 按它把选中的显示名翻回 id 落库（id 才是稳定标识，
-        技能改名不至于让图里的引用断掉）。
+    - ``key`` 是稳定内部键，也是 ``build_definition`` 回写 config 的依据；
+    - ``value`` 对工具 / 技能 / 枚举项保存的是**落库代号**，不是中文显示名；
+    - ``options`` 是 ``{value,label,description,group,unavailable}`` 结构；
+    - 认不得的节点类型只给节点名称（不编能力）。
     """
     from . import recon as recon_spec
 
+    cfg = dict(config or {})
+
+    def text(key: str) -> str:
+        return str(cfg.get(key, "") or "")
+
     props: list[dict[str, Any]] = [
-        {"label": "节点名称", "kind": "text", "value": title},
+        _prop("title", "节点名称", "text", title, section="header"),
     ]
-    if node_type == "tool":
-        options = recon_spec.tool_options()
-        # 存的工具不在能力清单里（历史数据 / 清单收窄过）时补进选项 ——
-        # 否则下拉选不中当前值，**下一次保存就会把这个节点的工具改掉**。
-        if tool_label and tool_label not in options:
-            options = [*options, tool_label]
-        # 默认选中第一项：**显示的就是要存的那个**。留空的话下拉会显示一个
-        # 用户没选过的值（选项列表的第一项），而保存时存的却是空 —— 显示与落库不一致。
-        value = tool_label or (options[0] if options else "")
-        props.append({"label": "工具", "kind": "select",
-                      "value": value, "options": options})
-        # 目标 / 端口是**可选的**：留空就用「运行」时填的目标与端口。
-        # 为什么要留空这个选项：同一个流程经常要反复对**不同目标**跑，
-        # 把目标写死在节点里，换目标就得改图（而"改图"会动版本号）。
-        props.append({"label": "目标", "kind": "text", "value": target,
-                      "placeholder": "留空＝用「运行」时填的目标"})
-        props.append({"label": "端口", "kind": "text", "value": ports,
-                      "placeholder": "留空＝用「运行」时填的端口"})
+
+    if node_type == "start":
+        props.append(_prop(
+            "info", "", "readonly", "", section="main",
+            lines=["当前流程从开始节点进入", "当前只支持手动触发"],
+        ))
+    elif node_type == "end":
+        props.append(_prop(
+            "info", "", "readonly", "", section="main",
+            lines=["当前执行分支在此结束"],
+        ))
+    elif node_type == "tool":
+        tools = _normalize_choices(available_tools) if available_tools is not None else tool_choices()
+        value = text("tool")
+        options, unavailable = _with_current_choice(
+            tools, value,
+            fallback_label=recon_spec.tool_label(value),
+            unavailable_description="当前引用的工具不可用（已停用或未登记）；保留原值，重新选择才会替换",
+        )
+        props.append(_prop(
+            "tool", "工具", "resource", value, required=True, options=options,
+            unavailable=unavailable, help="选择要执行的工具",
+        ))
+        props.append(_prop(
+            "target", "目标", "text", text("target"), insert_refs=True,
+            placeholder="留空＝使用运行时填写的目标",
+            help="留空＝用「运行」时填的目标；也可以插入运行输入或上游字段",
+        ))
+        props.append(_prop(
+            "ports", "端口", "text", _ports_text(cfg.get("ports")), insert_refs=True,
+            placeholder="留空＝使用工具默认端口",
+            help="多值用逗号分隔，例如 80,443",
+        ))
     elif node_type == "skill":
-        options = list(skill_options)
-        # 与「工具」同一条口径：存着的技能不在选项里（被删）时补进去，
-        # 否则下拉选不中当前值，下一次保存就会把技能抹掉。
-        if skill_label and skill_label not in options:
-            options.append(skill_label)
-        value = skill_label or (options[0] if options else "")
-        props.append({"label": "技能", "kind": "select",
-                      "value": value, "options": options,
-                      "data": dict(skill_codes or {})})
-        props.append({"label": "目标", "kind": "text", "value": target,
-                      "placeholder": "留空＝用「运行」时填的目标"})
-        props.append({"label": "端口", "kind": "text", "value": ports,
-                      "placeholder": "留空＝用「运行」时填的端口"})
+        skills = _normalize_choices(available_skills)
+        value = text("skill")
+        options, unavailable = _with_current_choice(
+            skills, value,
+            fallback_label=value,
+            unavailable_description="当前引用的技能不可用（已删除、停用或绑定工具不可用）；保留原值，重新选择才会替换",
+        )
+        props.append(_prop(
+            "skill", "技能", "resource", value, required=True, options=options,
+            unavailable=unavailable, help="选择已启用的技能",
+        ))
+        props.append(_prop(
+            "target", "目标", "text", text("target"), insert_refs=True,
+            placeholder="留空＝使用运行时填写的目标",
+            help="留空＝用「运行」时填的目标；也可以插入运行输入或上游字段",
+        ))
+        props.append(_prop(
+            "ports", "端口", "text", _ports_text(cfg.get("ports")), insert_refs=True,
+            placeholder="留空＝使用工具默认端口",
+            help="多值用逗号分隔，例如 80,443",
+        ))
     elif node_type == "http":
-        # HTTP / API 节点（2026-10-11 批B）：配置会被编译成内置 httpreq 的一次
-        # 调用（方法 / 请求头 / 请求体可配；URL 可写模板）。方法下拉与核心的
-        # 白名单（GET/POST/PUT/DELETE/PATCH/HEAD）同源 —— 下拉里选不出的值
-        # 保存时核心也会拒。
-        props.append({"label": "请求地址", "kind": "text", "value": url,
-                      "placeholder": "例：http://目标:端口/路径（可写 {{…}} 模板）"})
-        props.append({"label": "请求方法", "kind": "select",
-                      "value": method or "GET", "options": HTTP_METHODS})
-        props.append({"label": "请求头", "kind": "text", "value": headers,
-                      "placeholder": '例：{"Token": "abc"}（JSON 文本，可留空）'})
-        props.append({"label": "请求体", "kind": "text", "value": body,
-                      "placeholder": "POST / PUT 等要带的内容，可留空"})
+        method_value = text("method") or "GET"
+        method_options, method_unavailable = _with_current_choice(
+            [_choice(item, item) for item in HTTP_METHODS],
+            method_value,
+            fallback_label=f"{method_value}（未知）",
+            unavailable_description="当前方法不在允许清单里；保留原值，重新选择才会替换",
+        )
+        props.append(_prop(
+            "url", "请求地址", "text", text("url"), required=True, insert_refs=True,
+            placeholder="例：http://目标:端口/路径",
+            help="可以插入运行输入或上游字段",
+        ))
+        props.append(_prop(
+            "method", "请求方法", "select", method_value, options=method_options,
+            unavailable=method_unavailable,
+        ))
+        props.append(_prop(
+            "headers", "请求头", "kv_json", text("headers"),
+            help="只有平坦的字符串键值对象可用键值表；嵌套结构会保留原始 JSON",
+        ))
+        props.append(_prop(
+            "body", "请求体", "multiline", text("body"), insert_refs=True,
+            placeholder="POST / PUT 等要带的内容，可留空",
+            help="可插入运行输入或上游字段",
+        ))
     elif node_type == "loop":
-        # 循环节点（2026-10-11 批C，A 形遍历）：对列表逐项跑下面的工具。
-        # 最大次数与截断策略**必填**（核心不给默认 —— §5.6.4②"不能默默截断"）；
-        # 目标/端口可写 {{loop.item}}（当前项）与 {{loop.index}}（序号，从 0 起）。
-        policy_options = loop_policy_options()
-        if truncate_policy and truncate_policy not in policy_options:
-            policy_options = [*policy_options, truncate_policy]
-        props.append({"label": "遍历清单", "kind": "text", "value": over,
-                      "placeholder": "例：{{n2.output.ports}}（引用一个列表字段）"})
-        props.append({"label": "最大次数", "kind": "text", "value": max_iterations,
-                      "placeholder": "例：50"})
-        props.append({"label": "截断策略", "kind": "select",
-                      "value": truncate_policy or (policy_options[0] if policy_options else ""),
-                      "options": policy_options})
-        tool_options = recon_spec.tool_options()
-        if tool_label and tool_label not in tool_options:
-            tool_options = [*tool_options, tool_label]
-        props.append({"label": "工具（循环体）", "kind": "select",
-                      "value": tool_label or (tool_options[0] if tool_options else ""),
-                      "options": tool_options})
-        props.append({"label": "目标", "kind": "text", "value": target,
-                      "placeholder": "可写 {{loop.item}}＝当前项；留空＝用「运行」时填的"})
-        props.append({"label": "端口", "kind": "text", "value": ports,
-                      "placeholder": "可写 {{loop.item}}＝当前项；留空＝用「运行」时填的"})
+        tools = _normalize_choices(available_tools) if available_tools is not None else tool_choices()
+        tool_value = text("tool")
+        tool_opts, tool_unavailable = _with_current_choice(
+            tools, tool_value,
+            fallback_label=recon_spec.tool_label(tool_value),
+            unavailable_description="当前循环体工具不可用（已停用或未登记）；保留原值，重新选择才会替换",
+        )
+        policy_value = text("truncate_policy") or "first"
+        policy_opts, policy_unavailable = _with_current_choice(
+            [_choice(str(item["code"]), str(item["name"]), str(item.get("desc", "")))
+             for item in LOOP_TRUNCATE_POLICIES],
+            policy_value,
+            fallback_label=f"{policy_value}（未知）",
+            unavailable_description="当前截断策略不在允许清单里；保留原值，重新选择才会替换",
+        )
+        max_iterations = cfg.get("max_iterations") if "max_iterations" in cfg else None
+        props.append(_prop(
+            "over", "遍历清单", "field_ref", text("over"), required=True,
+            accept_types=["list"], help="选择一个列表类型字段",
+        ))
+        props.append(_prop(
+            "tool", "循环工具", "resource", tool_value, required=True, options=tool_opts,
+            unavailable=tool_unavailable,
+            help="循环体当前只能执行一个工具",
+        ))
+        props.append(_prop(
+            "target", "目标", "text", text("target"), insert_refs=True,
+            placeholder="可插入当前项或序号；留空＝使用运行时目标",
+            help="可插入 {{loop.item}} 当前项、{{loop.index}} 序号",
+        ))
+        props.append(_prop(
+            "ports", "端口", "text", _ports_text(cfg.get("ports")), insert_refs=True,
+            placeholder="可插入当前项或序号；留空＝使用默认端口",
+            help="可插入 {{loop.item}} 当前项、{{loop.index}} 序号",
+        ))
+        props.append(_prop(
+            "max_iterations", "最大次数", "number", max_iterations, required=True,
+            help="超过时按截断策略处理",
+        ))
+        props.append(_prop(
+            "truncate_policy", "截断策略", "select", policy_value,
+            required=True, options=policy_opts, unavailable=policy_unavailable,
+        ))
     elif node_type == "condition":
-        props.append({"label": "条件表达式", "kind": "text", "value": expression,
-                      "placeholder": "例：{{previous.output.count}} > 0"})
+        props.append(_prop(
+            "expression", "条件", "condition", text("expression"),
+            required=True, insert_refs=True,
+            help="直接选择字段和比较方式；需要手写时再展开「高级：直接写条件」",
+        ))
     elif node_type == "transform":
-        props.append({"label": "取值表达式", "kind": "text", "value": expression,
-                      "placeholder": "例：{{previous.output.ports}}"})
-        props.append({"label": "存成变量名", "kind": "text", "value": key,
-                      "placeholder": "例：ports（留空默认 value）"})
-    # 用法提示（只读，2026-10-11 所有者要求"每个节点都给"）：挂在各类型
-    # 配置项之后、「可引用的产出字段」之前。内容 = NODE_USAGE_NOTES（唯一出处，
-    # 与引擎真规则一一对着写）。
+        props.append(_prop(
+            "expression", "取值或拼接", "transform", text("expression"),
+            required=True, insert_refs=True,
+            help="整串是单个引用时保留原类型；混入文字时拼接为文本",
+        ))
+        props.append(_prop(
+            "key", "保存为名称", "text", text("key") or "value", placeholder="value",
+            help="默认 value；结果会成为当前节点的可引用字段",
+        ))
+
     if node_type in NODE_USAGE_NOTES:
-        props.append({"label": "怎么用", "kind": "note",
-                      "sections": NODE_USAGE_NOTES[node_type]})
+        props.append(_prop(
+            "usage", "使用说明", "note", "", section="notes",
+            sections=NODE_USAGE_NOTES[node_type],
+            brief=str(NODE_TYPES.get(node_type, {}).get("desc", "") or ""),
+        ))
     return props
 
 

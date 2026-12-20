@@ -64,6 +64,42 @@ class SkillService(Service):
         names = [name for name, _ in pairs if name]
         return names, {name: sid for name, sid in pairs if name and sid}
 
+    def enabled_choices(self) -> list[dict[str, Any]]:
+        """已启用技能的选择器数据（含绑定能力 / 简短说明，供可搜索选择器用）。
+
+        与 ``enabled_options`` 同一判据：只列状态为「已启用」的技能。
+        ``available`` 如实反映绑定工具是否可用 —— 不可用的技能仍给出名字与原因，
+        但调用方不能把它当成可直接创建/替换的可用项。
+        """
+        try:
+            rows = self.list(status="已启用")
+        except Exception:  # noqa: BLE001 — 读不到就空着，界面照常打不开假选项
+            return []
+        choices: list[dict[str, Any]] = []
+        for row in sorted(rows, key=lambda r: str(r.get("name", "") or "")):
+            name = str(row.get("name", "") or "")
+            skill_id = str(row.get("id", "") or "")
+            if not name or not skill_id:
+                continue
+            tool_display = str(row.get("tool_display", "") or "")
+            description = str(row.get("description", "") or "")
+            available = bool(row.get("tool_resolved", True))
+            parts: list[str] = []
+            if tool_display and tool_display != "—":
+                parts.append(f"绑定能力：{tool_display}")
+            if not available:
+                parts.append("绑定工具当前不可用")
+            choices.append({
+                "value": skill_id,
+                "label": name,
+                "description": " · ".join(parts) or description or "已启用技能",
+                "detail": description,
+                "group": str(row.get("category", "") or "已启用技能"),
+                "available": available,
+                "unavailable": not available,
+            })
+        return choices
+
     def categories(self) -> list[str]:
         """技能分类 —— 产品规格（显示名清单）。"""
         return self.provider.skill_categories()

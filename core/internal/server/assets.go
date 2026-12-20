@@ -33,13 +33,17 @@ func toPBAsset(a storage.AssetRow) *pb.Asset {
 }
 
 func (s *assetServer) ListAssets(ctx context.Context, req *pb.ListAssetsRequest) (*pb.ListAssetsResponse, error) {
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListAssetsResponse{Status: ToPB(pserr)}, nil
+	}
 	page := req.GetPage()
 	limit := int(page.GetPageSize())
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, total, lerr := s.deps.Store.ListAssets(ctx, storage.AssetFilter{
-		ProjectID: req.GetProjectId(),
+		ProjectID: projectID,
 		State:     req.GetState(),
 		Keyword:   req.GetKeyword(),
 		Limit:     limit,
@@ -65,7 +69,12 @@ func (s *assetServer) ListAssets(ctx context.Context, req *pb.ListAssetsRequest)
 // **不设手动补录**。分页是"服务端截断 + 如实报总数"（不做游标）——
 // 关系图的 V1 是"列出来看"，不是逐页翻。
 func (s *assetServer) ListAssetRelations(ctx context.Context, req *pb.ListAssetRelationsRequest) (*pb.ListAssetRelationsResponse, error) {
-	rows, total, lerr := s.deps.Store.ListAssetRelations(ctx, req.GetProjectId())
+	_ = req
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListAssetRelationsResponse{Status: ToPB(pserr)}, nil
+	}
+	rows, total, lerr := s.deps.Store.ListAssetRelations(ctx, projectID)
 	if lerr != nil {
 		return &pb.ListAssetRelationsResponse{Status: ToPB(lerr)}, nil
 	}
@@ -93,13 +102,17 @@ func (s *assetServer) ListAssetRelations(ctx context.Context, req *pb.ListAssetR
 // ListAssetChanges 变化流水（变化记录批次起为真数据）。
 // 只读接口：变化的唯一产生路径是执行器收尾的沉淀事务，不设手动补录。
 func (s *assetServer) ListAssetChanges(ctx context.Context, req *pb.ListAssetChangesRequest) (*pb.ListAssetChangesResponse, error) {
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListAssetChangesResponse{Status: ToPB(pserr)}, nil
+	}
 	page := req.GetPage()
 	limit := int(page.GetPageSize())
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, total, lerr := s.deps.Store.ListAssetChanges(ctx, storage.AssetChangeFilter{
-		ProjectID:  req.GetProjectId(),
+		ProjectID:  projectID,
 		ChangeType: req.GetChangeType(),
 		Limit:      limit,
 		Offset:     cursorOffset(page.GetCursor()),

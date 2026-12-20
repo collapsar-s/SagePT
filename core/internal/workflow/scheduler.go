@@ -73,6 +73,17 @@ type Options struct {
 	// 引擎在渲染完 over 之后整体替换清单 —— 截断声明照常生效（剩余仍超限
 	// 会再次截断、照记 skipped，可链式续跑）。nil/空 = 没有覆盖（普通运行）。
 	LoopOverrides map[string][]any
+	// Stop 关闭后只禁止继续派发；已经在跑的任务仍由各自协程等待结束。
+	Stop <-chan struct{}
+	// Resume 是续跑种子：只执行 Execute 内的节点，其余节点沿用历史步骤。
+	Resume *ResumePlan
+}
+
+// ResumePlan 描述一次从失败步骤继续的最小调度范围。
+type ResumePlan struct {
+	Execute        map[string]bool
+	Reused         []NodeState
+	PreviousByNode map[string]string
 }
 
 // 默认值**是本实现定的**（不是设计方案定的），所以写在这里并说明理由：
@@ -112,6 +123,8 @@ type Deps struct {
 	Skills SkillChecker
 	// Runner 工具节点的执行通道（由服务层注入；不接就报"通道未接入"，不猜着直连）
 	Runner ToolRunner
+	// BeforeNode 在每个节点派发前校验项目执行授权；拒绝时不再派发后续节点。
+	BeforeNode func(context.Context, Node) error
 	// Options 调度参数
 	Options Options
 }
@@ -119,16 +132,17 @@ type Deps struct {
 // Engine 是一次运行的调度器。**每个运行一个新实例**（它不含可变状态，
 // 运行状态全在 RunState 与 Run 的局部变量里）。
 type Engine struct {
-	checker ToolChecker
-	skills  SkillChecker
-	runner  ToolRunner
-	opts    Options
+	checker    ToolChecker
+	skills     SkillChecker
+	runner     ToolRunner
+	beforeNode func(context.Context, Node) error
+	opts       Options
 }
 
 // NewEngine 造一个引擎。
 func NewEngine(deps Deps) *Engine {
 	return &Engine{checker: deps.Tools, skills: deps.Skills, runner: deps.Runner,
-		opts: deps.Options.withDefaults()}
+		beforeNode: deps.BeforeNode, opts: deps.Options.withDefaults()}
 }
 
 // Hooks 是进度回调。
@@ -187,9 +201,6 @@ func (e *Engine) Run(
 		inDeg[id] = d
 	}
 	ready := []string{}
-	for _, id := range g.StartNodes() {
-		ready = append(ready, id)
-	}
 	// 剪边与判死的账本（真分支 P0-③ 批① / 汇聚 P1-⑤），声明提到最前 ——
 	// 走不到节点的预扫描与它们同一口径记账。
 	cut := map[EdgeKey]bool{}
@@ -207,17 +218,74 @@ func (e *Engine) Run(
 	// 同时登记 deadBranch：悬空邻居是"没参与"，主干收点不该把它当
 	// "上游被跳过"而跟着跳（那是把画一半的连线当成了运行事实）。
 	// （此刻还没有任何剪边，不必查 cut。）
-	for _, id := range g.Unreachable() {
-		markSkipped(states[id], "没有任何连线，执行时不会跑到它")
-		settled[id] = true
-		deadBranch[id] = true
-		for _, next := range g.Out[id] {
-			if !g.nodesKnown(next) || settled[next] {
+	if opts.Resume == nil {
+		for _, id := range g.StartNodes() {
+			ready = append(ready, id)
+		}
+		for _, id := range g.Unreachable() {
+			markSkipped(states[id], "没有任何连线，执行时不会跑到它")
+			settled[id] = true
+			deadBranch[id] = true
+			for _, next := range g.Out[id] {
+				if !g.nodesKnown(next) || settled[next] {
+					continue
+				}
+				inDeg[next]--
+				if inDeg[next] <= 0 {
+					ready = append(ready, next)
+				}
+			}
+		}
+	} else {
+		for _, old := range opts.Resume.Reused {
+			if _, ok := states[old.NodeID]; !ok {
 				continue
 			}
-			inDeg[next]--
-			if inDeg[next] <= 0 {
-				ready = append(ready, next)
+			cp := old
+			states[old.NodeID] = &cp
+			settled[old.NodeID] = true
+			if old.Status == NodeSkipped {
+				deadBranch[old.NodeID] = true
+			}
+			if old.Status == NodeSucceeded && old.Output != nil {
+				st.SetNodeResult(old.NodeID, old.Output, true, old.Title)
+			}
+			if old.Status != NodeSucceeded {
+				for _, next := range g.Out[old.NodeID] {
+					cut[EdgeKey{old.NodeID, next}] = true
+				}
+				continue
+			}
+			if g.Nodes[old.NodeID].Type == NodeCondition {
+				matched, _ := old.Output["matched"].(bool)
+				_, noTo := g.ConditionBranches(old.NodeID)
+				if matched {
+					for _, to := range noTo {
+						cut[EdgeKey{old.NodeID, to}] = true
+					}
+				} else {
+					for _, to := range g.Out[old.NodeID] {
+						cut[EdgeKey{old.NodeID, to}] = true
+					}
+				}
+			}
+		}
+		for _, id := range g.Order {
+			if settled[id] || !opts.Resume.Execute[id] {
+				continue
+			}
+			inDeg[id] = 0
+			for _, from := range g.In[id] {
+				if cut[EdgeKey{from, id}] || deadBranch[from] {
+					continue
+				}
+				if settled[from] {
+					continue
+				}
+				inDeg[id]++
+			}
+			if inDeg[id] == 0 {
+				ready = append(ready, id)
 			}
 		}
 	}
@@ -245,6 +313,13 @@ func (e *Engine) Run(
 	running := 0
 	stopDispatch := false // 有节点以"阻塞停止"策略失败 → 不再派发新节点
 	firstFailure := ""
+	if opts.Resume != nil {
+		for _, old := range opts.Resume.Reused {
+			if old.Status == NodeFailed && firstFailure == "" {
+				firstFailure = "沿用结果中仍有失败步骤「" + old.Title + "」：" + old.Error
+			}
+		}
+	}
 
 	// ── 真分支的"剪边"账本（P0-③ 批①）────────────────────────────────────
 	// 条件落定时把**没走到**的出边剪掉，然后重算一次活路：从起点沿没剪的边
@@ -371,6 +446,27 @@ func (e *Engine) Run(
 
 	dispatch := func(id string) {
 		n := g.Nodes[id]
+		if e.beforeNode != nil {
+			if err := e.beforeNode(runCtx, n); err != nil {
+				now := time.Now()
+				s := states[id]
+				s.Status = NodeFailed
+				s.ErrorCode = CodeRuntime
+				s.Error = err.Error()
+				s.StartedAt = now.UTC().Format(time.RFC3339)
+				s.FinishedAt = now.UTC().Format(time.RFC3339)
+				settled[id] = true
+				st.SetNodeResult(id, map[string]any{"error": s.Error}, false, nodeTitle(n))
+				if firstFailure == "" {
+					firstFailure = "节点「" + nodeTitle(n) + "」失败：" + s.Error
+				}
+				stopDispatch = true
+				if hooks.OnNodeSettled != nil {
+					hooks.OnNodeSettled(snapshotState(s), allStates(order, states))
+				}
+				return
+			}
+		}
 		// ── 汇聚点派发前结算（P1-⑤）────────────────────────────────────
 		// 只有多入边节点走这段；单入边节点照旧直接派发。到这里时所有
 		// 活路上游都已交账（入度归零才进 ready）。
@@ -458,7 +554,15 @@ func (e *Engine) Run(
 			if cancel != nil {
 				defer cancel()
 			}
-			out := execNode(nodeCtx, e, g, st, n, vars, joinPrev)
+			nodePrev := joinPrev
+			if nodePrev == nil && e.opts.Resume != nil {
+				if prevID := e.opts.Resume.PreviousByNode[id]; prevID != "" {
+					if ps, ok := states[prevID]; ok && ps.Output != nil {
+						nodePrev, _ = cloneValue(ps.Output).(map[string]any)
+					}
+				}
+			}
+			out := execNode(nodeCtx, e, g, st, n, vars, nodePrev)
 			// 节点级超时的话说清楚（否则使用者只看到"条件判断失败"这种无关的话）。
 			// ⚠️ 全局超时也会让节点 ctx 报 DeadlineExceeded，那种情况**不在这里改写**——
 			// 它的话由运行级结论统一说（"工作流执行超时（上限 …）"）。
@@ -473,7 +577,7 @@ func (e *Engine) Run(
 	}
 
 	// ── 主循环 ──────────────────────────────────────────────────────────────
-	timedOut, cancelled := false, false
+	timedOut, cancelled, stopRequested := false, false, false
 	for len(settled) < len(order) {
 		for !stopDispatch && running < opts.MaxParallel && len(ready) > 0 {
 			id := ready[0]
@@ -491,12 +595,23 @@ func (e *Engine) Run(
 		}
 
 		select {
+		case <-e.opts.Stop:
+			stopRequested = true
+			stopDispatch = true
+			e.opts.Stop = nil
 		case <-runCtx.Done():
 			timedOut = runCtx.Err() == context.DeadlineExceeded
 			cancelled = !timedOut
+			stopCause := context.Cause(runCtx)
+			if stopCause == ErrStopFlow || stopCause == ErrCancelTasks {
+				stopRequested = true
+				cancelled = false
+			}
 			reason := "运行被取消"
 			if timedOut {
 				reason = "运行超时（超过 " + runTimeout.String() + "）"
+			} else if stopRequested {
+				reason = "流程已停止，不再派发后续步骤"
 			}
 			for _, id := range order {
 				if !settled[id] {
@@ -617,6 +732,10 @@ func (e *Engine) Run(
 		Output:  buildRunOutput(nodes, metrics),
 	}
 	switch {
+	case stopRequested:
+		res.Status = RunStopped
+		res.ErrCode = ""
+		res.ErrText = ""
 	case cancelled:
 		res.Status = RunCancelled
 		res.ErrCode = CodeRuntime

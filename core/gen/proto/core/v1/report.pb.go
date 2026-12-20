@@ -299,10 +299,9 @@ func (x *ReportContent) GetBlocks() []*ReportBlock {
 
 type GenerateReportRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`       // 必填（台账按项目归属）
 	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`                                // 报告标题（文件抬头与台账显示）
 	Format        string                 `protobuf:"bytes,3,opt,name=format,proto3" json:"format,omitempty"`                              // md / html / pdf
-	FilePath      string                 `protobuf:"bytes,4,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`          // 使用者另存为所选的绝对路径
+	FilePath      string                 `protobuf:"bytes,4,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`          // 项目 reports 目录下的相对文件名；空=自动生成；绝对路径/穿越拒绝
 	TextPayload   string                 `protobuf:"bytes,5,opt,name=text_payload,json=textPayload,proto3" json:"text_payload,omitempty"` // md / html：界面侧渲染好的完整文本
 	Content       *ReportContent         `protobuf:"bytes,6,opt,name=content,proto3" json:"content,omitempty"`                            // pdf：结构化内容（核心侧渲染）
 	unknownFields protoimpl.UnknownFields
@@ -337,13 +336,6 @@ func (x *GenerateReportRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use GenerateReportRequest.ProtoReflect.Descriptor instead.
 func (*GenerateReportRequest) Descriptor() ([]byte, []int) {
 	return file_core_v1_report_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *GenerateReportRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
 }
 
 func (x *GenerateReportRequest) GetTitle() string {
@@ -442,12 +434,13 @@ type ReportRecord struct {
 	ProjectId     string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Format        string                 `protobuf:"bytes,4,opt,name=format,proto3" json:"format,omitempty"`
-	FilePath      string                 `protobuf:"bytes,5,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
+	FilePath      string                 `protobuf:"bytes,5,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"` // 项目逻辑相对路径（reports/...），不暴露宿主机绝对路径
 	FileSha256    string                 `protobuf:"bytes,6,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
 	FileHmac      string                 `protobuf:"bytes,7,opt,name=file_hmac,json=fileHmac,proto3" json:"file_hmac,omitempty"`
 	ChainSeq      int64                  `protobuf:"varint,8,opt,name=chain_seq,json=chainSeq,proto3" json:"chain_seq,omitempty"`
 	CreatedAt     string                 `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	VerifyStatus  string                 `protobuf:"bytes,10,opt,name=verify_status,json=verifyStatus,proto3" json:"verify_status,omitempty"` // ok / file_missing / hash_mismatch / hmac_mismatch
+	Origin        string                 `protobuf:"bytes,11,opt,name=origin,proto3" json:"origin,omitempty"`                                 // ui / ai；AI 能力生成的报告标记为 ai
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -552,9 +545,15 @@ func (x *ReportRecord) GetVerifyStatus() string {
 	return ""
 }
 
+func (x *ReportRecord) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
 type ListReportsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	Page          *PageRequest           `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -588,13 +587,6 @@ func (x *ListReportsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListReportsRequest.ProtoReflect.Descriptor instead.
 func (*ListReportsRequest) Descriptor() ([]byte, []int) {
 	return file_core_v1_report_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *ListReportsRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
 }
 
 func (x *ListReportsRequest) GetPage() *PageRequest {
@@ -789,10 +781,8 @@ const file_core_v1_report_proto_rawDesc = "" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x1d\n" +
 	"\n" +
 	"meta_lines\x18\x02 \x03(\tR\tmetaLines\x12,\n" +
-	"\x06blocks\x18\x03 \x03(\v2\x14.core.v1.ReportBlockR\x06blocks\"\xd6\x01\n" +
-	"\x15GenerateReportRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x14\n" +
+	"\x06blocks\x18\x03 \x03(\v2\x14.core.v1.ReportBlockR\x06blocks\"\xb7\x01\n" +
+	"\x15GenerateReportRequest\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
 	"\x06format\x18\x03 \x01(\tR\x06format\x12\x1b\n" +
 	"\tfile_path\x18\x04 \x01(\tR\bfilePath\x12!\n" +
@@ -800,7 +790,7 @@ const file_core_v1_report_proto_rawDesc = "" +
 	"\acontent\x18\x06 \x01(\v2\x16.core.v1.ReportContentR\acontent\"p\n" +
 	"\x16GenerateReportResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12-\n" +
-	"\x06record\x18\x02 \x01(\v2\x15.core.v1.ReportRecordR\x06record\"\xa7\x02\n" +
+	"\x06record\x18\x02 \x01(\v2\x15.core.v1.ReportRecordR\x06record\"\xbf\x02\n" +
 	"\fReportRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -815,10 +805,9 @@ const file_core_v1_report_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\t \x01(\tR\tcreatedAt\x12#\n" +
 	"\rverify_status\x18\n" +
-	" \x01(\tR\fverifyStatus\"]\n" +
-	"\x12ListReportsRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12(\n" +
+	" \x01(\tR\fverifyStatus\x12\x16\n" +
+	"\x06origin\x18\v \x01(\tR\x06origin\">\n" +
+	"\x12ListReportsRequest\x12(\n" +
 	"\x04page\x18\x02 \x01(\v2\x14.core.v1.PageRequestR\x04page\"\x85\x01\n" +
 	"\x13ListReportsResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12/\n" +

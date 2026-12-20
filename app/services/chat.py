@@ -32,6 +32,14 @@ class ChatService(Service):
     def session(self, session_id: str) -> dict[str, Any] | None:
         return self.provider.chat_session(session_id)
 
+    def capability_context(self, session_id: str) -> dict[str, Any]:
+        """本会话绑定项目与核心实际开放的能力快照（只读）。
+
+        右栏只展示这份清单，不在界面复制“未绑定 / 已归档 / AI 未就绪”
+        的权限判断 —— 权限事实源始终是核心的 capability 注册表。
+        """
+        return self.provider.chat_capability_context(session_id)
+
     def default_session_id(self) -> str:
         """默认打开哪条会话：优先取标记为「当前」的那条，否则取第一条。
 
@@ -63,11 +71,13 @@ class ChatService(Service):
     # 写路径（界面接入批，2026-09-27）
     # ------------------------------------------------------------------
     def create_session(self, title: str = "") -> dict[str, Any]:
-        """新建一场会话。
+        """在当前项目作用域内新建一场会话；未打开项目时不创建无项目会话。"""
+        from ..infrastructure.runtime_context import current_runtime
+        from ..infrastructure.rpc.client import CoreUnavailable
 
-        项目绑定暂留空：会话绑项目（proto 允许）与"上下文动态注入"是后续批的事，
-        现在传空 = 跨项目分析，符合账本口径，不是漏传。
-        """
+        binding = current_runtime()
+        if binding is None or not binding.project_id:
+            raise CoreUnavailable("请先打开项目，再创建 AI 会话")
         return self.provider.chat_create_session(title)
 
     def rename_session(self, session_id: str, title: str) -> dict[str, Any]:

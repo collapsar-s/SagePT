@@ -69,6 +69,11 @@ func (e *Executor) runSubdomain(ctx context.Context, t storage.TaskRow, spec too
 	if res == nil {
 		res = net.DefaultResolver
 	}
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行", nil, nil,
+			[]string{"授权状态已失效，子域名查询未发起"})
+		return
+	}
 
 	// 进度节流（与端口扫描同一理由）：逐候选发事件会把总线打爆。
 	onProgress := func(done, total int) {

@@ -11,7 +11,7 @@
 
 ## 编排位置
 
-视图只发信号（saveRequested / runRequested / traceRequested / deleteRequested），
+视图只发信号（saveRequested / runRequested / resumeRunRequested / traceRequested / deleteRequested），
 调服务、弹确认、报结果都在 page.py —— 与技能中心同一做法。
 """
 
@@ -78,6 +78,8 @@ class AgentDetailView(ScrollPane):
 
     saveRequested = pyqtSignal(dict)
     runRequested = pyqtSignal(str)
+    #: 对「等待确认」的运行继续跑；高危预检运行用它完成人工确认后启动。
+    resumeRunRequested = pyqtSignal(str)
     traceRequested = pyqtSignal(str)
     #: 请求删除 —— 带**编号与名字**（确认弹窗的文案要用名字；
     #: 页面层不该为了这句话再去反查一遍）。改名/删除都由页面层编排。
@@ -614,13 +616,34 @@ class AgentDetailView(ScrollPane):
             )
             meta.setObjectName("AgentItemMeta")
             row_lay.addWidget(meta)
+            if r.get("status_code") == "waiting_confirmation":
+                preflight = r.get("finish_reason") == "preflight_confirmation"
+                resume_btn = SecondaryButton(
+                    "确认并启动" if preflight else "继续跑", icon="play")
+                resume_btn.clicked.connect(
+                    lambda _=False, run_id=r["id"]: self.resumeRunRequested.emit(run_id))
+                row_lay.addWidget(resume_btn)
             detail_btn = SecondaryButton("查看轨迹", icon="eye")
             detail_btn.clicked.connect(
                 lambda _=False, run_id=r["id"]: self.traceRequested.emit(run_id))
             row_lay.addWidget(detail_btn)
             runs_card.add(row)
 
-        waiting = [r for r in runs if r.get("status_code") == "waiting_confirmation"]
+        preflight = [
+            r for r in runs
+            if r.get("status_code") == "waiting_confirmation"
+            and r.get("finish_reason") == "preflight_confirmation"
+        ]
+        if preflight:
+            out.append(Banner(
+                f"有 {len(preflight)} 次 AI 发起的运行因包含高危或破坏性技能，"
+                "停在启动前等待你确认；点「确认并启动」后才会真正执行。",
+                tone_name="warning"))
+        waiting = [
+            r for r in runs
+            if r.get("status_code") == "waiting_confirmation"
+            and r.get("finish_reason") != "preflight_confirmation"
+        ]
         if waiting:
             out.append(Banner(
                 f"有 {len(waiting)} 次运行停在「等待确认」（到了迭代上限）——"

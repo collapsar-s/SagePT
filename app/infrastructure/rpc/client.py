@@ -19,8 +19,23 @@
 from __future__ import annotations
 
 import grpc
+from google.rpc import error_details_pb2
+from google.rpc import status_pb2 as rpc_status_pb2
 
 from .endpoint import Endpoint, discover_endpoint
+from .scope import (
+    CLASS_INTERNAL,
+    CLASS_PLATFORM,
+    CLASS_PROJECT,
+    PROJECT_SCOPE_CLOSED,
+    PROJECT_SCOPE_REQUIRED,
+    RpcScope,
+    SCOPE_ID_HEADER,
+    WINDOW_ID_HEADER,
+    classify_method,
+    current_scope,
+    method_path,
+)
 from .gen.core.v1 import (
     ai_pb2_grpc,
     asset_pb2_grpc,
@@ -28,6 +43,7 @@ from .gen.core.v1 import (
     agent_pb2_grpc,
     dashboard_pb2_grpc,
     event_pb2_grpc,
+    execution_plan_pb2_grpc,
     knowledge_pb2_grpc,
     mcp_pb2_grpc,
     plan_pb2_grpc,
@@ -58,6 +74,61 @@ class CoreUnavailable(RuntimeError):
 
     调用方应据此维持"后端未接入"的状态，**而不是**把空结果当成"真的没有数据"。
     """
+
+
+class CoreRpcError(CoreUnavailable):
+    """A gRPC failure with the core's machine-readable error reason kept."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str = "",
+        grpc_code: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.grpc_code = grpc_code
+
+
+def _rpc_error(exc: grpc.RpcError, prefix: str = "") -> CoreRpcError:
+    detail = exc.details() if hasattr(exc, "details") else str(exc)
+    code = ""
+    reason = ""
+    try:
+        status_obj = exc.code()
+        code = getattr(status_obj, "name", str(status_obj))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        trailing = exc.trailing_metadata() if hasattr(exc, "trailing_metadata") else ()
+        for key, value in trailing or ():
+            if key != "grpc-status-details-bin" or not value:
+                continue
+            status_obj = rpc_status_pb2.Status()
+            status_obj.ParseFromString(value)
+            if status_obj.message:
+                detail = status_obj.message
+            for item in status_obj.details:
+                info = error_details_pb2.ErrorInfo()
+                try:
+                    if hasattr(item, "Unpack") and item.Unpack(info):
+                        reason = info.reason
+                    else:
+                        raw = getattr(item, "value", b"")
+                        if raw:
+                            info.ParseFromString(raw)
+                            reason = info.reason
+                except Exception:  # noqa: BLE001 - try the next detail entry
+                    continue
+                if reason:
+                    break
+            if reason:
+                break
+    except Exception:  # noqa: BLE001 - string details remain the fallback
+        pass
+    message = f"{prefix}{detail}" if prefix else str(detail)
+    return CoreRpcError(message, reason=reason, grpc_code=code)
 
 
 class CoreClient:
@@ -98,6 +169,7 @@ class CoreClient:
         self.vuln = None
         self.audit = None
         self.workflow = None
+        self.execution_plan = None
 
     # ------------------------------------------------------------------ 生命周期
     def open(self) -> None:
@@ -130,6 +202,7 @@ class CoreClient:
         self.report = report_pb2_grpc.ReportServiceStub(self._channel)
         self.mcp = mcp_pb2_grpc.McpServiceStub(self._channel)
         self.plan = plan_pb2_grpc.PlanServiceStub(self._channel)
+        self.execution_plan = execution_plan_pb2_grpc.ExecutionPlanServiceStub(self._channel)
         self._stubs_ready = True
 
     def close(self) -> None:
@@ -137,6 +210,21 @@ class CoreClient:
             self._channel.close()
             self._channel = None
         self._stubs_ready = False
+
+    def fork(self) -> "CoreClient":
+        """Create an independent channel to the same core for one window.
+
+        Closing a window's fork cancels only that window's in-flight calls and
+        streams; other windows stay connected.
+        """
+        client = CoreClient(
+            self.endpoint,
+            self._token,
+            timeout=self._timeout,
+            max_message_bytes=self._max_bytes,
+        )
+        client.open()
+        return client
 
     def __enter__(self) -> "CoreClient":
         self.open()
@@ -150,7 +238,45 @@ class CoreClient:
     def metadata(self) -> tuple[tuple[str, str], ...]:
         return ((TOKEN_HEADER, self._token),)
 
-    def call(self, method, request, *, timeout: float | None = None):
+    def metadata_for(
+        self, method, *, scope: RpcScope | None = None
+    ) -> tuple[tuple[str, str], ...]:
+        """Build per-call metadata by the core's method classification."""
+
+        path = method_path(method)
+        method_class, known = classify_method(path)
+        if not known:
+            raise CoreRpcError(
+                f"核心方法未登记访问类别：{path or method!r}",
+                reason="METHOD_ACCESS_UNCLASSIFIED",
+            )
+        if method_class == CLASS_INTERNAL:
+            raise CoreRpcError("内部维护方法不能从桌面端调用", reason="PLATFORM_SCOPE_REJECTED")
+        if method_class == CLASS_PLATFORM:
+            return ((TOKEN_HEADER, self._token),)
+        if method_class != CLASS_PROJECT:
+            raise CoreRpcError("未知的项目访问类别", reason="METHOD_ACCESS_UNCLASSIFIED")
+
+        chosen = scope if scope is not None else current_scope()
+        if chosen is None or not chosen.scope_id or not chosen.window_id:
+            raise CoreRpcError(
+                "该操作需要先打开项目并取得有效项目作用域",
+                reason=PROJECT_SCOPE_REQUIRED,
+            )
+        return (
+            (TOKEN_HEADER, self._token),
+            (SCOPE_ID_HEADER, chosen.scope_id),
+            (WINDOW_ID_HEADER, chosen.window_id),
+        )
+
+    def call(
+        self,
+        method,
+        request,
+        *,
+        timeout: float | None = None,
+        scope: RpcScope | None = None,
+    ):
         """统一带令牌与超时地调用一个方法。
 
         抛 `CoreUnavailable` 的场景（都是"现在没法拿到数据"，不是"数据为空"）：
@@ -161,17 +287,24 @@ class CoreClient:
         if not self._stubs_ready:
             raise CoreUnavailable("通道尚未建立")
 
+        metadata = self.metadata_for(method, scope=scope)
         try:
             return method(
                 request,
-                metadata=self.metadata,
+                metadata=metadata,
                 timeout=self._timeout if timeout is None else timeout,
             )
         except grpc.RpcError as exc:  # noqa: PERF203 - 统一在这里翻译成自己的异常类型
-            detail = exc.details() if hasattr(exc, "details") else str(exc)
-            raise CoreUnavailable(f"调用核心失败：{detail}") from exc
+            raise _rpc_error(exc, "调用核心失败：") from exc
 
-    def watch(self, method, request, *, timeout: float | None = None):
+    def watch(
+        self,
+        method,
+        request,
+        *,
+        timeout: float | None = None,
+        scope: RpcScope | None = None,
+    ):
         """流式调用的统一入口（与 call() 同一令牌纪律）。
 
         返回事件迭代器；连接 / 握手问题在此翻译成 `CoreUnavailable`。
@@ -183,12 +316,18 @@ class CoreClient:
         """
         if not self._stubs_ready:
             raise CoreUnavailable("通道尚未建立")
+        metadata = self.metadata_for(method, scope=scope)
         try:
             kwargs = {} if timeout is None else {"timeout": timeout}
-            return method(request, metadata=self.metadata, **kwargs)
+            return method(request, metadata=metadata, **kwargs)
         except grpc.RpcError as exc:
-            detail = exc.details() if hasattr(exc, "details") else str(exc)
-            raise CoreUnavailable(f"订阅核心事件失败：{detail}") from exc
+            raise _rpc_error(exc, "订阅核心事件失败：") from exc
+
+    @staticmethod
+    def rpc_error(exc: grpc.RpcError, prefix: str = "") -> CoreRpcError:
+        """Translate a mid-stream gRPC error with the same reason extraction."""
+
+        return _rpc_error(exc, prefix)
 
     def health(self, *, timeout: float | None = None) -> system_pb2.HealthCheckResponse:
         """健康检查。既用于启动探测，也用于系统状态卡。"""
@@ -324,6 +463,7 @@ __all__ = [
     "DEFAULT_TIMEOUT_SECONDS",
     "TOKEN_HEADER",
     "CoreClient",
+    "CoreRpcError",
     "CoreUnavailable",
     "connect",
 ]

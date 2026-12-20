@@ -115,7 +115,6 @@ message UpdateVulnResponse {
 }
 
 message ListVulnsRequest {
-  string project_id = 1;  // 空 = 全部项目
   string severity   = 2;  // 空 = 全部；取值为 severity 代号
   string status     = 3;  // 空 = 全部；取值为状态代号
   string keyword    = 4;  // 匹配 标题 / CVE / 受影响资产
@@ -129,7 +128,6 @@ message ListVulnsResponse {
 }
 
 message CreateVulnRequest {
-  string project_id     = 1;
   string title          = 2;
   string vuln_type      = 3; // 可空
   string severity       = 4; // 必填，五值之一

@@ -30,12 +30,10 @@ class Event(_message.Message):
     def __init__(self, event_id: _Optional[str] = ..., type: _Optional[str] = ..., source: _Optional[str] = ..., actor: _Optional[str] = ..., project_id: _Optional[str] = ..., task_id: _Optional[str] = ..., timestamp_utc: _Optional[str] = ..., payload: _Optional[str] = ..., critical: _Optional[bool] = ...) -> None: ...
 
 class SubscribeEventsRequest(_message.Message):
-    __slots__ = ("types", "project_id")
+    __slots__ = ("types",)
     TYPES_FIELD_NUMBER: _ClassVar[int]
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     types: _containers.RepeatedScalarFieldContainer[str]
-    project_id: str
-    def __init__(self, types: _Optional[_Iterable[str]] = ..., project_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, types: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class GetRecentEventsRequest(_message.Message):
     __slots__ = ("since_utc", "limit")

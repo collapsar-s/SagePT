@@ -11,7 +11,6 @@ from ...components.stats import StatCard
 from ...components.table import Column
 from ...components.table_page import TablePage
 from ....services import services
-from ....services.session import ALL_PROJECTS
 from ....infrastructure.providers import backend as backend_state
 from ....infrastructure.providers.specs.vulns import (
     SEVERITIES,
@@ -41,7 +40,6 @@ class VulnListView(TablePage):
             filters=[
                 ("severity", ["全部严重程度", *SEVERITIES]),
                 ("status", ["全部状态", *VULN_STATUSES]),
-                ("project", [ALL_PROJECTS, *services.vuln.projects()]),
                 ("type", ["全部类型", *VULN_TYPES]),
             ],
             buttons=[batch_btn],
@@ -53,8 +51,6 @@ class VulnListView(TablePage):
         self.rowActivated.connect(self._on_row_activated)
         self.actionTriggered.connect(self._on_action)
         batch_btn.clicked.connect(lambda: self._show_batch_menu(batch_btn))
-        # 项目筛选跟随当前项目（初始对齐一次 + 订阅切换后同步）。
-        self.track_current_project(services.vuln.projects)
         self.refresh()
 
     # -----------------------------------------------------------------
@@ -81,14 +77,11 @@ class VulnListView(TablePage):
                 "还没有漏洞",
                 "点右上角「报告漏洞」登记第一条。",
             )
-        # 统计卡与**列表同一口径**（同一个「项目」筛选值）：不跟的话会出现
-        # "卡片说 7 条、下面列表 0 条"的自相矛盾（口径判据只此一处）。
-        self.set_stats(services.vuln.stats(project=self.filter_value("project")))
+        self.set_stats(services.vuln.stats())
         rows = services.vuln.vulns(
             keyword=self.search_text(),
             severity=self.filter_value("severity"),
             status=self.filter_value("status"),
-            project=self.filter_value("project"),
             type=self.filter_value("type"),
         )
         mapped = []

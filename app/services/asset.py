@@ -40,32 +40,22 @@ from .base import Service
 class AssetService(Service):
     """资产中心抽屉。"""
 
-    def stats(self, project: str = "") -> list[dict[str, Any]]:
-        """台账页顶部的统计卡（资产总数 / 活跃资产 / 新增资产 / 高风险资产）。
-
-        `project` 传**项目名**（界面筛选下拉的显示值）；空 / 「全部…」前缀
-        = 全平台口径。列表页必须把与列表**同一个筛选值**传进来 ——
-        两边口径不一致就会出现"卡片说 N 条、下面列表 0 条"的自相矛盾。
-        """
-        return self.provider.asset_stats(project=project)
+    def stats(self) -> list[dict[str, Any]]:
+        """当前项目台账页顶部的统计卡。"""
+        return self.provider.asset_stats()
 
     def assets(
         self,
         *,
         keyword: str = "",
         type: str = "",
-        project: str = "",
         status: str = "",
         risk: str = "",
     ) -> list[dict[str, Any]]:
         """资产台账列表。筛选参数是长期契约，接入后直接变成后端查询条件。"""
         return self.provider.assets(
-            keyword=keyword, type=type, project=project, status=status, risk=risk
+            keyword=keyword, type=type, status=status, risk=risk
         )
-
-    def projects(self) -> list[str]:
-        """「所属项目」筛选下拉的选项来源。"""
-        return self.provider.asset_projects()
 
     def detail(self, asset_id: str) -> dict[str, Any] | None:
         """资产详情：概览 / 端口与服务 / 关联漏洞 / 变化记录 四块的数据。"""
@@ -75,11 +65,11 @@ class AssetService(Service):
         """资产变化记录（首次发现 / 属性变化 / 端口变化 / 状态变化）。"""
         return self.provider.asset_changes(keyword=keyword, type=type)
 
-    def relations(self, *, project: str = "") -> dict[str, Any]:
+    def relations(self) -> dict[str, Any]:
         """资产关系链（域名 → IP → 端口 → 服务 等）。
 
         ⚠️ 返回 `{"relations": [...], "total": int}` —— **不是列表**：
         服务端最多给 500 条，而总数要如实透出（页面据此写
         「共 N 条，本页显示 M 条」）。别照 `changes()` 的形状改。
         """
-        return self.provider.asset_relations(project=project)
+        return self.provider.asset_relations()

@@ -189,9 +189,8 @@ func (x *Asset) GetValue() string {
 
 type ListAssetsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 空 = 全部项目
-	State         string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`                          // open / closed，空 = 全部
-	Keyword       string                 `protobuf:"bytes,3,opt,name=keyword,proto3" json:"keyword,omitempty"`                      // 匹配名称 / 主机 / 编号
+	State         string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`     // open / closed，空 = 全部
+	Keyword       string                 `protobuf:"bytes,3,opt,name=keyword,proto3" json:"keyword,omitempty"` // 匹配名称 / 主机 / 编号
 	Page          *PageRequest           `protobuf:"bytes,4,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -225,13 +224,6 @@ func (x *ListAssetsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListAssetsRequest.ProtoReflect.Descriptor instead.
 func (*ListAssetsRequest) Descriptor() ([]byte, []int) {
 	return file_core_v1_asset_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *ListAssetsRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
 }
 
 func (x *ListAssetsRequest) GetState() string {
@@ -427,7 +419,6 @@ func (x *AssetChange) GetChangedAt() string {
 
 type ListAssetChangesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`    // 空 = 全部项目
 	ChangeType    string                 `protobuf:"bytes,2,opt,name=change_type,json=changeType,proto3" json:"change_type,omitempty"` // added / state_changed，空 = 全部
 	Page          *PageRequest           `protobuf:"bytes,3,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -462,13 +453,6 @@ func (x *ListAssetChangesRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListAssetChangesRequest.ProtoReflect.Descriptor instead.
 func (*ListAssetChangesRequest) Descriptor() ([]byte, []int) {
 	return file_core_v1_asset_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *ListAssetChangesRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
 }
 
 func (x *ListAssetChangesRequest) GetChangeType() string {
@@ -687,7 +671,6 @@ func (x *AssetRelation) GetLastSeenAt() string {
 
 type ListAssetRelationsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 空 = 全部项目
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -720,13 +703,6 @@ func (x *ListAssetRelationsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListAssetRelationsRequest.ProtoReflect.Descriptor instead.
 func (*ListAssetRelationsRequest) Descriptor() ([]byte, []int) {
 	return file_core_v1_asset_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *ListAssetRelationsRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
 }
 
 type ListAssetRelationsResponse struct {
@@ -814,10 +790,8 @@ const file_core_v1_asset_proto_rawDesc = "" +
 	"\rfirst_seen_at\x18\v \x01(\tR\vfirstSeenAt\x12 \n" +
 	"\flast_seen_at\x18\f \x01(\tR\n" +
 	"lastSeenAt\x12\x14\n" +
-	"\x05value\x18\r \x01(\tR\x05value\"\x8c\x01\n" +
-	"\x11ListAssetsRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x14\n" +
+	"\x05value\x18\r \x01(\tR\x05value\"m\n" +
+	"\x11ListAssetsRequest\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x18\n" +
 	"\akeyword\x18\x03 \x01(\tR\akeyword\x12(\n" +
 	"\x04page\x18\x04 \x01(\v2\x14.core.v1.PageRequestR\x04page\"\x90\x01\n" +
@@ -839,10 +813,8 @@ const file_core_v1_asset_proto_rawDesc = "" +
 	"afterValue\x12$\n" +
 	"\x0esource_task_id\x18\b \x01(\tR\fsourceTaskId\x12\x1d\n" +
 	"\n" +
-	"changed_at\x18\t \x01(\tR\tchangedAt\"\x83\x01\n" +
-	"\x17ListAssetChangesRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1f\n" +
+	"changed_at\x18\t \x01(\tR\tchangedAt\"d\n" +
+	"\x17ListAssetChangesRequest\x12\x1f\n" +
 	"\vchange_type\x18\x02 \x01(\tR\n" +
 	"changeType\x12(\n" +
 	"\x04page\x18\x03 \x01(\v2\x14.core.v1.PageRequestR\x04page\"\x9e\x01\n" +
@@ -865,10 +837,8 @@ const file_core_v1_asset_proto_rawDesc = "" +
 	" \x01(\tR\fsourceTaskId\x12\"\n" +
 	"\rfirst_seen_at\x18\v \x01(\tR\vfirstSeenAt\x12 \n" +
 	"\flast_seen_at\x18\f \x01(\tR\n" +
-	"lastSeenAt\":\n" +
-	"\x19ListAssetRelationsRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\"\x91\x01\n" +
+	"lastSeenAt\"\x1b\n" +
+	"\x19ListAssetRelationsRequest\"\x91\x01\n" +
 	"\x1aListAssetRelationsResponse\x124\n" +
 	"\trelations\x18\x01 \x03(\v2\x16.core.v1.AssetRelationR\trelations\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x03R\x05total\x12'\n" +

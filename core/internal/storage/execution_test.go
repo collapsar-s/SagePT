@@ -42,3 +42,38 @@ func TestFinalizeTaskWritesResultJSON(t *testing.T) {
 		t.Fatalf("摘要应照常写，实际 %q", got.ResultSummary)
 	}
 }
+
+// 失败任务必须把结构化原因写进 error，而不是让错误页只看到“没有错误”。
+func TestFinalizeTaskWritesStructuredError(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	proj := mustProject(t, store, "structured-error 用例项目")
+	tk, nerr := NewTask(proj.ID, "port_scan", "内置 portscan", "127.0.0.1", "ui", nil)
+	if nerr != nil {
+		t.Fatal(nerr)
+	}
+	tk.Status = "running"
+	if err := store.CreateTask(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	msg := "目标没有响应"
+	structured := `{"code":"failed","message":"目标没有响应","details":""}`
+	if err := store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := store.FinalizeTaskTx(
+			ctx, tx, tk.ID, "failed", 100, msg, "", structured,
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, gerr := store.GetTask(ctx, tk.ID)
+	if gerr != nil {
+		t.Fatal(gerr)
+	}
+	if got.Error != structured {
+		t.Fatalf("error 应保存结构化 JSON，实际 %q", got.Error)
+	}
+	if got.ResultSummary != msg {
+		t.Fatalf("摘要不应被错误 JSON 覆盖，实际 %q", got.ResultSummary)
+	}
+}

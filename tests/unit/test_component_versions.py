@@ -37,7 +37,7 @@ def _known_sources() -> set[str]:
         versions.SOURCE_QT, versions.SOURCE_PYQT_QT, versions.SOURCE_SQLITE,
         versions.SOURCE_CHROMADB, versions.SOURCE_ONNXRUNTIME,
         versions.SOURCE_NUMPY, versions.SOURCE_HF_HUB, versions.SOURCE_GRPCIO,
-        versions.SOURCE_HTTPX,
+        versions.SOURCE_HTTPX, versions.SOURCE_MARKDOWN_IT,
         versions.FOLLOWS_CLIENT, versions.INSTALLED_LOCALLY,
     }
 

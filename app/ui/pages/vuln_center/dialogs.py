@@ -9,6 +9,7 @@ from ...components.forms import FormField, FormRow, FormSection
 from ...widgets.banner import Banner
 from ...widgets.inputs import Select, TextInput
 from ....services import services
+from ...project_context import active_project, current_project_label
 
 #: 漏洞类型下拉里"不指定"那一项的文案 —— 它对应**空值**，不是真的类型。
 _TYPE_NONE = "不指定"
@@ -77,20 +78,16 @@ class VulnFormDialog(ModalDialog):
         )
 
         # ---------------- 基本信息 ----------------
-        self.project_select = Select(self._project_options(cur.get("project", "")))
+        self._project = active_project(parent)
+        self.project_label = current_project_label(parent)
         self.title_input = TextInput("例如：登录接口存在布尔盲注")
         if self._editing:
-            self.project_select.setCurrentText(cur.get("project", ""))
-            # 漏洞不换项目：换项目会打断审计链上"这条漏洞属于哪个项目"的归属。
-            # 禁用 + 写明原因，不假装能改（与新建项目表单里那几个禁用字段同一做法）。
-            self.project_select.setEnabled(False)
-        self.title_input.setText(cur.get("title", ""))
+            self.title_input.setText(cur.get("title", ""))
 
         basic = FormSection("基本信息")
         basic.add(FormField(
-            "所属项目", self.project_select,
-            required=not self._editing,
-            hint="漏洞不换项目 —— 登记后归属固定" if self._editing else None,
+            "当前项目", self.project_label, required=True,
+            hint="漏洞自动归属当前窗口打开的项目，登记后不能换项目",
         ))
         basic.add(FormField("漏洞名称", self.title_input, required=True))
 
@@ -136,24 +133,6 @@ class VulnFormDialog(ModalDialog):
         self.add(FormField("漏洞描述", self.desc_input))
 
     # -----------------------------------------------------------------
-    @staticmethod
-    def _project_options(current: str = "") -> list[str]:
-        """「所属项目」下拉的选项 = **未归档**的项目。
-
-        与新建探测任务同一做法：从项目列表按状态过滤，让"选不到已归档项目"
-        发生在填表单的时候 —— 就算绕过界面，核心在登记时也会拒绝
-        （单点强制在核心那份实现里）。
-
-        ⚠️ 编辑模式要把**当前项目**补进选项：漏洞所属项目可能已经归档，
-        而选项里只有未归档项目。不补的话 `setCurrentText` 匹配不到，
-        下拉会**静默停在第一项** —— 界面上看起来"这条漏洞属于另一个项目"。
-        """
-        rows = services.project.list()
-        options = [row["name"] for row in rows if row["status"] != "已归档"]
-        if current and current not in options:
-            options = [current, *options]
-        return options
-
     def values(self) -> dict[str, str]:
         """表单当前值；「不指定」类型按空处理。
 
@@ -164,7 +143,10 @@ class VulnFormDialog(ModalDialog):
         """
         vuln_type = self.type_select.currentText()
         return {
-            "project_name": self.project_select.currentText(),
+            "project_name": (
+                self._project.project_name or self._project.project_id
+                if self._project is not None else ""
+            ),
             "title": self.title_input.text().strip(),
             "severity": self.severity_select.currentText(),
             "vuln_type": "" if vuln_type == _TYPE_NONE else vuln_type,
@@ -176,10 +158,8 @@ class VulnFormDialog(ModalDialog):
     def _on_submit(self) -> None:
         # 每次提交先清掉上一次的提示，免得旧原因留在上面误导人
         self.clear_error()
-        # 编辑模式下项目是锁定的，不必再校验它 —— 但这条判断留着无害，
-        # 且能兜住"项目列表为空"这种极端情况。
-        if not self.project_select.currentText().strip():
-            self.show_error("请选择所属项目")
+        if self._project is None:
+            self.show_error("请先从项目入口打开一个项目")
             return
         if not self.title_input.text().strip():
             self.show_error("请填写漏洞名称", self.title_input)
@@ -340,7 +320,7 @@ class VulnScanDialog(ModalDialog):
     ## 为什么要先选项目
 
     漏洞是挂在项目下的（`vulns.project_id`），扫描出来的漏洞得知道归谁。
-    项目列表用 `selectable_names()`（**不含已归档**）—— 与"新建时选项目"同一口径。
+    项目继承当前窗口作用域，不提供跨项目选择项。
     """
 
     def __init__(self, parent: QWidget | None = None):
@@ -354,12 +334,16 @@ class VulnScanDialog(ModalDialog):
             parent=parent,
         )
 
-        self.project_select = Select(services.project.selectable_names())
+        self._project = active_project(parent)
+        self.project_label = current_project_label(parent)
         self.target_input = TextInput("例如：10.10.10.5 或 www.example.com")
         self.ports_input = TextInput("例如：80,443（留空 = 默认 80,443）")
 
         basic = FormSection("扫描对象")
-        basic.add(FormField("所属项目", self.project_select, required=True))
+        basic.add(FormField(
+            "当前项目", self.project_label, required=True,
+            hint="扫描任务自动归属当前窗口打开的项目",
+        ))
         basic.add(FormField("扫描目标", self.target_input, required=True))
         basic.add(FormField(
             "端口", self.ports_input,
@@ -406,15 +390,18 @@ class VulnScanDialog(ModalDialog):
 
     def values(self) -> dict[str, str]:
         return {
-            "project_name": self.project_select.currentText().strip(),
+            "project_name": (
+                self._project.project_name or self._project.project_id
+                if self._project is not None else ""
+            ),
             "target": self.target_input.text().strip(),
             "ports_text": self.ports_input.text().strip(),
         }
 
     def _on_submit(self) -> None:
         self.clear_error()
-        if not self.project_select.currentText().strip():
-            self.show_error("请选择所属项目（还没有项目的话先去项目管理新建一个）")
+        if self._project is None:
+            self.show_error("请先从项目入口打开一个项目")
             return
         if not self.target_input.text().strip():
             self.show_error("请填写扫描目标", self.target_input)

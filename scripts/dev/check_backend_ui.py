@@ -4529,14 +4529,20 @@ def main() -> int:
     finally:
         _exporter_mod13.ask_save_path = _real_ask13
 
-    # 右栏三节全是真账：统计读账本（模型对不上通道 → 总花费如实"算不出"）
+    # 右栏四节全是真账：项目 / AI 权限来自核心，统计读账本
+    # （模型对不上通道 → 总花费如实"算不出"）
     _panel13 = _ai12.context_panel  # noqa: SLF001
     _panel_texts13 = [l.text() for l in _panel13.findChildren(QLabel)]
-    check("对话收尾批：右栏三节齐全（当前项目 / 平台数据 / 本会话统计）",
-          "当前项目" in _panel_texts13
+    _p5_sections13 = ("本会话绑定项目", "本会话 AI 权限", "平台数据", "本会话统计")
+    check("对话收尾批：右栏四节齐全（绑定项目 / AI 权限 / 平台数据 / 本会话统计）",
+          all(title in _panel_texts13 for title in _p5_sections13)
           and "平台数据" in _panel_texts13
-          and "本会话统计" in _panel_texts13,
-          f"节标题={[t for t in _panel_texts13 if t in ('当前项目', '平台数据', '本会话统计')]}")
+          and any("可用" in t for t in _panel_texts13),
+          f"节标题={[t for t in _panel_texts13 if t in _p5_sections13]}")
+    check("P5：右栏 AI 权限按本会话真实能力列出（不是界面自算）",
+          "本会话 AI 权限" in _panel_texts13
+          and any(t in ("可用", "受限", "读不到") for t in _panel_texts13),
+          f"权限值={[t for t in _panel_texts13 if t in ('可用', '受限', '读不到')]}")
     check("对话收尾批：右栏统计是账本数字（输入 100+60 / 输出 20+10），花费不猜",
           any("输入 token 合计" in t for t in _panel_texts13)
           and any(t == "160" for t in _panel_texts13)
@@ -4618,7 +4624,7 @@ def main() -> int:
     # 判据全落在**可观测的状态与几何**上，不点任何模态菜单：
     # ① 顶栏模型标签的 objectName 必须与"连没连核心"一致（改前写死警示橙黄）；
     # ② 非当前会话的行 ⋯ 默认隐藏、悬停出现、移出收起；当前会话那行常显；
-    # ③ 右栏三节各在一张 ContextCard 里；
+    # ③ 右栏四节各在一张 ContextCard 里；
     # ④ 顶栏"左一组 / 右一组"之间真的留出了空白（改前实测只差 8px）。
     import app.ui.pages.ai_assistant.chat_view as _cv18  # noqa: PLC0415
     from PyQt6.QtCore import QEvent as _QE18, QPointF as _QPF18  # noqa: PLC0415
@@ -4664,8 +4670,8 @@ def main() -> int:
               f"取消后隐藏={_idle18._more_btn.isHidden()}")  # noqa: SLF001
 
     _cards18 = _ai12.context_panel.findChildren(_QF18, "ContextCard")  # noqa: SLF001
-    check("优化批：右栏三节各装在一张分组卡片里（不再是一串裸文字）",
-          len(_cards18) == 3, f"卡片数={len(_cards18)}")
+    check("优化批：右栏四节各装在一张分组卡片里（不再是一串裸文字）",
+          len(_cards18) == 4, f"卡片数={len(_cards18)}")
 
     _head18 = _ai12.chat_view._title.parent()  # noqa: SLF001
     _icon_xs18 = [b.geometry().x() for b in _head18.findChildren(_PB12)
@@ -11144,111 +11150,20 @@ def main() -> int:
           _saw_up60, f"恢复通知出现={_saw_up60}")
 
     # ------------------------------------------------------------------
-    # 64 计划任务批（2026-10-26，登记簿 §102①）：建计划 → 到点核心自动发任务。
-    # 走**真实时间**（本项目没有假时钟，58/62 段同款有界轮询）：
-    #   · 周期「每天定点」取 现在+2分钟 的那个 HH:MM —— 按日历语义它永远是
-    #     约 2 分钟后的下一个时刻（跨零点也成立：next occurrence 就是 2 分钟后），
-    #     调度循环每分钟看一眼，3 分钟内必然触发；
-    #   · 目标 127.0.0.1 端口 1：必然不通、扫得快、不出网（59 段同款目标学）；
-    #   · 判据：任务真出现且来源「定时任务」/ 筛选项筛得出 / 计划记账完整 /
-    #     改定义不清账 / 删计划历史任务不动 / 审计链三事件各就位。
-    print("\n64 计划任务批：建计划 → 到点自动发任务（真核心，等真实时间）")
+    # ------------------------------------------------------------------
+    # 64 计划任务已下线（2026-12-17）：保留休眠实现与历史数据，但真实
+    # 核心不得再注册 PlanService，也不得再启动计划调度器。
+    print("\n64 计划任务下线回归：核心不再提供 PlanService")
     _cli64 = _boot58.active_client()
-    from datetime import datetime as _dt64, timedelta as _td64
-    from app.infrastructure.rpc.gen.core.v1 import project_pb2 as _ppb64
-    _pname64 = time.strftime("计划任务验收-%H%M%S")
-    _proj_resp64 = _cli64.call(_cli64.project.CreateProject,
-                               _ppb64.CreateProjectRequest(name=_pname64), timeout=10)
-    _pid64 = _proj_resp64.project.id
-    for _ in range(6):
-        app.processEvents()
-
-    _slot64 = _dt64.now() + _td64(minutes=2)
-    _hhmm64 = _slot64.strftime("%H:%M")
-    _plan_made64 = services.plan.upsert(
-        name="到点自动发的扫描",
-        project_id=_pid64,
-        tool="内置 portscan",
-        target="127.0.0.1",
-        ports=[1],
-        schedule_kind="daily",
-        schedule_value=_hhmm64,
-    )
-    if not _plan_made64.ok:
-        raise AssertionError(f"64 腿前置失败：建计划说：{_plan_made64.message!r}")
-    _plan_id64 = _plan_made64.data["plan_id"]
-    print(f"    [64] 已建计划 #{_plan_id64}，每天 {_hhmm64}（约 2 分钟后）")
-
-    _plan_row64 = next((r for r in services.plan.list() if r["id"] == _plan_id64), None)
-    check("64 建计划：核心算好 next_run 落库，来源=定时任务的任务还没出现",
-          bool(_plan_row64) and bool(_plan_row64.get("next_run_at"))
-          and _plan_row64["run_count"] == 0,
-          f"计划={bool(_plan_row64)}；next_run={(_plan_row64 or {}).get('next_run_at')!r}")
-
-    # 等触发：调度循环每分钟看一眼，到期那一轮建任务并立即起跑。
-    _fired_task64 = None
-    for _ in range(330):
-        app.processEvents()
-        time.sleep(1.0)
-        _rows_now64 = [t for t in services.task.tasks(project=_pname64)
-                       if t.get("source") == "定时任务"]
-        if _rows_now64:
-            _fired_task64 = _rows_now64[0]
-            break
-    _plan_row64 = next((r for r in services.plan.list() if r["id"] == _plan_id64), None)
-    # 工具口径在**任务详情**里（列表行没有 tool 列 —— 它的显示值在名称/类型里）。
-    _fired_detail64 = services.task.detail((_fired_task64 or {}).get("id", "")) or {}
-    _fired_tool64 = str((_fired_detail64.get("task") or {}).get("executor") or "")
-    check("64 到点触发：核心自动建出任务（来源「定时任务」），计划记账完整",
-          _fired_task64 is not None
-          and "portscan" in _fired_tool64
-          and bool(_plan_row64) and _plan_row64["run_count"] == 1
-          and _plan_row64.get("last_task_id") == (_fired_task64 or {}).get("id"),
-          f"任务={(_fired_task64 or {}).get('id')!r} 来源={(_fired_task64 or {}).get('source')!r} "
-          f"工具={_fired_tool64!r}；"
-          f"run_count={(_plan_row64 or {}).get('run_count')}；"
-          f"last_task={(_plan_row64 or {}).get('last_task_id')!r}；"
-          f"next_run={(_plan_row64 or {}).get('next_run_at')!r}")
-
-    # 「定时任务」筛选项要真的筛得出来（此前它永远筛出 0 条 —— 假入口销账）。
-    _filtered64 = services.task.tasks(source="定时任务")
-    check("64 任务中心「定时任务」筛选真的筛得出来（不再是永远为 0 的死选项）",
-          any(t["id"] == (_fired_task64 or {}).get("id") for t in _filtered64),
-          f"筛出={len(_filtered64)} 条")
-
-    # 改定义不清账：改目标后 run_count 不变（编辑不能把跑过几次的账清零）。
-    _upd64 = services.plan.upsert(
-        id=_plan_id64, name="到点自动发的扫描", project_id=_pid64,
-        tool="内置 portscan", target="127.0.0.2", ports=[1],
-        schedule_kind="daily", schedule_value=_hhmm64,
-    )
-    _plan_row64 = next((r for r in services.plan.list() if r["id"] == _plan_id64), None)
-    check("64 编辑计划不清账：改目标后 run_count 仍为 1",
-          _upd64.ok and bool(_plan_row64) and _plan_row64["run_count"] == 1
-          and _plan_row64["target"] == "127.0.0.2",
-          f"ok={_upd64.ok}；run_count={(_plan_row64 or {}).get('run_count')}；"
-          f"target={(_plan_row64 or {}).get('target')!r}")
-
-    # 删计划：历史任务一条不动（要的就是这个口径，不是抹掉它干过什么）。
-    _del64 = services.plan.delete(plan_id=_plan_id64)
-    _plan_gone64 = not any(r["id"] == _plan_id64 for r in services.plan.list())
-    _task_still64 = any(t["id"] == (_fired_task64 or {}).get("id")
-                        for t in services.task.tasks(project=_pname64))
-    check("64 删计划：计划行没了，它发过的任务还在任务中心",
-          _del64.ok and _plan_gone64 and _task_still64,
-          f"ok={_del64.ok}；计划没了={_plan_gone64}；任务还在={_task_still64}")
-
-    # 审计链：plan_created / plan_updated / plan_deleted 各一条，操作者是人。
-    _audit64 = services.setting.audit_log(event_type="plan_created_intent")
-    _hit_created64 = any("到点自动发的扫描" in str(r.get("target", ""))
-                        for r in (_audit64.get("rows") or []))
-    _audit64b = services.setting.audit_log(event_type="plan_deleted_intent")
-    _hit_deleted64 = any("到点自动发的扫描" in str(r.get("target", ""))
-                         for r in (_audit64b.get("rows") or []))
-    check("64 审计链：计划建与删各留一条，target 带计划名",
-          _hit_created64 and _hit_deleted64,
-          f"建={_hit_created64}；删={_hit_deleted64}")
-
+    from app.infrastructure.rpc.gen.core.v1 import plan_pb2 as _planpb64
+    _offline_err64 = ""
+    try:
+        _cli64.call(_cli64.plan.ListPlans, _planpb64.ListPlansRequest(), timeout=5)
+    except CoreUnavailable as _exc64:
+        _offline_err64 = str(_exc64)
+    check("64 计划任务下线：PlanService 未注册，调用返回 UNIMPLEMENTED",
+          "UNIMPLEMENTED" in _offline_err64,
+          f"下线探针={_offline_err64!r}")
     _report()
     return 0 if all(ok for _n, ok, _d in RESULTS) else 1
 

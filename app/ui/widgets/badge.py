@@ -17,11 +17,12 @@ class BadgeSpec:
     text: str
     fg: str
     bg: str
+    tooltip: str = ""
 
 
-def make_badge_spec(text: str, tone_name: str) -> BadgeSpec:
+def make_badge_spec(text: str, tone_name: str, *, tooltip: str = "") -> BadgeSpec:
     fg, bg = tokens.tone(tone_name)
-    return BadgeSpec(text=text, fg=fg, bg=bg)
+    return BadgeSpec(text=text, fg=fg, bg=bg, tooltip=tooltip)
 
 
 def severity_spec(text: str, severity: str) -> BadgeSpec:

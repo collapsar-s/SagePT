@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
+	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/vulnerability"
 )
 
@@ -173,10 +174,8 @@ func TestUpdateVulnRejectsArchivedProject(t *testing.T) {
 	resp, err := vc.UpdateVuln(ctx, &pb.UpdateVulnRequest{
 		Id: id, Title: "归档后不该改得动", Severity: "low",
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || resp.GetVuln() != nil {
+		t.Fatalf("归档项目里的漏洞不得编辑，实际 %v %+v", err, resp)
 	}
-	if code := resp.GetStatus().GetCode(); code == "" {
-		t.Fatal("归档项目里的漏洞应当拒绝编辑，实际成功了")
-	}
+	requireGRPCReason(t, err, status.CodeProjectScopeClosed)
 }

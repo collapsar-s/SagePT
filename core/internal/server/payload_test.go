@@ -114,14 +114,29 @@ func TestPayloadQuickRefLifecycleOverRPC(t *testing.T) {
 			t.Fatalf("B3 种子应同事务同步为 synced: %+v", it)
 		}
 	}
-	// 投影落位（G-2/G-3）：主表 42 条，投影文档就 42 份 —— 一条不多不少。
+	// 投影落位（G-2/G-3）：主表 42 条，投影文档也 42 份（平台目录归属）。
+	// P4/P5：这些投影是平台目录（owner_kind=platform、未发布为可选版本），
+	// 不出现在项目允许知识集合里 —— 项目页只看到系统/已选平台版本/本项目知识。
+	projectionCount := func() int64 {
+		t.Helper()
+		var count int64
+		if err := h.store.Reader().QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM knowledge_docs WHERE owner_kind = 'platform' AND source_type = 'sync'`).
+			Scan(&count); err != nil {
+			t.Fatalf("读投影文档数失败: %v", err)
+		}
+		return count
+	}
+	docsAfterSeed := projectionCount()
+	if docsAfterSeed != int64(n) {
+		t.Fatalf("投影文档数应与种子条数一致: docs=%d seeded=%d", docsAfterSeed, n)
+	}
 	docList, err := cli.ListKnowledgeDocs(ctx, &pb.ListKnowledgeDocsRequest{})
 	if err != nil || docList.GetStatus().GetCode() != "" {
 		t.Fatalf("列知识文档失败: %v", err)
 	}
-	docsAfterSeed := docList.GetPage().GetTotal()
-	if docsAfterSeed != int64(n) {
-		t.Fatalf("投影文档数应与种子条数一致: docs=%d seeded=%d", docsAfterSeed, n)
+	if got := docList.GetPage().GetTotal(); got != 0 {
+		t.Fatalf("未选平台版本的当前项目不应看到平台目录投影文档: %d", got)
 	}
 	byKw, err := cli.ListPayloadItems(ctx, &pb.ListPayloadItemsRequest{Kind: "payload", Keyword: "MySQL"})
 	if err != nil || len(byKw.GetItems()) == 0 {
@@ -205,9 +220,8 @@ func TestPayloadQuickRefLifecycleOverRPC(t *testing.T) {
 		t.Fatalf("合并导入应全跳过: %+v", merged)
 	}
 	// G-4 幂等（投影面）：全跳过的导入不许让投影文档翻倍。
-	docList2, err := cli.ListKnowledgeDocs(ctx, &pb.ListKnowledgeDocsRequest{})
-	if err != nil || docList2.GetPage().GetTotal() != docsAfterSeed {
-		t.Fatalf("重复导入不应产生重复投影: %d → %d", docsAfterSeed, docList2.GetPage().GetTotal())
+	if got := projectionCount(); got != docsAfterSeed {
+		t.Fatalf("重复导入不应产生重复投影: %d → %d", docsAfterSeed, got)
 	}
 	// 新条目 + 覆盖：新条目写入、旧条目（样例里的 sqli-mysql-basic）整条替换且 id 不变。
 	var seededID string
@@ -249,21 +263,21 @@ func TestPayloadQuickRefLifecycleOverRPC(t *testing.T) {
 	}
 
 	// G-6 修改即重写（投影面）：覆盖条目复用旧投影（不新增），只有新条目
-	// new-item 多出一份；检索命中的是新正文，且命中带溯源字段（I-9 + R-3）。
-	docList3, err := cli.ListKnowledgeDocs(ctx, &pb.ListKnowledgeDocsRequest{})
-	if err != nil || docList3.GetPage().GetTotal() != docsAfterSeed+1 {
-		t.Fatalf("覆盖不应给旧条目新增投影: %d → %d", docsAfterSeed, docList3.GetPage().GetTotal())
+	// new-item 多出一份。P4/P5：这些投影是平台目录（未发布为可选版本），
+	// 不在项目允许知识集合里，因此用存储层核对投影文档本身。
+	if got := projectionCount(); got != docsAfterSeed+1 {
+		t.Fatalf("覆盖不应给旧条目新增投影: %d → %d", docsAfterSeed, got)
 	}
-	sr, err := cli.SearchKnowledge(ctx, &pb.SearchKnowledgeRequest{Keyword: "覆盖后的标题", TopK: 5})
-	if err != nil || sr.GetStatus().GetCode() != "" || len(sr.GetHits()) == 0 {
-		t.Fatalf("覆盖后的新标题应能被检索命中: %v", err)
+	projected, found, perr := h.deps.Store.GetKnowledgeDocBySource(ctx,
+		storage.KnowledgeSourceSync, seededID)
+	if perr != nil || !found {
+		t.Fatalf("覆盖后应能按来源查到投影文档: %v found=%v", perr, found)
 	}
-	hit := sr.GetHits()[0]
-	if hit.GetSourceType() != "sync" || hit.GetSourceId() != seededID {
-		t.Fatalf("命中应带投影溯源字段（I-9 深链数据）: %+v", hit)
+	if !strings.Contains(projected.Title, "覆盖后的标题") {
+		t.Fatalf("投影文档应随覆盖重写标题: %q", projected.Title)
 	}
-	if !strings.Contains(hit.GetMeta(), "AGPL-3.0") {
-		t.Fatalf("命中 meta 应带出处（R-3 随结果上屏）: %s", hit.GetMeta())
+	if !strings.Contains(projected.Meta, "AGPL-3.0") {
+		t.Fatalf("投影 meta 应带出处（R-3）: %s", projected.Meta)
 	}
 
 	// 对账（§4.4）：无变更重跑 = 全零（幂等）；删光一份投影再跑 = 自动补回

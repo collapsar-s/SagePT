@@ -16,6 +16,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from app.infrastructure.providers.api_provider import (
     ApiProvider,
@@ -43,6 +44,16 @@ from app.infrastructure.rpc.gen.core.v1 import (
     vuln_pb2,
     workflow_pb2,
 )
+from app.infrastructure.runtime_context import current_runtime
+from app.services import services
+from app.services.chat import ChatService
+from tests.unit._scope_fixture import scoped_project
+
+
+def _scope_project_id() -> str:
+    """当前窗口作用域绑定的项目 ID；未打开项目时为空（核心侧 fail-closed）。"""
+    runtime = current_runtime()
+    return str(getattr(runtime, "project_id", "") or "") if runtime is not None else ""
 
 
 def _project(
@@ -50,20 +61,14 @@ def _project(
     name: str,
     status: str = "active",
     *,
-    assets: int = 0,
-    vulns: int = 0,
-    high_risk_vulns: int = 0,
+    assets: int = 0,  # noqa: ARG001 - P5 后项目目录不再携带业务数量
+    vulns: int = 0,  # noqa: ARG001
+    high_risk_vulns: int = 0,  # noqa: ARG001
 ) -> Any:
-    """一个项目。
-
-    `assets` / `vulns` / `high_risk_vulns` 是**核心算好给界面**的三个数
-    （`Project.asset_count` 等）—— 界面不自己按严重程度过滤，
-    所以假客户端也得照核心的口径给（`high_risk_vulns` 只含严重 + 高危）。
-    """
+    """一个项目目录条目（仅元数据，P5 起不再有业务数量字段）。"""
     return project_pb2.Project(
         id=pid, name=name, status=status,
         created_at="2026-09-18T12:00:00Z", updated_at="2026-09-18T12:00:00Z",
-        asset_count=assets, vuln_count=vulns, high_risk_vuln_count=high_risk_vulns,
     )
 
 
@@ -80,12 +85,25 @@ def _task(
     created: str = "",
     started: str = "",
     finished: str = "",
+    attempt_group_id: str = "",
+    attempt_no: int = 0,
+    previous_task_id: str = "",
+    trigger_kind: str = "",
+    spec_hash: str = "",
+    origin: dict | None = None,
+    config: str = "",
 ) -> Any:
-    return task_pb2.Task(
+    task = task_pb2.Task(
         id=tid, project_id=project_id, status=status, source=source, type=type_,
         tool=tool, target=target, progress=progress,
         created_at=created, started_at=started, finished_at=finished,
+        attempt_group_id=attempt_group_id, attempt_no=attempt_no,
+        previous_task_id=previous_task_id, trigger_kind=trigger_kind,
+        spec_hash=spec_hash, config=config,
     )
+    if origin:
+        task.origin.CopyFrom(task_pb2.TaskOrigin(**origin))
+    return task
 
 
 def _recent_iso(days_ago: int = 1) -> str:
@@ -167,6 +185,7 @@ class FakeClient:
         workflow_runs: tuple = (),
         ai_sessions: tuple = (),
         ai_messages: tuple = (),
+        ai_capability_context: Any | None = None,
         chat_events: tuple = (),
         reports: tuple = (),
         vuln_evidence: dict | None = None,
@@ -174,6 +193,8 @@ class FakeClient:
         stats: Any | None = None,
         fail: bool = False,
         audit_chain: str = "VALID",
+        task_authorization: Any | None = None,
+        authorization_baseline: Any | None = None,
     ) -> None:
         self._projects = list(projects)
         self._tasks = list(tasks)
@@ -189,6 +210,7 @@ class FakeClient:
         #: AI 对话账本（界面接入批）：会话 / 消息 / Chat 流事件
         self._ai_sessions = list(ai_sessions)
         self._ai_messages = list(ai_messages)
+        self._ai_capability_context = ai_capability_context
         self._chat_events = list(chat_events)
         #: 报告台账（2026-10-01 报告批次）：项目详情「报告」页签的数据源
         self._reports = list(reports)
@@ -202,11 +224,20 @@ class FakeClient:
         #: 的三个常量是 VALID / KEY_MISMATCH / TAMPERED）—— 用大小写混合的假值会把
         #: "界面上明晃晃写着 审计链VALID" 那类缺陷盖住（2026-09-22 E-4）。
         self._audit_chain = audit_chain
+        self._task_authorization = task_authorization
+        self._authorization_baseline = authorization_baseline
 
         self.endpoint = SimpleNamespace(address="127.0.0.1:1")
         self.project = SimpleNamespace(ListProjects=self._list_projects)
         self.task = SimpleNamespace(
             ListTasks=self._list_tasks,
+            ListTaskAttempts=self._list_task_attempts,
+            GetTask=self._get_task,
+            GetTaskLogs=self._get_task_logs,
+            ListTaskTransitions=self._list_task_transitions,
+            ListTaskResults=self._list_task_results,
+            GetTaskAuthorization=self._get_task_authorization,
+            GetAuthorizationBaseline=self._get_authorization_baseline,
             ListScanResults=self._list_findings,
             ListFindings=self._list_generic_findings,
         )
@@ -225,13 +256,12 @@ class FakeClient:
             VerifyReport=self._verify_report,
         )
         self.dashboard = SimpleNamespace(
-            GetGlobalStats=self._global_stats,
             GetProjectStats=self._project_stats,
-            GetDashboardTrend=self._dashboard_trend,
         )
         self.ai = SimpleNamespace(
             ListAISessions=self._list_ai_sessions,
             ListAIMessages=self._list_ai_messages,
+            GetAICapabilityContext=self._get_ai_capability_context,
             CreateAISession=self._create_ai_session,
             RenameAISession=self._rename_ai_session,
             DeleteAISession=self._delete_ai_session,
@@ -272,16 +302,27 @@ class FakeClient:
             page=common_pb2.PageResponse(total=len(self._ai_sessions)),
         )
 
-    def _list_ai_messages(self, req):  # noqa: ARG002
+    def _list_ai_messages(self, req):
+        total = len(self._ai_messages)
+        page = req.page if req.HasField("page") else None
+        limit = int(page.page_size) if page is not None and page.page_size > 0 else 100
+        offset = int(page.cursor) if page is not None and page.cursor else 0
+        rows = self._ai_messages[offset:offset + limit]
+        next_cursor = str(offset + len(rows)) if offset + len(rows) < total else ""
         return ai_pb2.ListAIMessagesResponse(
-            messages=self._ai_messages,
-            page=common_pb2.PageResponse(total=len(self._ai_messages)),
+            messages=rows,
+            page=common_pb2.PageResponse(next_cursor=next_cursor, total=total),
         )
+
+    def _get_ai_capability_context(self, req):
+        context = self._ai_capability_context or ai_pb2.AICapabilityContext(
+            session_id=req.session_id)
+        return ai_pb2.GetAICapabilityContextResponse(context=context)
 
     def _create_ai_session(self, req):
         created = ai_pb2.AISession(
             id="s-new", title=req.title or "未命名会话",
-            created_at=_NOW, updated_at=_NOW,
+            project_id=_scope_project_id(), created_at=_NOW, updated_at=_NOW,
         )
         return ai_pb2.CreateAISessionResponse(session=created)
 
@@ -321,9 +362,10 @@ class FakeClient:
         ⚠️ 空列表是**真实状态**（这个项目还没跑过工作流），不是"没接"——
         界面据此显示"还没跑过"，而不是"后台没有表"。
         """
+        scope_project = _scope_project_id()
         rows = [
             r for r in self._workflow_runs
-            if (not req.project_id or r.project_id == req.project_id)
+            if (not scope_project or r.project_id == scope_project)
             and (not req.status or r.status == req.status)
         ]
         return workflow_pb2.ListWorkflowRunsResponse(
@@ -331,13 +373,15 @@ class FakeClient:
         )
 
     # --- 报告（2026-10-01 报告批次）---
-    def _list_reports(self, req):
-        rows = [r for r in self._reports if r.project_id == req.project_id]
+    def _list_reports(self, req):  # noqa: ARG002
+        scope_project = _scope_project_id()
+        rows = [r for r in self._reports
+                if not scope_project or r.project_id == scope_project]
         return report_pb2.ListReportsResponse(reports=rows, total=len(rows))
 
     def _generate_report(self, req):
         rec = report_pb2.ReportRecord(
-            id="r-new", project_id=req.project_id, title=req.title,
+            id="r-new", project_id=_scope_project_id(), title=req.title,
             format=req.format, file_path=req.file_path,
             file_sha256="a" * 64, file_hmac="b" * 64, chain_seq=7,
             created_at=_NOW,
@@ -370,25 +414,88 @@ class FakeClient:
         筛选下推批次起，数据层把条件写进请求 —— 假客户端必须照做，
         否则测的是"假客户端不筛"而不是"数据层筛得对"。
         """
+        scope_project = _scope_project_id()
         rows = [
             t for t in self._tasks
-            if (not req.project_id or t.project_id == req.project_id)
-            and (not req.status or t.status == req.status)
+            if (not scope_project or t.project_id == scope_project)
+            and (
+                (req.statuses and t.status in req.statuses)
+                or (not req.statuses and (not req.status or t.status == req.status))
+            )
             and (not req.source or t.source == req.source)
             and (not req.type or t.type == req.type)
             and (not req.keyword.strip()
                  or any(self._like(field, req.keyword)
                         for field in (t.type, t.tool, t.target, t.id)))
         ]
+        page = req.page
+        if page.page_size <= 0:
+            return task_pb2.ListTasksResponse(tasks=rows, page=self._page(len(rows)))
+        offset = int(page.cursor or "0")
+        size = int(page.page_size)
+        shown = rows[offset:offset + size]
+        next_cursor = str(offset + size) if offset + size < len(rows) else ""
         return task_pb2.ListTasksResponse(
-            tasks=rows, page=self._page(len(rows))
+            tasks=shown,
+            page=common_pb2.PageResponse(total=len(rows), next_cursor=next_cursor),
         )
 
+    def _get_task(self, req):
+        task = next((t for t in self._tasks if t.id == req.id), None)
+        if task is None:
+            return task_pb2.GetTaskResponse(
+                status=common_pb2.Status(code="NOT_FOUND", message="任务不存在")
+            )
+        return task_pb2.GetTaskResponse(task=task)
+
+    def _get_task_logs(self, req):  # noqa: ARG002
+        return task_pb2.GetTaskLogsResponse()
+
+    def _list_task_transitions(self, req):  # noqa: ARG002
+        return task_pb2.ListTaskTransitionsResponse()
+
+    def _list_task_attempts(self, req):
+        group = req.attempt_group_id
+        if not group and req.task_id:
+            target = next((t for t in self._tasks if t.id == req.task_id), None)
+            if target is not None:
+                group = target.attempt_group_id or target.id
+        rows = [
+            t for t in self._tasks
+            if group and (t.attempt_group_id or t.id) == group
+        ]
+        rows.sort(key=lambda t: (int(t.attempt_no) if int(t.attempt_no) > 0 else 1))
+        return task_pb2.ListTaskAttemptsResponse(attempts=rows)
+
+    def _get_task_authorization(self, req):
+        if self._task_authorization is not None:
+            return self._task_authorization
+        task = next((t for t in self._tasks if t.id == req.id), None)
+        if task is None:
+            return task_pb2.GetTaskAuthorizationResponse(
+                status=common_pb2.Status(code="NOT_FOUND", message="任务不存在")
+            )
+        return task_pb2.GetTaskAuthorizationResponse(
+            authorization_state=task.authorization_state or "unrecorded",
+            authorization_reason=task.authorization_reason,
+            stop_state=getattr(task, "stop_state", ""),
+            stop_reason=getattr(task, "stop_reason", ""),
+        )
+
+    def _get_authorization_baseline(self, req):  # noqa: ARG002
+        if self._authorization_baseline is not None:
+            return self._authorization_baseline
+        return task_pb2.GetAuthorizationBaselineResponse()
+
+    def _list_task_results(self, req):  # noqa: ARG002
+        return task_pb2.ListTaskResultsResponse(page=common_pb2.PageResponse(total=0))
+
     def _list_assets(self, req):
-        # 与真后端同语义：project_id / state / keyword 都是服务端条件
+        # 与真后端同语义：项目来自作用域；state / keyword 是服务端条件
+        scope_project = _scope_project_id()
         rows = [
             a for a in self._assets
-            if (not req.project_id or a.project_id == req.project_id)
+            if (not scope_project or a.project_id == scope_project)
             and (not req.state or a.state == req.state)
             and (not req.keyword.strip()
                  or any(self._like(field, req.keyword)
@@ -405,9 +512,10 @@ class FakeClient:
         )
 
     def _list_vulns(self, req):
+        scope_project = _scope_project_id()
         rows = [
             v for v in self._vulns
-            if (not req.project_id or v.project_id == req.project_id)
+            if (not scope_project or v.project_id == scope_project)
             and (not req.severity or v.severity == req.severity)
             and (not req.status or v.status == req.status)
             and (not req.keyword.strip()
@@ -443,10 +551,11 @@ class FakeClient:
             changes=rows, page=self._page(len(rows))
         )
 
-    def _query_audit(self, req):
-        """审计查询桩：project_id 是服务端条件（与核心的 QueryRecords 同一语义）。"""
+    def _query_audit(self, req):  # noqa: ARG002
+        """审计查询桩：项目来自当前作用域（与核心 QueryRecords 同一语义）。"""
+        scope_project = _scope_project_id()
         rows = [r for r in self._audit
-                if not req.project_id or r.project_id == req.project_id]
+                if not scope_project or r.project_id == scope_project]
         return audit_pb2.QueryAuditLogResponse(
             records=rows, page=self._page(len(rows))
         )
@@ -465,18 +574,6 @@ class FakeClient:
             findings=rows, page=self._page(len(rows))
         )
 
-    def _dashboard_trend(self, req):  # noqa: ARG002
-        """态势趋势桩（GetDashboardTrend）：两天 —— 足够让"必须有 trend 块"
-        的断言成立，也足够界面画一条最短走势。"""
-        from app.infrastructure.rpc.gen.core.v1 import dashboard_pb2 as _dpb
-
-        return _dpb.GetDashboardTrendResponse(
-            days=[
-                _dpb.TrendDay(day="2026-10-25", assets=3, vulns=1, high_risk=1, tasks=4),
-                _dpb.TrendDay(day="2026-10-26", assets=5, vulns=2, high_risk=0, tasks=6),
-            ]
-        )
-
     def _recent_events(self, req):  # noqa: ARG002
         """最近活动桩（GetRecentEvents）。"""
         return event_pb2.GetRecentEventsResponse(
@@ -484,26 +581,31 @@ class FakeClient:
         )
 
     def _project_stats(self, req):  # noqa: ARG002
+        security = (
+            self._stats.security
+            if self._stats is not None and hasattr(self._stats, "security")
+            else dashboard_pb2.SecurityStats()
+        )
+        tasks = (
+            self._stats.tasks
+            if self._stats is not None and hasattr(self._stats, "tasks")
+            else dashboard_pb2.TaskStats(total=1)
+        )
         return dashboard_pb2.GetProjectStatsResponse(
-            tasks=dashboard_pb2.TaskStats(total=1),
+            security=security,
+            tasks=tasks,
             status=common_pb2.Status(),
         )
 
-    def _global_stats(self, req):  # noqa: ARG002
-        return self._stats
-
-
-def _stats(projects: int = 1, tasks: int = 1, high_risk: int = 0,
-           security: tuple[int, int, int, int] | None = None) -> Any:
-    """构造一份 `GetGlobalStats` 回复。
+def _stats(tasks: int = 1,
+           security: tuple[int, int, int, int] | None = None,
+           **_ignored: Any) -> Any:
+    """构造一份当前项目的 `GetProjectStats` 回复（P5：全局业务统计已移除）。
 
     `security` = (资产, 漏洞, 严重, 高危)；不给就是全 0（`SecurityStats` 的零值）。
     """
     assets, vulns, critics, high = security or (0, 0, 0, 0)
-    return dashboard_pb2.GetGlobalStatsResponse(
-        projects=dashboard_pb2.ProjectStats(
-            total=projects, active=projects, completed=0, high_risk=high_risk
-        ),
+    return dashboard_pb2.GetProjectStatsResponse(
         security=dashboard_pb2.SecurityStats(
             assets=assets, vulns=vulns, critics=critics, high=high
         ),
@@ -634,16 +736,13 @@ class TestProjectRows(unittest.TestCase):
         self.assertEqual(row["status"], "进行中")
         self.assertEqual(len(row["created"]), 16)
 
-    def test_asset_and_vuln_counts_are_real_numbers(self) -> None:
-        """「资产数 / 漏洞数」是核心算好的**真数字**。
+    def test_directory_metadata_has_no_business_counts(self) -> None:
+        """P2 平台项目目录只给元数据，不带资产/漏洞/风险统计。"""
 
-        ⚠️ 这里是 **0 而不是「—」**：名下没有资产就是"真的 0 条"。
-        「—」留给"查不到 / 还没做"—— 两者在界面上必须是不同的显示。
-        """
         by_id = {r["id"]: r for r in self.p.projects()}
-        self.assertEqual(by_id["p1"]["assets"], 3)
-        self.assertEqual(by_id["p1"]["vulns"], 2)
-        self.assertEqual(by_id["p2"]["assets"], 0, "没有资产 = 0 条，不是「—」")
+        self.assertEqual(by_id["p1"]["name"], "内网评估")
+        for key in ("assets", "vulns", "high_risk_vulns"):
+            self.assertNotIn(key, by_id["p1"])
 
     def test_filter_by_display_status(self) -> None:
         self.assertEqual(len(self.p.projects(status="已归档")), 1)
@@ -657,20 +756,11 @@ class TestProjectRows(unittest.TestCase):
         """
         self.assertEqual(self.p.projects(status="不存在的状态"), [])
 
-    def test_risk_filter_uses_core_counts(self) -> None:
-        """「高风险」= 名下有 ≥1 条严重/高危漏洞 —— 判据由核心给，界面只翻译。
+    def test_business_risk_filter_is_removed(self) -> None:
+        """平台项目目录协议不再接受业务风险筛选参数。"""
 
-        p1 有 2 条漏洞、其中 1 条是高风险的 → 高风险；
-        p2 有 5 条漏洞但**一条都不高危** → 常规（中危/低危不算高风险，
-        否则项目只要被扫过就几乎必然变红，筛选也就没用了）。
-        """
-        self.assertEqual([r["id"] for r in self.p.projects(risk="高风险")], ["p1"])
-        self.assertEqual([r["id"] for r in self.p.projects(risk="常规")], ["p2"])
-        self.assertEqual(len(self.p.projects(risk="全部风险")), 2)
-
-    def test_unknown_risk_filter_yields_nothing(self) -> None:
-        """认不得的风险名 → 空，而不是"忽略筛选返回全部"。"""
-        self.assertEqual(self.p.projects(risk="不存在的风险"), [])
+        with self.assertRaises(TypeError):
+            self.p.projects(risk="高风险")
 
     def test_keyword_matches_name_and_description(self) -> None:
         self.assertEqual(len(self.p.projects(keyword="内网")), 1)
@@ -678,18 +768,22 @@ class TestProjectRows(unittest.TestCase):
 
 
 class TestProjectStatsCard(unittest.TestCase):
-    """项目列表 / 首页的「高风险」卡 —— 真数字，不是「—」也不是写死的 0。"""
+    """平台项目目录仅汇总元数据状态，不按业务风险统计。"""
 
-    def test_high_risk_comes_from_core(self) -> None:
-        p = ApiProvider(FakeClient(stats=_stats(projects=4, high_risk=2)))
+    def test_metadata_status_summary(self) -> None:
+        p = ApiProvider(FakeClient(projects=(
+            _project("p1", "A", "active"),
+            _project("p2", "B", "completed"),
+            _project("p3", "C", "archived"),
+        )))
         cards = {c["label"]: c["value"] for c in p.project_stats()}
-        self.assertEqual(cards["高风险"], 2)
-
-    def test_zero_means_zero_not_missing(self) -> None:
-        """一个高风险项目都没有时显示 **0**（真的没有），而不是「—」（还没做）。"""
-        p = ApiProvider(FakeClient(stats=_stats(projects=1, high_risk=0)))
-        cards = {c["label"]: c["value"] for c in p.project_stats()}
-        self.assertEqual(cards["高风险"], 0)
+        self.assertEqual(cards, {
+            "项目总数": 3,
+            "进行中": 1,
+            "已完成": 1,
+            "已归档": 1,
+        })
+        self.assertNotIn("高风险", cards)
 
 
 class TestTaskRows(unittest.TestCase):
@@ -718,7 +812,8 @@ class TestTaskRows(unittest.TestCase):
 
     def test_project_id_becomes_name(self) -> None:
         """列表那一列是「所属项目」，显示名字而不是 id。"""
-        self.assertEqual(self.p.tasks()[0]["project"], "内网评估")
+        with scoped_project("p1", "内网评估"):
+            self.assertEqual(self.p.tasks()[0]["project"], "内网评估")
 
     def test_title_is_type_plus_target(self) -> None:
         """后台 `tasks` 表没有名称字段，标题按「类型 · 目标」拼。"""
@@ -739,17 +834,274 @@ class TestTaskRows(unittest.TestCase):
         rows = ApiProvider(fake).tasks(status="等待中")
         self.assertEqual([r["id"] for r in rows], ["t1", "t2"])
 
-    def test_filter_by_source_and_project(self) -> None:
+    def test_server_page_sends_multi_status_and_honors_total(self) -> None:
+        fake = FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(
+                _task("t1", status="pending"),
+                _task("t2", status="queued"),
+                _task("t3", status="running"),
+            ),
+        )
+        payload = ApiProvider(fake).tasks_page(
+            status="等待中", page=1, page_size=1
+        )
+        self.assertEqual(payload["total"], 2)
+        self.assertEqual([row["id"] for row in payload["items"]], ["t1"])
+
+    def test_detail_splits_overview_and_parses_structured_error_result(self) -> None:
+        tk = _task("t1", status="failed")
+        tk.error = '{"code":"failed","message":"连接失败","details":"timeout"}'
+        tk.result_json = '{"status_code":502,"method":"POST","body":"bad gateway"}'
+        provider = ApiProvider(FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(tk,),
+        ))
+        detail = provider.task_detail("t1")
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail["error"]["code"], "failed")
+        self.assertEqual(detail["error"]["detail"], "timeout")
+        self.assertEqual(detail["result_json"], tk.result_json)
+        self.assertFalse(detail["output_loaded"])
+        self.assertEqual(detail["output"], [])
+
+    def test_detail_still_opens_when_running_core_lacks_timeline_rpc(self) -> None:
+        fake = FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(_task("t1", status="succeeded"),),
+        )
+
+        def missing_timeline(_req):
+            raise CoreUnavailable("UNIMPLEMENTED: ListTaskTransitions")
+
+        fake.task.ListTaskTransitions = missing_timeline
+        detail = ApiProvider(fake).task_detail("t1")
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail["task"]["id"], "t1")
+        self.assertTrue(detail["timeline_unavailable"])
+        self.assertEqual(detail["transitions"], [])
+
+    def test_list_rows_carry_attempt_metadata(self) -> None:
+        provider = ApiProvider(FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(
+                _task(
+                    "t2", attempt_group_id="g1", attempt_no=2,
+                    previous_task_id="t1", trigger_kind="auto_retry",
+                    spec_hash="a" * 64,
+                ),
+            ),
+        ))
+        row = provider.tasks_page(page_size=20)["items"][0]
+        self.assertEqual(row["attempt_group_id"], "g1")
+        self.assertEqual(row["attempt_no"], 2)
+        self.assertEqual(row["previous_task_id"], "t1")
+        self.assertEqual(row["trigger_kind"], "auto_retry")
+        self.assertEqual(row["trigger_label"], "自动重试")
+        self.assertEqual(row["spec_hash"], "a" * 64)
+
+    def test_detail_exposes_origin_attempts_and_redacts_secrets(self) -> None:
+        origin = {
+            "channel": "workflow",
+            "root_ref": "run-1",
+            "parent_ref": "n2",
+            "item_ref": "step-1",
+            "label": "工作流节点 n2",
+            "created_at": "2026-12-16T00:00:00Z",
+        }
+        first = _task(
+            "t1", status="failed", attempt_group_id="g1", attempt_no=1,
+            trigger_kind="initial", spec_hash="a" * 64, origin=origin,
+            config='{"method":"POST","headers":{"Authorization":"Bearer super-secret",'
+                   '"Cookie":"sid=topsecret"},"body":"hello","api_key":"k-123"}',
+        )
+        first.error = ('{"code":"failed","message":"Authorization: Bearer super-secret",'
+                       '"details":"token=leak-me"}')
+        second = _task(
+            "t2", status="succeeded", attempt_group_id="g1", attempt_no=2,
+            previous_task_id="t1", trigger_kind="manual_retry",
+            spec_hash="b" * 64, origin=origin,
+            config='{"method":"GET","headers":{"X-Token":"secret"},"body":""}',
+        )
+        detail = ApiProvider(FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(first, second),
+        )).task_detail("t2")
+        self.assertIsNotNone(detail)
+        assert detail is not None
+        self.assertEqual(detail["task"]["attempt_no"], 2)
+        self.assertEqual(detail["task"]["attempt_group_id"], "g1")
+        self.assertEqual(detail["task"]["trigger_label"], "人工重试")
+        self.assertEqual(detail["task"]["target"], second.target)
+        self.assertEqual(detail["task"]["ports"], list(second.ports))
+        self.assertEqual(detail["origin"]["channel_label"], "Workflow")
+        self.assertEqual(detail["origin"]["item_ref"], "step-1")
+        self.assertEqual([a["attempt_no"] for a in detail["attempts"]], [1, 2])
+
+        summary_map = {item["key"]: item["value"]
+                       for item in detail["spec_summary"]}
+        self.assertNotIn("super-secret", detail["spec_summary_text"])
+        self.assertNotIn("sid=topsecret", detail["spec_summary_text"])
+        self.assertNotIn("secret", summary_map["headers"])
+        self.assertIn("已脱敏", detail["spec_summary_text"])
+        self.assertEqual(summary_map["method"], "GET")
+
+        first_detail = ApiProvider(FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(first, second),
+        )).task_detail("t1")
+        assert first_detail is not None
+        self.assertNotIn("super-secret", first_detail["error"]["message"])
+        self.assertNotIn("leak-me", first_detail["error"]["detail"])
+
+    def test_historical_task_detail_has_unknown_origin(self) -> None:
+        detail = ApiProvider(FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(_task("old"),),
+        )).task_detail("old")
+        assert detail is not None
+        self.assertIsNone(detail["origin"])
+        self.assertEqual(detail["task"]["spec_hash"], "")
+        self.assertEqual(detail["task"]["attempt_no"], 1)
+        self.assertEqual(detail["attempts"][0]["trigger_label"], "历史尝试")
+
+    def test_filter_by_source_and_scope(self) -> None:
         self.assertEqual(len(self.p.tasks(source="AI 助手")), 2)
         self.assertEqual(len(self.p.tasks(source="全部来源")), 3)
-        self.assertEqual(len(self.p.tasks(project="内网评估")), 3)
-        self.assertEqual(self.p.tasks(project="压根不存在的项目"), [])
+        # P5：项目不再是请求筛选参数，只由当前窗口作用域决定。
+        with scoped_project("p1", "内网评估"):
+            self.assertEqual(len(self.p.tasks()), 3)
 
     def test_keyword_covers_id_and_tool(self) -> None:
         """搜索框写的是「搜索任务名称、编号、执行器」。"""
         self.assertEqual(len(self.p.tasks(keyword="t2")), 1)
         self.assertEqual(len(self.p.tasks(keyword="nmap")), 3)
 
+
+class TestTaskAuthorizationViews(unittest.TestCase):
+    def test_authorization_detail_maps_decision_approval_and_redacts_scope(self) -> None:
+        task = _task("t1", status="pending")
+        task.authorization_state = "approval_required"
+        task.authorization_reason = "等待人工审批"
+        task.authorization_decision_id = "d1"
+        task.approval_request_id = "a1"
+        task.stop_state = "stop_requested"
+        auth_resp = task_pb2.GetTaskAuthorizationResponse(
+            authorization_state="approval_required",
+            authorization_reason="等待人工审批",
+            decision=task_pb2.AuthorizationDecision(
+                id="d1", baseline_id="b1", baseline_version=2, task_id="t1",
+                attempt_group_id="g1", attempt_no=1, action="initial",
+                tool_id="内置 vulnscan", risk_level="high", target="example.com",
+                ports=[443], spec_hash="c" * 64, decision="approval_required",
+                reason_code="risk_approval_required",
+                reason_message="工具风险等级 high 需要人工审批",
+                expires_at="2026-12-18T00:00:00Z",
+            ),
+            approval=task_pb2.ApprovalRequest(
+                id="a1", decision_id="d1", task_id="t1", attempt_group_id="g1",
+                attempt_no=1, spec_hash="c" * 64,
+                scope_snapshot='{"target":"example.com","Authorization":"Bearer super-secret"}',
+                status="pending", requested_by="user",
+                requested_at="2026-12-17T00:00:00Z",
+                expires_at="2026-12-18T00:00:00Z",
+            ),
+            baseline=task_pb2.AuthorizationBaseline(
+                id="b1", project_id="p1", version=2, status="active",
+                allowed_targets=["example.com"], allowed_ports="443",
+                allowed_actions=["initial", "start"], approval_required_risks=["high"],
+            ),
+            current_baseline=task_pb2.AuthorizationBaseline(
+                id="b1", project_id="p1", version=2, status="active",
+                allowed_targets=["example.com"], allowed_ports="443",
+                allowed_actions=["initial", "start"], approval_required_risks=["high"],
+            ),
+            stop_state="stop_requested",
+            stop_requested_at="2026-12-17T00:01:00Z",
+        )
+        fake = FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(task,),
+            task_authorization=auth_resp,
+        )
+        detail = ApiProvider(fake).task_detail("t1")
+        assert detail is not None
+        auth = detail["authorization"]
+        self.assertTrue(auth["supported"])
+        self.assertEqual(auth["state_label"], "待审批")
+        self.assertEqual(auth["decision"]["action_label"], "首次提交")
+        self.assertEqual(auth["decision"]["decision_label"], "需要审批")
+        self.assertEqual(auth["approval"]["status_label"], "待审批")
+        self.assertEqual(auth["approval"]["requested_by"], "人工操作")
+        self.assertNotIn("super-secret", auth["approval"]["scope_text"])
+        self.assertNotIn("super-secret", auth["approval"]["scope_text"])
+        self.assertIn("••••", auth["approval"]["scope_text"])
+        self.assertEqual(auth["baseline"]["version"], 2)
+        self.assertEqual(auth["stop_label"], "已请求停止，待确认")
+        self.assertEqual(detail["task"]["auth_label"], "待审批")
+
+    def test_old_core_missing_auth_rpc_is_explicitly_unsupported_not_allowed(self) -> None:
+        fake = FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            tasks=(_task("t1"),),
+        )
+        delattr(fake.task, "GetTaskAuthorization")
+        delattr(fake.task, "GetAuthorizationBaseline")
+        detail = ApiProvider(fake).task_detail("t1")
+        assert detail is not None
+        auth = detail["authorization"]
+        self.assertFalse(auth["supported"])
+        self.assertEqual(auth["state_label"], "未记录授权依据")
+        self.assertIn("不支持授权与审批能力", auth["reason"])
+        self.assertNotEqual(detail["task"]["auth_label"], "已授权")
+        baseline = ApiProvider(fake).authorization_baseline()
+        assert baseline is not None
+        self.assertFalse(baseline["supported"])
+
+    def test_authorization_baseline_reads_active_and_history(self) -> None:
+        resp = task_pb2.GetAuthorizationBaselineResponse(
+            active=task_pb2.AuthorizationBaseline(
+                id="b2", project_id="p1", version=2, status="active",
+                allowed_targets=["example.com"], allowed_ports="443",
+                budget_json='{"max_tasks":5}',
+            ),
+            history=[
+                task_pb2.AuthorizationBaseline(
+                    id="b2", project_id="p1", version=2, status="active",
+                    allowed_targets=["example.com"],
+                ),
+                task_pb2.AuthorizationBaseline(
+                    id="b1", project_id="p1", version=1, status="superseded",
+                    allowed_targets=["example.com"],
+                ),
+            ],
+        )
+        data = ApiProvider(FakeClient(authorization_baseline=resp)).authorization_baseline()
+        assert data is not None
+        self.assertTrue(data["supported"])
+        self.assertEqual(data["active"]["version"], 2)
+        self.assertEqual(data["history"][1]["status_label"], "已被替代")
+
+    def test_task_authorization_row_truncates_sensitive_reason(self) -> None:
+        task = _task("t1")
+        task.authorization_state = "denied"
+        task.authorization_reason = "Authorization: Bearer super-secret"
+        row = ApiProvider(FakeClient(
+            projects=(_project("p1", "内网评估"),), tasks=(task,),
+        )).tasks_page(page_size=20)["items"][0]
+        self.assertEqual(row["auth_label"], "已阻断")
+        self.assertEqual(row["auth_short_label"], "已阻断")
+        self.assertIn("已脱敏", row["auth_reason"])
+        self.assertNotIn("super-secret", row["authorization"]["reason"])
+        self.assertIn("已脱敏", row["authorization"]["reason"])
+
+    def test_task_stats_labels_distinguish_execution_attempts(self) -> None:
+        cards = ApiProvider(FakeClient(stats=_stats(tasks=3))).task_stats()
+        labels = [item["label"] for item in cards]
+        self.assertEqual(
+            labels,
+            ["执行尝试", "运行中尝试", "等待中尝试", "已完成尝试", "失败尝试"],
+        )
 
 class TestReconTaskRows(unittest.TestCase):
     """探测任务列表（recon_tasks）：与任务中心同源，探测类型按能力叫。"""
@@ -800,8 +1152,8 @@ class TestReconTaskRows(unittest.TestCase):
         self.assertEqual(len(self.p.recon_tasks(status="全部状态")), 4)
         self.assertEqual(len(self.p.recon_tasks(type="子域名枚举")), 2)
         self.assertEqual(len(self.p.recon_tasks(type="全部类型")), 4)
-        self.assertEqual(len(self.p.recon_tasks(project="外网评估")), 0)
-        self.assertEqual(self.p.recon_tasks(project="压根不存在的项目"), [])
+        with scoped_project("p1", "内网评估"):
+            self.assertEqual(len(self.p.recon_tasks()), 4)
 
     def test_row_shape_has_page_columns(self) -> None:
         rows = self.p.recon_tasks()
@@ -874,8 +1226,9 @@ class TestAssetRows(unittest.TestCase):
         ))
 
     def test_row_shape(self) -> None:
-        rows = self.p.assets()
-        self.assertEqual(len(rows), 3)
+        with scoped_project("p1", "内网评估"):
+            rows = self.p.assets()
+        self.assertEqual(len(rows), 2)
         row = rows[0]
         self.assertEqual(row["name"], "10.1.2.3:443")
         self.assertEqual(row["ip"], "10.1.2.3")
@@ -918,9 +1271,11 @@ class TestAssetRows(unittest.TestCase):
         self.assertEqual(self.p.assets(risk="高"), [])
         self.assertEqual(len(self.p.assets(risk="全部风险")), 3)
 
-    def test_filter_by_project_name(self) -> None:
-        self.assertEqual(len(self.p.assets(project="内网评估")), 2)
-        self.assertEqual(self.p.assets(project="压根不存在的项目"), [])
+    def test_filter_by_project_scope(self) -> None:
+        with scoped_project("p1", "内网评估"):
+            self.assertEqual(len(self.p.assets()), 2)
+        with scoped_project("p2", "外网评估"):
+            self.assertEqual(len(self.p.assets()), 1)
 
     def test_keyword_matches_host_and_name(self) -> None:
         self.assertEqual([r["id"] for r in self.p.assets(keyword="10.1.2.4")], ["a2"])
@@ -938,7 +1293,8 @@ class TestAssetRows(unittest.TestCase):
 
     def test_project_detail_assets_block_is_real(self) -> None:
         """项目详情的「资产」页签第一次有真数据，并标记 assets_ready。"""
-        detail = self.p.project_detail("p1")
+        with scoped_project("p1", "内网评估"):
+            detail = self.p.project_detail("p1")
         self.assertIsNotNone(detail)
         self.assertTrue(detail["assets_ready"])
         self.assertEqual(detail["assets_total"], 2)
@@ -965,7 +1321,8 @@ class TestAssetRows(unittest.TestCase):
             projects=(_project("p1", "内网评估"),),
             vulns=(_v("v1", "p1"), _v("v9", "p2", severity="low")),
         )
-        detail = ApiProvider(fake).project_detail("p1")
+        with scoped_project("p1", "内网评估"):
+            detail = ApiProvider(fake).project_detail("p1")
         self.assertIsNotNone(detail)
         self.assertTrue(detail["vulns_ready"])
         # 别的项目的漏洞不许混进来（服务端按 project_id 下推）
@@ -999,7 +1356,8 @@ class TestProjectAuditRecords(unittest.TestCase):
         ))
 
     def test_project_detail_audit_block_is_real(self) -> None:
-        detail = self.p.project_detail("p1")
+        with scoped_project("p1", "内网评估"):
+            detail = self.p.project_detail("p1")
         self.assertIsNotNone(detail)
         self.assertTrue(detail["audit_ready"])
         # 别的项目的记录不混进来（p2 那条不算）
@@ -1085,8 +1443,8 @@ class TestVulnRows(unittest.TestCase):
         self.assertEqual(len(self.p.vulns(keyword="CVE-2026-0001")), 1)
         self.assertEqual(len(self.p.vulns(type="弱口令")), 1)
         self.assertEqual(len(self.p.vulns(type="全部类型")), 2)
-        # 选了一个不存在的项目名：如实返回空
-        self.assertEqual(self.p.vulns(project="不存在的项目"), [])
+        with scoped_project("p1", "漏洞项目"):
+            self.assertEqual(len(self.p.vulns()), 2)
 
     def test_stats_counts(self) -> None:
         stats = {s["label"]: s["value"] for s in self.p.vuln_stats()}
@@ -1100,7 +1458,9 @@ class TestAssetChanges(unittest.TestCase):
     """资产变化流水（变化记录批次起为真数据）：翻译、筛选、来源任务。"""
 
     def setUp(self) -> None:
-        self.task = task_pb2.Task(id="t1", type="port_scan", target="10.1.2.3")
+        self.task = task_pb2.Task(
+            id="t1", type="port_scan", target="10.1.2.3", project_id="p1",
+        )
         self.changes = (
             asset_pb2.AssetChange(
                 id="c1", asset_id="a1", asset_name="10.1.2.3:80", project_id="p1",
@@ -1143,7 +1503,9 @@ class TestReconResults(unittest.TestCase):
     """发现结果（结果入库批次起为真数据）：翻译、入库状态、诚实边界。"""
 
     def setUp(self) -> None:
-        self.task = task_pb2.Task(id="t1", type="port_scan", target="10.1.2.3")
+        self.task = task_pb2.Task(
+            id="t1", type="port_scan", target="10.1.2.3", project_id="p1",
+        )
         self.findings = (
             task_pb2.ScanResult(
                 id="f1", task_id="t1", project_id="p1", host="10.1.2.3", port=80,
@@ -1276,8 +1638,9 @@ class TestServerSidePushdown(unittest.TestCase):
         self.p = ApiProvider(self.c)
 
     def test_task_status_filter_splits_into_code_requests(self) -> None:
-        rows = self.p.tasks(status="等待中", type="端口扫描",
-                            source="AI 助手", project="内网评估")
+        with scoped_project("p1", "内网评估"):
+            rows = self.p.tasks(status="等待中", type="端口扫描",
+                                source="AI 助手")
         self.assertEqual(len(rows), 2)
         statuses = {req.status for req in self.c.task_requests}
         self.assertEqual(statuses, {"pending", "queued"},
@@ -1285,7 +1648,8 @@ class TestServerSidePushdown(unittest.TestCase):
         for req in self.c.task_requests:
             self.assertEqual(req.type, "port_scan")
             self.assertEqual(req.source, "ai")
-            self.assertEqual(req.project_id, "p1")
+            self.assertFalse(hasattr(req, "project_id"),
+                             "P5：任务请求不再携带 project_id 选择器")
 
     def test_task_keyword_stays_local(self) -> None:
         """关键词两边口径不同（界面搜中文任务名），不许下推 —— 请求里必须为空。"""
@@ -1361,7 +1725,9 @@ class TestFindingAssetLink(unittest.TestCase):
     """发现结果 ↔ 资产关联：已入库的结果要能指到台账里的那条资产。"""
 
     def setUp(self) -> None:
-        self.task = task_pb2.Task(id="t1", type="port_scan", target="10.1.2.3")
+        self.task = task_pb2.Task(
+            id="t1", type="port_scan", target="10.1.2.3", project_id="p1",
+        )
         self.p = ApiProvider(FakeClient(
             projects=(_project("p1", "内网评估"),),
             tasks=(self.task,),
@@ -1428,7 +1794,9 @@ class TestAssetDetail(unittest.TestCase):
     """资产详情（关联批次起为真数据）：概览 / 端口 / 关联漏洞 / 变化记录。"""
 
     def setUp(self) -> None:
-        self.task = task_pb2.Task(id="t1", type="port_scan", target="10.1.2.3")
+        self.task = task_pb2.Task(
+            id="t1", type="port_scan", target="10.1.2.3", project_id="p1",
+        )
         self.p = ApiProvider(FakeClient(
             projects=(_project("p1", "内网评估"),),
             tasks=(self.task,),
@@ -1471,7 +1839,8 @@ class TestAssetDetail(unittest.TestCase):
         ))
 
     def test_port_asset_detail(self) -> None:
-        detail = self.p.asset_detail("a1")
+        with scoped_project("p1", "内网评估"):
+            detail = self.p.asset_detail("a1")
         self.assertIsNotNone(detail)
         a = detail["asset"]
         self.assertEqual(a["name"], "10.1.2.3:80")
@@ -1533,7 +1902,8 @@ class TestVulnDetail(unittest.TestCase):
         ))
 
     def test_detail_shape_and_translations(self) -> None:
-        detail = self.p.vuln_detail("v1")
+        with scoped_project("p1", "内网评估"):
+            detail = self.p.vuln_detail("v1")
         self.assertIsNotNone(detail)
         v = detail["vuln"]
         self.assertEqual(v["name"], "弱口令")
@@ -1615,7 +1985,10 @@ class TestCoverage(unittest.TestCase):
     """"覆盖 + 兜底"这个结构本身要成立：没接的仍然说"没做"。"""
 
     def setUp(self) -> None:
-        self.p = ApiProvider(FakeClient(stats=_stats()))
+        self.p = ApiProvider(FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            stats=_stats(),
+        ))
 
     def test_unimplemented_still_empty(self) -> None:
         # 通知的表还没建，必须仍然返回空 ——
@@ -1655,18 +2028,14 @@ class TestCoverage(unittest.TestCase):
         （安全数据 / 趋势…）都得来改这里，而改的人多半直接把数字改掉、
         不去想"这块到底有没有来源"。改成"该有的必须在、没来源的必须不在"。
         """
-        data = self.p.dashboard()
+        with scoped_project("p1", "内网评估"):
+            data = self.p.dashboard()
         backed = sorted(data["overview"])
         # 有来源的三块必须在（「安全数据」于 2026-09-21 P0-A 批次接真）
         for key in ("projects", "security", "tasks"):
             self.assertIn(key, backed)
-        # ★ 2026-10-26 起趋势有来源（0033 每日快照）：trend 块必须在
-        #（不在 = 数据层断供，页面会退回占位卡）。`backed` 只看 overview 的键，
-        # trend/risk 在顶层 —— 顶层在这里一并钉。
-        self.assertIn("trend", data)
-        self.assertEqual(data["trend"]["days_count"], 2)
-        self.assertEqual([s["name"] for s in data["trend"]["series"]],
-                         ["资产", "漏洞", "任务"])
+        # P2 removes cross-project trends from the normal workspace path.
+        self.assertNotIn("trend", data)
         self.assertTrue(data["runtime"]["healthy"])
         # 最近活动（GetRecentEvents 批次起为真数据）
         self.assertEqual(data["recent_activities"], [])
@@ -1680,8 +2049,15 @@ class TestCoverage(unittest.TestCase):
         这条钉住"字段名 → 标签"的映射：错一个（比如严重与高危对调）在界面上
         看起来仍然"有四个数"，只是数不对。
         """
-        p = ApiProvider(FakeClient(stats=_stats(security=(12, 5, 1, 3))))
-        cards = {c["label"]: c["value"] for c in p.dashboard()["overview"]["security"]}
+        p = ApiProvider(FakeClient(
+            projects=(_project("p1", "内网评估"),),
+            stats=_stats(security=(12, 5, 1, 3)),
+        ))
+        with scoped_project("p1", "内网评估"):
+            cards = {
+                c["label"]: c["value"]
+                for c in p.dashboard()["overview"]["security"]
+            }
         self.assertEqual(cards, {"资产总数": 12, "漏洞总数": 5, "严重": 1, "高危": 3})
 
 
@@ -1913,9 +2289,9 @@ _OLD = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
 
 
 def _ai_session(sid: str, *, title: str = "", updated: str = _NOW,
-                tokens: int = 0, model: str = "") -> Any:
+                tokens: int = 0, model: str = "", project_id: str = "") -> Any:
     return ai_pb2.AISession(
-        id=sid, title=title, model=model, token_used=tokens,
+        id=sid, title=title, model=model, token_used=tokens, project_id=project_id,
         created_at=updated, updated_at=updated,
     )
 
@@ -1933,7 +2309,7 @@ class TestAIChatSessions(unittest.TestCase):
     def test_sessions_map_fields_and_day_group(self) -> None:
         """会话列表：核心字段照搬；时间分组按 updated_at 现算（今天/更早）。"""
         p = ApiProvider(FakeClient(ai_sessions=(
-            _ai_session("s1", title="真对话", tokens=35),
+            _ai_session("s1", title="真对话", tokens=35, project_id="p1"),
             _ai_session("s2", updated=_OLD),  # 无标题 → 未命名会话
         )))
         rows = p.chat_sessions()
@@ -1942,6 +2318,7 @@ class TestAIChatSessions(unittest.TestCase):
         self.assertEqual(first["id"], "s1")
         self.assertEqual(first["title"], "真对话")
         self.assertEqual(first["tokens"], 35)
+        self.assertEqual(first["project_id"], "p1")
         self.assertEqual(first["group"], "今天")
         self.assertEqual(rows[1]["title"], "未命名会话")
         self.assertEqual(rows[1]["group"], "更早")
@@ -1953,6 +2330,42 @@ class TestAIChatSessions(unittest.TestCase):
         self.assertEqual(p.chat_session("s1")["title"], "真对话")
         self.assertIsNone(p.chat_session("s-none"))
         self.assertIsNone(p.chat_session(""))
+
+    def test_capability_context_maps_real_permissions(self) -> None:
+        context = ai_pb2.AICapabilityContext(
+            session_id="s1", project_id="p1", project_name="内网评估",
+            project_status="archived", project_found=True,
+            project_archived=True, ai_available=False, ai_state="stopped",
+            capabilities=[
+                ai_pb2.AICapability(
+                    capability_id="project.data.read", tool_name="project_data_read",
+                    display_name="读取项目数据", kind="read", requires_project=True,
+                ),
+                ai_pb2.AICapability(
+                    capability_id="knowledge.search", tool_name="knowledge_search",
+                    display_name="检索知识库", kind="read",
+                ),
+            ],
+            agent_total=3, agent_direct_runnable=1,
+            agent_requires_confirmation=1, agent_unavailable=1,
+            notes=["项目已归档：只开放只读能力"],
+        )
+        row = ApiProvider(FakeClient(ai_capability_context=context)) \
+            .chat_capability_context("s1")
+        self.assertEqual(row["project_name"], "内网评估")
+        self.assertEqual(row["project_status"], "已归档")
+        self.assertTrue(row["project_archived"])
+        self.assertFalse(row["ai_available"])
+        self.assertEqual(
+            [cap["capability_id"] for cap in row["capabilities"]],
+            ["project.data.read", "knowledge.search"],
+        )
+        self.assertEqual(
+            (row["agent_total"], row["agent_direct_runnable"],
+             row["agent_requires_confirmation"], row["agent_unavailable"]),
+            (3, 1, 1, 1),
+        )
+        self.assertEqual(row["notes"], ["项目已归档：只开放只读能力"])
 
 
 class TestAIChatMessages(unittest.TestCase):
@@ -1982,6 +2395,33 @@ class TestAIChatMessages(unittest.TestCase):
         )))
         self.assertEqual(p.chat_messages("s1")[0]["tool_calls"], [])
 
+    def test_legacy_huge_tool_summary_is_capped_for_display(self) -> None:
+        """旧会话落库的大工具摘要不能原样进界面 / 导出，否则重开会话会卡。"""
+        huge = "x" * 50000
+        tool_calls = json.dumps([
+            {"id": "c1", "name": "portscan", "arguments": huge,
+             "task_id": "t-1", "status": "已完成", "summary": huge},
+        ])
+        p = ApiProvider(FakeClient(ai_messages=(
+            _ai_message("assistant", "扫完了。", tool_calls=tool_calls),
+        )))
+        call = p.chat_messages("s1")[0]["tool_calls"][0]
+        self.assertEqual(call["task_id"], "t-1")
+        self.assertLess(len(call["summary"]), 2100)
+        self.assertLess(len(call["arguments"]), 2100)
+        self.assertIn("已截断", call["summary"])
+        self.assertIn("任务中心", call["summary"])
+
+    def test_long_conversation_loads_latest_page(self) -> None:
+        """超过一页时重开会话应看到最近消息，而不是最早 200 条。"""
+        messages = tuple(
+            _ai_message("user", f"m{i}") for i in range(250))
+        p = ApiProvider(FakeClient(ai_messages=messages))
+        rows = p.chat_messages("s1")
+        self.assertEqual(len(rows), 200)
+        self.assertEqual(rows[0]["text"], "m50")
+        self.assertEqual(rows[-1]["text"], "m249")
+
 
 class TestAIChatSend(unittest.TestCase):
     def _send(self, client: FakeClient) -> tuple[list, list, dict]:
@@ -2000,7 +2440,8 @@ class TestAIChatSend(unittest.TestCase):
                 id="c1", name="portscan", arguments="{}")),
             ai_pb2.ChatEvent(message_id="m2", tool_result=ai_pb2.ChatToolCall(
                 id="c1", name="portscan", task_id="t-1", status="已完成",
-                summary="开放 80/443")),
+                summary="开放 80/443", capability_id="workflow.draft.create",
+                data_json='{"workflow_id": "wf-1", "status": "draft"}')),
             ai_pb2.ChatEvent(message_id="m2", done=ai_pb2.ChatDone(
                 finish_reason="stop", prompt_tokens=232,
                 completion_tokens=35, estimated=False)),
@@ -2012,6 +2453,8 @@ class TestAIChatSend(unittest.TestCase):
         self.assertEqual((outcome["prompt_tokens"], outcome["completion_tokens"]), (232, 35))
         self.assertFalse(outcome["estimated"])
         self.assertEqual(outcome["tool_calls"][0]["task_id"], "t-1")
+        self.assertEqual(notes[1]["capability_id"], "workflow.draft.create")
+        self.assertEqual(notes[1]["data"]["workflow_id"], "wf-1")
 
     def test_send_error_event_returns_error_dict(self) -> None:
         """业务失败走带"想做什么"的错误事件，不抛异常 —— 界面照单全显。"""
@@ -2069,11 +2512,28 @@ class TestAIChatSend(unittest.TestCase):
 class TestAIChatWritePaths(unittest.TestCase):
     def test_create_rename_delete_roundtrip(self) -> None:
         p = ApiProvider(FakeClient())
-        created = p.chat_create_session("第一场真对话")
+        with scoped_project("p1", "内网评估"):
+            created = p.chat_create_session("第一场真对话")
         self.assertEqual(created["id"], "s-new")
         self.assertEqual(created["title"], "第一场真对话")
+        self.assertEqual(created["project_id"], "p1")
         self.assertEqual(p.chat_rename_session("s1", "新名")["title"], "新名")
         self.assertEqual(p.chat_delete_session("s1")["deleted_messages"], 3)
+
+    def test_chat_service_does_not_select_project_in_request(self) -> None:
+        """P5：服务层不再向请求里塞 project_id —— 项目只由核心作用域决定。"""
+        class _Provider:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, str]] = []
+
+            def chat_create_session(self, title: str = "") -> dict[str, Any]:
+                self.calls.append((title, ""))
+                return {"id": "s1", "title": title, "project_id": "p-current"}
+
+        provider = _Provider()
+        with scoped_project("p-current", "当前项目"):
+            ChatService(provider).create_session("新对话")
+        self.assertEqual(provider.calls, [("新对话", "")])
 
 
 class TestReports(unittest.TestCase):
@@ -2084,22 +2544,24 @@ class TestReports(unittest.TestCase):
     """
 
     @staticmethod
-    def _record(rid: str = "r1", fmt: str = "pdf") -> Any:
+    def _record(rid: str = "r1", fmt: str = "pdf", origin: str = "ui") -> Any:
         return report_pb2.ReportRecord(
             id=rid, project_id="p1", title="渗透测试报告", format=fmt,
             file_path="/tmp/报告.pdf", file_sha256="a" * 64, file_hmac="b" * 64,
-            chain_seq=42, created_at="2026-10-01T02:00:00Z",
+            chain_seq=42, created_at="2026-10-01T02:00:00Z", origin=origin,
         )
 
-    def test_reports_are_scoped_to_project(self) -> None:
+    def test_reports_are_scoped_to_current_project(self) -> None:
         client = FakeClient(reports=(self._record(),))
         p = ApiProvider(client)
-        self.assertEqual(len(p.reports("p1")), 1)
-        self.assertEqual(p.reports("p2"), [])
+        with scoped_project("p1", "内网评估"):
+            self.assertEqual(len(p.reports()), 1)
+        with scoped_project("p2", "外网评估"):
+            self.assertEqual(p.reports(), [])
 
     def test_report_view_translates_format_and_time(self) -> None:
         p = ApiProvider(FakeClient(reports=(self._record(),)))
-        row = p.reports("p1")[0]
+        row = p.reports()[0]
         self.assertEqual(row["format"], "PDF")           # 代号 → 显示名
         self.assertEqual(row["format_code"], "pdf")      # 代号原样留着（写路径要用）
         self.assertEqual(row["chain_seq"], 42)
@@ -2107,11 +2569,19 @@ class TestReports(unittest.TestCase):
         # 台账里不存校验结论 → 列表里如实是「尚未校验」，不是"通过"
         self.assertEqual(row["verify_status"], "")
         self.assertEqual(row["verify_text"], "尚未校验")
+        self.assertEqual(row["origin"], "ui")
+        self.assertEqual(row["origin_text"], "界面导出")
+
+    def test_ai_origin_is_visible_and_not_guessed(self) -> None:
+        p = ApiProvider(FakeClient(reports=(self._record(origin="ai"),)))
+        row = p.reports()[0]
+        self.assertEqual(row["origin"], "ai")
+        self.assertEqual(row["origin_text"], "AI 生成")
 
     def test_unknown_format_is_passed_through_not_guessed(self) -> None:
         """认不得的代号**原样透出** —— 猜错比显示代号更糟（与其它映射同一原则）。"""
         p = ApiProvider(FakeClient(reports=(self._record(fmt="rtf"),)))
-        self.assertEqual(p.reports("p1")[0]["format"], "rtf")
+        self.assertEqual(p.reports()[0]["format"], "rtf")
 
     def test_project_detail_exposes_reports_with_ready_flag(self) -> None:
         """项目详情带 `reports` 与 `reports_ready` —— 界面据此把"空"说成
@@ -2127,10 +2597,11 @@ class TestReports(unittest.TestCase):
 
     def test_generate_returns_the_stored_record(self) -> None:
         p = ApiProvider(FakeClient())
-        rec = p.report_generate(
-            project_id="p1", title="渗透测试报告", fmt="pdf",
-            file_path="/tmp/报告.pdf", content={"blocks": [{"kind": "para", "text": "x"}]},
-        )
+        with scoped_project("p1", "内网评估"):
+            rec = p.report_generate(
+                title="渗透测试报告", fmt="pdf",
+                file_path="/tmp/报告.pdf", content={"blocks": [{"kind": "para", "text": "x"}]},
+            )
         self.assertEqual(rec["format"], "PDF")
         self.assertEqual(rec["chain_seq"], 7)
 

@@ -140,6 +140,13 @@ func scanPlan(row interface{ Scan(...any) error }) (PlanRow, error) {
 
 // CreatePlanTx 在事务里写入一条计划。
 func (s *Store) CreatePlanTx(ctx context.Context, tx *sql.Tx, p PlanRow) error {
+	projectID, serr := scopeProjectID(ctx, p.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	if projectID != "" {
+		p.ProjectID = projectID
+	}
 	if err := checkPlanRow(p); err != nil {
 		return err
 	}
@@ -177,6 +184,13 @@ func (s *Store) CreatePlan(ctx context.Context, p PlanRow) error {
 //
 // 返回影响的行数：0 表示计划不存在（调用方据此报 NOT_FOUND，而不是"改好了"）。
 func (s *Store) UpdatePlanTx(ctx context.Context, tx *sql.Tx, p PlanRow) (int64, error) {
+	projectID, serr := scopeProjectID(ctx, p.ProjectID)
+	if serr != nil {
+		return 0, serr
+	}
+	if projectID != "" {
+		p.ProjectID = projectID
+	}
 	if err := checkPlanRow(p); err != nil {
 		return 0, err
 	}
@@ -184,14 +198,15 @@ func (s *Store) UpdatePlanTx(ctx context.Context, tx *sql.Tx, p PlanRow) (int64,
 	if err != nil {
 		return 0, status.InvalidArgument("端口写法不对：%v", err)
 	}
-	res, err := tx.ExecContext(ctx, `
-		UPDATE scheduled_plans SET name = ?, project_id = ?, tool = ?, target = ?,
+	query := `
+		UPDATE scheduled_plans SET name = ?, tool = ?, target = ?,
 		  ports = ?, schedule_kind = ?, schedule_value = ?, enabled = ?,
 		  next_run_at = ?, updated_at = ?
-		WHERE id = ?`,
-		p.Name, p.ProjectID, p.Tool, p.Target,
+		WHERE id = ? AND project_id = ?`
+	args := []any{p.Name, p.Tool, p.Target,
 		portsJSON, p.ScheduleKind, p.ScheduleValue, boolToInt(p.Enabled),
-		p.NextRunAt, time.Now().UTC().Format(time.RFC3339), p.ID)
+		p.NextRunAt, time.Now().UTC().Format(time.RFC3339), p.ID, p.ProjectID}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return 0, status.AlreadyExists("计划名已存在：%s（名字是它被选中时的唯一标识，不能重名）", p.Name)
@@ -202,6 +217,9 @@ func (s *Store) UpdatePlanTx(ctx context.Context, tx *sql.Tx, p PlanRow) (int64,
 	if err != nil {
 		return 0, fmt.Errorf("读取更新影响行数失败: %w", err)
 	}
+	if n == 0 && projectID != "" {
+		return 0, status.ProjectObjectNotFound("当前项目内不存在")
+	}
 	return n, nil
 }
 
@@ -210,7 +228,17 @@ func (s *Store) UpdatePlanTx(ctx context.Context, tx *sql.Tx, p PlanRow) (int64,
 // ⚠️ **历史任务（tasks）一条都不动**（口径 §102①-6）：删的是"以后不再自动发"，
 // 不是抹掉发过的任务 —— tasks 是别人的表，不碰。
 func (s *Store) DeletePlanTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM scheduled_plans WHERE id = ?`, id)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	query := `DELETE FROM scheduled_plans WHERE id = ?`
+	args := []any{id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("删除计划失败: %w", err)
 	}
@@ -218,14 +246,30 @@ func (s *Store) DeletePlanTx(ctx context.Context, tx *sql.Tx, id string) (int64,
 	if err != nil {
 		return 0, fmt.Errorf("读取删除影响行数失败: %w", err)
 	}
+	if n == 0 && projectID != "" {
+		return 0, status.ProjectObjectNotFound("当前项目内不存在")
+	}
 	return n, nil
 }
 
 // GetPlan 按 id 读取。不存在时返回 NOT_FOUND ——「没有」和「共 0 条」是两件事。
 func (s *Store) GetPlan(ctx context.Context, id string) (PlanRow, *status.Error) {
-	row := s.reader.QueryRowContext(ctx, planSelect+` WHERE id = ?`, id)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return PlanRow{}, serr
+	}
+	query := planSelect + ` WHERE id = ?`
+	args := []any{id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	row := s.reader.QueryRowContext(ctx, query, args...)
 	p, err := scanPlan(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if projectID != "" {
+			return PlanRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return PlanRow{}, status.NotFound("计划不存在：%s", id)
 	}
 	if err != nil {
@@ -237,8 +281,16 @@ func (s *Store) GetPlan(ctx context.Context, id string) (PlanRow, *status.Error)
 // ListPlans 列计划（keyword 匹配名称与目标），按 next_run_at 升序 ——
 // 最近要跑的排最前，这是计划列表使用者最关心的一列。
 func (s *Store) ListPlans(ctx context.Context, keyword string, limit, offset int) ([]PlanRow, int64, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, 0, serr
+	}
 	cond := "1=1"
 	var args []any
+	if projectID != "" {
+		cond += " AND project_id = ?"
+		args = append(args, projectID)
+	}
 	if kw := strings.TrimSpace(keyword); kw != "" {
 		cond += " AND (name LIKE ? OR target LIKE ?)"
 		args = append(args, "%"+kw+"%", "%"+kw+"%")
@@ -279,8 +331,20 @@ func (s *Store) ListPlans(ctx context.Context, keyword string, limit, offset int
 // ListEnabledPlans 列**启用中**的计划（调度循环每分钟读的那份）。
 // 不分页 —— 计划总量就是使用者亲手建的那么几条，全量读。
 func (s *Store) ListEnabledPlans(ctx context.Context) ([]PlanRow, *status.Error) {
-	rows, err := s.reader.QueryContext(ctx, planSelect+`
-		WHERE enabled = 1 ORDER BY next_run_at ASC`)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, serr
+	}
+	query := planSelect + ` WHERE enabled = 1`
+	args := []any{}
+	// P1 keeps scheduled triggers offline. This query remains internal-only for
+	// startup diagnostics/tests; a public project context never activates it.
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	query += ` ORDER BY next_run_at ASC`
+	rows, err := s.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, status.Internal("读取到期清单失败: %v", err)
 	}
@@ -303,13 +367,22 @@ func (s *Store) ListEnabledPlans(ctx context.Context) ([]PlanRow, *status.Error)
 // 独立于 UpdatePlanTx —— 触发记账不能碰定义字段，改定义也不能清触发账。
 func (s *Store) UpdatePlanRunStateTx(ctx context.Context, tx *sql.Tx, id string,
 	lastRunAt, lastTaskID, nextRunAt, skipReason string, fired bool) error {
-	res, err := tx.ExecContext(ctx, `
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return serr
+	}
+	query := `
 		UPDATE scheduled_plans SET last_run_at = ?, last_task_id = ?,
 		  next_run_at = ?, last_skip_reason = ?,
 		  run_count = run_count + ?, updated_at = ?
-		WHERE id = ?`,
-		lastRunAt, lastTaskID, nextRunAt, skipReason,
-		boolToInt(fired), time.Now().UTC().Format(time.RFC3339), id)
+		WHERE id = ?`
+	args := []any{lastRunAt, lastTaskID, nextRunAt, skipReason,
+		boolToInt(fired), time.Now().UTC().Format(time.RFC3339), id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("更新计划触发记账失败: %w", err)
 	}
@@ -318,6 +391,9 @@ func (s *Store) UpdatePlanRunStateTx(ctx context.Context, tx *sql.Tx, id string,
 		return fmt.Errorf("读取触发记账影响行数失败: %w", err)
 	}
 	if n == 0 {
+		if projectID != "" {
+			return status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return status.NotFound("计划不存在：%s", id)
 	}
 	return nil

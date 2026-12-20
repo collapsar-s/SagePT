@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from . import common_pb2 as core_dot_v1_dot_common__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x11\x63ore/v1/mcp.proto\x12\x07\x63ore.v1\x1a\x14\x63ore/v1/common.proto\"s\n\x07McpTool\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\r\n\x05\x61lias\x18\x02 \x01(\t\x12\x14\n\x0c\x64isplay_name\x18\x03 \x01(\t\x12\x12\n\nrisk_level\x18\x04 \x01(\t\x12\x0c\n\x04tier\x18\x05 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x06 \x01(\t\"\xc3\x03\n\tMcpStatus\x12\x0f\n\x07\x65nabled\x18\x01 \x01(\x08\x12\x11\n\tlistening\x18\x02 \x01(\x08\x12\r\n\x05state\x18\x03 \x01(\t\x12\x0c\n\x04port\x18\x04 \x01(\x05\x12\x10\n\x08\x65ndpoint\x18\x05 \x01(\t\x12\x18\n\x10protocol_version\x18\x06 \x01(\t\x12\r\n\x05token\x18\x07 \x01(\t\x12\x14\n\x0ctoken_masked\x18\x08 \x01(\t\x12\r\n\x05\x65rror\x18\t \x01(\t\x12\x0e\n\x06notice\x18\n \x01(\t\x12\x19\n\x11high_risk_allowed\x18\x0b \x01(\x08\x12\x1f\n\x05tools\x18\x0c \x03(\x0b\x32\x10.core.v1.McpTool\x12\x15\n\rlast_seen_utc\x18\r \x01(\t\x12\x18\n\x10last_seen_client\x18\x0e \x01(\t\x12\x17\n\x0flast_reject_utc\x18\x0f \x01(\t\x12\x1a\n\x12last_reject_reason\x18\x10 \x01(\t\x12\x14\n\x0creject_count\x18\x11 \x01(\x03\x12\x17\n\x0flast_denied_utc\x18\x12 \x01(\t\x12\x18\n\x10last_denied_tool\x18\x13 \x01(\t\x12\x1a\n\x12last_denied_reason\x18\x14 \x01(\t\"\x15\n\x13GetMcpStatusRequest\"X\n\x14GetMcpStatusResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"\'\n\x14SetMcpEnabledRequest\x12\x0f\n\x07\x65nabled\x18\x01 \x01(\x08\"Y\n\x15SetMcpEnabledResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"!\n\x11SetMcpPortRequest\x12\x0c\n\x04port\x18\x01 \x01(\x05\"V\n\x12SetMcpPortResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"/\n\x1cSetMcpHighRiskAllowedRequest\x12\x0f\n\x07\x61llowed\x18\x01 \x01(\x08\"a\n\x1dSetMcpHighRiskAllowedResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"\x1b\n\x19RegenerateMcpTokenRequest\"^\n\x1aRegenerateMcpTokenResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"\x12\n\x10GetMcpDocRequest\"Y\n\x11GetMcpDocResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x0b\n\x03\x64oc\x18\x02 \x01(\t\x12\x16\n\x0esuggested_name\x18\x03 \x01(\t2\xfb\x03\n\nMcpService\x12K\n\x0cGetMcpStatus\x12\x1c.core.v1.GetMcpStatusRequest\x1a\x1d.core.v1.GetMcpStatusResponse\x12N\n\rSetMcpEnabled\x12\x1d.core.v1.SetMcpEnabledRequest\x1a\x1e.core.v1.SetMcpEnabledResponse\x12\x45\n\nSetMcpPort\x12\x1a.core.v1.SetMcpPortRequest\x1a\x1b.core.v1.SetMcpPortResponse\x12\x66\n\x15SetMcpHighRiskAllowed\x12%.core.v1.SetMcpHighRiskAllowedRequest\x1a&.core.v1.SetMcpHighRiskAllowedResponse\x12]\n\x12RegenerateMcpToken\x12\".core.v1.RegenerateMcpTokenRequest\x1a#.core.v1.RegenerateMcpTokenResponse\x12\x42\n\tGetMcpDoc\x12\x19.core.v1.GetMcpDocRequest\x1a\x1a.core.v1.GetMcpDocResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x11\x63ore/v1/mcp.proto\x12\x07\x63ore.v1\x1a\x14\x63ore/v1/common.proto\"s\n\x07McpTool\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\r\n\x05\x61lias\x18\x02 \x01(\t\x12\x14\n\x0c\x64isplay_name\x18\x03 \x01(\t\x12\x12\n\nrisk_level\x18\x04 \x01(\t\x12\x0c\n\x04tier\x18\x05 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x06 \x01(\t\"\xf4\x03\n\tMcpStatus\x12\x0f\n\x07\x65nabled\x18\x01 \x01(\x08\x12\x11\n\tlistening\x18\x02 \x01(\x08\x12\r\n\x05state\x18\x03 \x01(\t\x12\x0c\n\x04port\x18\x04 \x01(\x05\x12\x10\n\x08\x65ndpoint\x18\x05 \x01(\t\x12\x18\n\x10protocol_version\x18\x06 \x01(\t\x12\r\n\x05token\x18\x07 \x01(\t\x12\x14\n\x0ctoken_masked\x18\x08 \x01(\t\x12\r\n\x05\x65rror\x18\t \x01(\t\x12\x0e\n\x06notice\x18\n \x01(\t\x12\x19\n\x11high_risk_allowed\x18\x0b \x01(\x08\x12\x1f\n\x05tools\x18\x0c \x03(\x0b\x32\x10.core.v1.McpTool\x12\x15\n\rlast_seen_utc\x18\r \x01(\t\x12\x18\n\x10last_seen_client\x18\x0e \x01(\t\x12\x17\n\x0flast_reject_utc\x18\x0f \x01(\t\x12\x1a\n\x12last_reject_reason\x18\x10 \x01(\t\x12\x14\n\x0creject_count\x18\x11 \x01(\x03\x12\x17\n\x0flast_denied_utc\x18\x12 \x01(\t\x12\x18\n\x10last_denied_tool\x18\x13 \x01(\t\x12\x1a\n\x12last_denied_reason\x18\x14 \x01(\t\x12\x15\n\rproject_bound\x18\x15 \x01(\x08\x12\x18\n\x10\x62ound_project_id\x18\x16 \x01(\t\"\x85\x01\n\x11McpProjectBinding\x12\x12\n\nbinding_id\x18\x01 \x01(\t\x12\x12\n\nproject_id\x18\x02 \x01(\t\x12\x10\n\x08scope_id\x18\x03 \x01(\t\x12\x11\n\twindow_id\x18\x04 \x01(\t\x12\x0f\n\x07service\x18\x05 \x01(\t\x12\x12\n\ncreated_at\x18\x06 \x01(\t\"\x15\n\x13GetMcpStatusRequest\"X\n\x14GetMcpStatusResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"\'\n\x14SetMcpEnabledRequest\x12\x0f\n\x07\x65nabled\x18\x01 \x01(\x08\"Y\n\x15SetMcpEnabledResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"!\n\x11SetMcpPortRequest\x12\x0c\n\x04port\x18\x01 \x01(\x05\"V\n\x12SetMcpPortResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"/\n\x1cSetMcpHighRiskAllowedRequest\x12\x0f\n\x07\x61llowed\x18\x01 \x01(\x08\"a\n\x1dSetMcpHighRiskAllowedResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"\x1b\n\x19RegenerateMcpTokenRequest\"^\n\x1aRegenerateMcpTokenResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\" \n\x1e\x42indMcpToCurrentProjectRequest\"\x90\x01\n\x1f\x42indMcpToCurrentProjectResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12+\n\x07\x62inding\x18\x02 \x01(\x0b\x32\x1a.core.v1.McpProjectBinding\x12\x1f\n\x03mcp\x18\x03 \x01(\x0b\x32\x12.core.v1.McpStatus\"$\n\"UnbindMcpFromCurrentProjectRequest\"g\n#UnbindMcpFromCurrentProjectResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x1f\n\x03mcp\x18\x02 \x01(\x0b\x32\x12.core.v1.McpStatus\"\x12\n\x10GetMcpDocRequest\"Y\n\x11GetMcpDocResponse\x12\x1f\n\x06status\x18\x01 \x01(\x0b\x32\x0f.core.v1.Status\x12\x0b\n\x03\x64oc\x18\x02 \x01(\t\x12\x16\n\x0esuggested_name\x18\x03 \x01(\t2\xe3\x05\n\nMcpService\x12K\n\x0cGetMcpStatus\x12\x1c.core.v1.GetMcpStatusRequest\x1a\x1d.core.v1.GetMcpStatusResponse\x12N\n\rSetMcpEnabled\x12\x1d.core.v1.SetMcpEnabledRequest\x1a\x1e.core.v1.SetMcpEnabledResponse\x12\x45\n\nSetMcpPort\x12\x1a.core.v1.SetMcpPortRequest\x1a\x1b.core.v1.SetMcpPortResponse\x12\x66\n\x15SetMcpHighRiskAllowed\x12%.core.v1.SetMcpHighRiskAllowedRequest\x1a&.core.v1.SetMcpHighRiskAllowedResponse\x12]\n\x12RegenerateMcpToken\x12\".core.v1.RegenerateMcpTokenRequest\x1a#.core.v1.RegenerateMcpTokenResponse\x12\x42\n\tGetMcpDoc\x12\x19.core.v1.GetMcpDocRequest\x1a\x1a.core.v1.GetMcpDocResponse\x12l\n\x17\x42indMcpToCurrentProject\x12\'.core.v1.BindMcpToCurrentProjectRequest\x1a(.core.v1.BindMcpToCurrentProjectResponse\x12x\n\x1bUnbindMcpFromCurrentProject\x12+.core.v1.UnbindMcpFromCurrentProjectRequest\x1a,.core.v1.UnbindMcpFromCurrentProjectResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -36,31 +36,41 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_MCPTOOL']._serialized_start=52
   _globals['_MCPTOOL']._serialized_end=167
   _globals['_MCPSTATUS']._serialized_start=170
-  _globals['_MCPSTATUS']._serialized_end=621
-  _globals['_GETMCPSTATUSREQUEST']._serialized_start=623
-  _globals['_GETMCPSTATUSREQUEST']._serialized_end=644
-  _globals['_GETMCPSTATUSRESPONSE']._serialized_start=646
-  _globals['_GETMCPSTATUSRESPONSE']._serialized_end=734
-  _globals['_SETMCPENABLEDREQUEST']._serialized_start=736
-  _globals['_SETMCPENABLEDREQUEST']._serialized_end=775
-  _globals['_SETMCPENABLEDRESPONSE']._serialized_start=777
-  _globals['_SETMCPENABLEDRESPONSE']._serialized_end=866
-  _globals['_SETMCPPORTREQUEST']._serialized_start=868
-  _globals['_SETMCPPORTREQUEST']._serialized_end=901
-  _globals['_SETMCPPORTRESPONSE']._serialized_start=903
-  _globals['_SETMCPPORTRESPONSE']._serialized_end=989
-  _globals['_SETMCPHIGHRISKALLOWEDREQUEST']._serialized_start=991
-  _globals['_SETMCPHIGHRISKALLOWEDREQUEST']._serialized_end=1038
-  _globals['_SETMCPHIGHRISKALLOWEDRESPONSE']._serialized_start=1040
-  _globals['_SETMCPHIGHRISKALLOWEDRESPONSE']._serialized_end=1137
-  _globals['_REGENERATEMCPTOKENREQUEST']._serialized_start=1139
-  _globals['_REGENERATEMCPTOKENREQUEST']._serialized_end=1166
-  _globals['_REGENERATEMCPTOKENRESPONSE']._serialized_start=1168
-  _globals['_REGENERATEMCPTOKENRESPONSE']._serialized_end=1262
-  _globals['_GETMCPDOCREQUEST']._serialized_start=1264
-  _globals['_GETMCPDOCREQUEST']._serialized_end=1282
-  _globals['_GETMCPDOCRESPONSE']._serialized_start=1284
-  _globals['_GETMCPDOCRESPONSE']._serialized_end=1373
-  _globals['_MCPSERVICE']._serialized_start=1376
-  _globals['_MCPSERVICE']._serialized_end=1883
+  _globals['_MCPSTATUS']._serialized_end=670
+  _globals['_MCPPROJECTBINDING']._serialized_start=673
+  _globals['_MCPPROJECTBINDING']._serialized_end=806
+  _globals['_GETMCPSTATUSREQUEST']._serialized_start=808
+  _globals['_GETMCPSTATUSREQUEST']._serialized_end=829
+  _globals['_GETMCPSTATUSRESPONSE']._serialized_start=831
+  _globals['_GETMCPSTATUSRESPONSE']._serialized_end=919
+  _globals['_SETMCPENABLEDREQUEST']._serialized_start=921
+  _globals['_SETMCPENABLEDREQUEST']._serialized_end=960
+  _globals['_SETMCPENABLEDRESPONSE']._serialized_start=962
+  _globals['_SETMCPENABLEDRESPONSE']._serialized_end=1051
+  _globals['_SETMCPPORTREQUEST']._serialized_start=1053
+  _globals['_SETMCPPORTREQUEST']._serialized_end=1086
+  _globals['_SETMCPPORTRESPONSE']._serialized_start=1088
+  _globals['_SETMCPPORTRESPONSE']._serialized_end=1174
+  _globals['_SETMCPHIGHRISKALLOWEDREQUEST']._serialized_start=1176
+  _globals['_SETMCPHIGHRISKALLOWEDREQUEST']._serialized_end=1223
+  _globals['_SETMCPHIGHRISKALLOWEDRESPONSE']._serialized_start=1225
+  _globals['_SETMCPHIGHRISKALLOWEDRESPONSE']._serialized_end=1322
+  _globals['_REGENERATEMCPTOKENREQUEST']._serialized_start=1324
+  _globals['_REGENERATEMCPTOKENREQUEST']._serialized_end=1351
+  _globals['_REGENERATEMCPTOKENRESPONSE']._serialized_start=1353
+  _globals['_REGENERATEMCPTOKENRESPONSE']._serialized_end=1447
+  _globals['_BINDMCPTOCURRENTPROJECTREQUEST']._serialized_start=1449
+  _globals['_BINDMCPTOCURRENTPROJECTREQUEST']._serialized_end=1481
+  _globals['_BINDMCPTOCURRENTPROJECTRESPONSE']._serialized_start=1484
+  _globals['_BINDMCPTOCURRENTPROJECTRESPONSE']._serialized_end=1628
+  _globals['_UNBINDMCPFROMCURRENTPROJECTREQUEST']._serialized_start=1630
+  _globals['_UNBINDMCPFROMCURRENTPROJECTREQUEST']._serialized_end=1666
+  _globals['_UNBINDMCPFROMCURRENTPROJECTRESPONSE']._serialized_start=1668
+  _globals['_UNBINDMCPFROMCURRENTPROJECTRESPONSE']._serialized_end=1771
+  _globals['_GETMCPDOCREQUEST']._serialized_start=1773
+  _globals['_GETMCPDOCREQUEST']._serialized_end=1791
+  _globals['_GETMCPDOCRESPONSE']._serialized_start=1793
+  _globals['_GETMCPDOCRESPONSE']._serialized_end=1882
+  _globals['_MCPSERVICE']._serialized_start=1885
+  _globals['_MCPSERVICE']._serialized_end=2624
 # @@protoc_insertion_point(module_scope)

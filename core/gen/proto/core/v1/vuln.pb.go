@@ -451,10 +451,9 @@ func (x *UpdateVulnResponse) GetStatus() *Status {
 
 type ListVulnsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 空 = 全部项目
-	Severity      string                 `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"`                    // 空 = 全部；取值为 severity 代号
-	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`                        // 空 = 全部；取值为状态代号
-	Keyword       string                 `protobuf:"bytes,4,opt,name=keyword,proto3" json:"keyword,omitempty"`                      // 匹配 标题 / CVE / 受影响资产
+	Severity      string                 `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"` // 空 = 全部；取值为 severity 代号
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`     // 空 = 全部；取值为状态代号
+	Keyword       string                 `protobuf:"bytes,4,opt,name=keyword,proto3" json:"keyword,omitempty"`   // 匹配 标题 / CVE / 受影响资产
 	Page          *PageRequest           `protobuf:"bytes,5,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -488,13 +487,6 @@ func (x *ListVulnsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListVulnsRequest.ProtoReflect.Descriptor instead.
 func (*ListVulnsRequest) Descriptor() ([]byte, []int) {
 	return file_core_v1_vuln_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *ListVulnsRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
 }
 
 func (x *ListVulnsRequest) GetSeverity() string {
@@ -587,7 +579,6 @@ func (x *ListVulnsResponse) GetStatus() *Status {
 
 type CreateVulnRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	VulnType      string                 `protobuf:"bytes,3,opt,name=vuln_type,json=vulnType,proto3" json:"vuln_type,omitempty"`                // 可空
 	Severity      string                 `protobuf:"bytes,4,opt,name=severity,proto3" json:"severity,omitempty"`                                // 必填，五值之一
@@ -626,13 +617,6 @@ func (x *CreateVulnRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use CreateVulnRequest.ProtoReflect.Descriptor instead.
 func (*CreateVulnRequest) Descriptor() ([]byte, []int) {
 	return file_core_v1_vuln_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *CreateVulnRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
 }
 
 func (x *CreateVulnRequest) GetTitle() string {
@@ -1009,10 +993,8 @@ const file_core_v1_vuln_proto_rawDesc = "" +
 	"\vdescription\x18\a \x01(\tR\vdescription\"`\n" +
 	"\x12UpdateVulnResponse\x12!\n" +
 	"\x04vuln\x18\x01 \x01(\v2\r.core.v1.VulnR\x04vuln\x12'\n" +
-	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"\xa9\x01\n" +
-	"\x10ListVulnsRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1a\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"\x8a\x01\n" +
+	"\x10ListVulnsRequest\x12\x1a\n" +
 	"\bseverity\x18\x02 \x01(\tR\bseverity\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12\x18\n" +
 	"\akeyword\x18\x04 \x01(\tR\akeyword\x12(\n" +
@@ -1020,10 +1002,8 @@ const file_core_v1_vuln_proto_rawDesc = "" +
 	"\x11ListVulnsResponse\x12#\n" +
 	"\x05vulns\x18\x01 \x03(\v2\r.core.v1.VulnR\x05vulns\x12)\n" +
 	"\x04page\x18\x02 \x01(\v2\x15.core.v1.PageResponseR\x04page\x12'\n" +
-	"\x06status\x18\x03 \x01(\v2\x0f.core.v1.StatusR\x06status\"\xe1\x01\n" +
-	"\x11CreateVulnRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x14\n" +
+	"\x06status\x18\x03 \x01(\v2\x0f.core.v1.StatusR\x06status\"\xc2\x01\n" +
+	"\x11CreateVulnRequest\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x1b\n" +
 	"\tvuln_type\x18\x03 \x01(\tR\bvulnType\x12\x1a\n" +
 	"\bseverity\x18\x04 \x01(\tR\bseverity\x12\x15\n" +

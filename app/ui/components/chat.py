@@ -1,24 +1,37 @@
 """对话组件 —— 消息气泡、结构化内容块、输入区。
 
 AI 助手与后续 Agent 执行轨迹共用。
-消息内容用**类型化内容块**描述（而不是解析 Markdown），渲染可控且不会崩。
+消息内容用**类型化内容块**描述；助手回复的 Markdown 只在独立组件里解析成
+表格 / 代码块等类型化控件，用户原文与系统过程提示仍按字面显示。
 """
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Callable
 
 from PyQt6.QtCore import (
     QEasingCurve,
+    QPoint,
     QPropertyAnimation,
     QPointF,
     Qt,
     pyqtProperty,
     pyqtSignal,
 )
-from PyQt6.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QGuiApplication,
+    QPainter,
+    QPen,
+    QSyntaxHighlighter,
+    QTextCharFormat,
+    QTextCursor,
+)
 from PyQt6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -28,10 +41,13 @@ from PyQt6.QtWidgets import (
 )
 
 from ...infrastructure.providers.specs.knowledge import COLLECTION_NAME
+from ...infrastructure.rpc import mapping
 from ..theme import tokens
 from ..widgets.base import IconBox, IconLabel, rich_text, stretch_spacer
 from ..widgets.button import IconButton, PrimaryButton, SoftButton
 from .code_block import CodeBlock
+from .markdown_block import MarkdownBlock
+from .mention_menu import MentionItem, MentionMenu
 
 _CODE = re.compile(r"`([^`]+)`")
 
@@ -61,6 +77,15 @@ def _citation_meta(item: dict[str, Any]) -> str:
         parts.append(label)
     if str(item.get("source_type") or "") == "sync":
         parts.append("来自 Payload 速查")
+    kind = str(item.get("owner_kind") or "")
+    if kind == "system":
+        parts.append("系统知识")
+    elif kind == "platform":
+        parts.append(f"平台共享 v{item.get('version_no', 0)}")
+    elif kind == "project":
+        parts.append("本项目知识")
+    if str(item.get("availability") or "") == "unavailable":
+        parts.append("来源不可用")
     return " · ".join(parts)
 
 
@@ -277,6 +302,213 @@ class TextBlock(_Block):
         """
         self._raw += delta
         self._label.setText(_rich(self._raw))
+
+
+_CAPABILITY_ALIASES = {
+    "workflow_draft_create": "workflow.draft.create",
+    "report_generate": "report.generate",
+    "agent_run_start": "agent.run_start",
+}
+
+
+def _tool_card_data(call: dict[str, Any]) -> dict[str, Any]:
+    data = call.get("data")
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except (TypeError, ValueError):
+            return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _tool_card_failed(call: dict[str, Any], status: str) -> bool:
+    return bool(call.get("error")) or status in {
+        "failed", "error", "cancelled", "tool_budget_exceeded"}
+
+
+def _tool_card_failure(kind: str, call: dict[str, Any]) -> dict[str, Any]:
+    titles = {
+        "workflow": "工作流保存失败",
+        "report": "报告生成失败",
+        "agent": "智能体启动失败",
+    }
+    detail = str(call.get("error") or call.get("summary") or "").strip()
+    return {
+        "kind": kind,
+        "icon": "alert-triangle",
+        "title": titles[kind],
+        "subtitle": detail or "核心返回了失败结果，但没有附带原因",
+        "tone": "danger",
+        "rows": [],
+    }
+
+
+def tool_result_card(call: dict[str, Any]) -> dict[str, Any] | None:
+    """把能力工具结果转成**白名单**摘要卡。
+
+    只认同三项有稳定业务编号的能力；工作流完整 definition、报告签名等大字段
+    一律不进入界面卡。返回 None 时调用方继续用原有过程行，不丢信息也不造卡。
+    """
+    capability_id = str(call.get("capability_id") or "").strip()
+    if not capability_id:
+        capability_id = _CAPABILITY_ALIASES.get(str(call.get("name") or ""), "")
+    if capability_id not in {
+        "workflow.draft.create", "report.generate", "agent.run_start"}:
+        return None
+
+    data = _tool_card_data(call)
+    status = str(call.get("status") or data.get("status") or "").strip()
+    kind = {
+        "workflow.draft.create": "workflow",
+        "report.generate": "report",
+        "agent.run_start": "agent",
+    }[capability_id]
+    if _tool_card_failed(call, status):
+        return _tool_card_failure(kind, call)
+
+    if kind == "workflow":
+        workflow_id = str(data.get("workflow_id") or "").strip()
+        if not workflow_id:
+            return None
+        draft_status = mapping.workflow_status(
+            str(data.get("status") or "draft").strip())
+        return {
+            "kind": kind,
+            "icon": "workflow",
+            "title": "已保存工作流",
+            "subtitle": "已保存为草稿；未启用、未运行",
+            "tone": "success",
+            "rows": [
+                {"label": "工作流编号", "value": workflow_id},
+                {"label": "名称", "value": str(data.get("name") or "未命名工作流")},
+                {"label": "草稿状态", "value": draft_status or "草稿"},
+            ],
+        }
+
+    if kind == "report":
+        report_id = str(data.get("report_id") or "").strip()
+        if not report_id:
+            return None
+        fmt = str(data.get("format") or "").strip().lower()
+        format_label = {"md": "Markdown（md）", "html": "HTML（html）"}.get(fmt, fmt or "—")
+        source = "AI 生成" if (
+            data.get("ai_generated")
+            or str(data.get("origin") or "").strip().lower() == "ai"
+        ) else str(data.get("origin") or "—")
+        return {
+            "kind": kind,
+            "icon": "file-text",
+            "title": "已生成报告",
+            "subtitle": "报告文件、完整性与台账记录已由核心写入",
+            "tone": "success",
+            "rows": [
+                {"label": "报告编号", "value": report_id},
+                {"label": "标题", "value": str(data.get("title") or "未命名报告")},
+                {"label": "格式", "value": format_label},
+                {"label": "AI 来源", "value": source},
+            ],
+        }
+
+    run_id = str(data.get("run_id") or "").strip()
+    if not run_id:
+        return None
+    needs_confirmation = bool(
+        data.get("requires_confirmation") or status == "confirmation_required")
+    title = "等待人工确认" if needs_confirmation else "已启动智能体"
+    subtitle = (
+        "尚未执行；请到智能体页面点击「确认并启动」"
+        if needs_confirmation
+        else "运行在核心后台进行；可在智能体页面查看进度"
+    )
+    raw_status = str(data.get("status") or status or "").strip()
+    if raw_status == "confirmation_required":
+        raw_status = "waiting_confirmation"
+    run_status = mapping.agent_run_status(raw_status)
+    return {
+        "kind": kind,
+        "icon": "bot",
+        "title": title,
+        "subtitle": subtitle,
+        "tone": "warning" if needs_confirmation else "success",
+        "rows": [
+            {"label": "运行编号", "value": run_id},
+            {"label": "智能体", "value": str(data.get("agent_name") or "未知智能体")},
+            {"label": "状态", "value": run_status or "—"},
+        ],
+    }
+
+
+class ToolResultCard(_Block):
+    """能力工具结果卡：只展示稳定的业务编号与人话状态。
+
+    这是“AI 做了什么”的可核对结果，不是模型转述；字段由
+    `tool_result_card()` 白名单生成。
+    """
+
+    def __init__(self, card: dict[str, Any], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.card = dict(card)
+        panel = QFrame()
+        panel.setObjectName("ChatToolResult")
+        panel.setProperty("resultKind", card.get("kind", ""))
+        panel.setProperty("tone", card.get("tone", "neutral"))
+        panel_lay = QVBoxLayout(panel)
+        panel_lay.setContentsMargins(12, 10, 12, 10)
+        panel_lay.setSpacing(7)
+
+        head = QWidget()
+        head_lay = QHBoxLayout(head)
+        head_lay.setContentsMargins(0, 0, 0, 0)
+        head_lay.setSpacing(7)
+        tone_colors = {
+            "success": tokens.PALETTE["success"],
+            "warning": tokens.PALETTE["warning"],
+            "danger": tokens.PALETTE["danger"],
+        }
+        head_lay.addWidget(IconLabel(
+            str(card.get("icon") or "info"),
+            tone_colors.get(str(card.get("tone")), tokens.PALETTE["primary"]),
+            15,
+        ))
+        title = QLabel(str(card.get("title") or "工具结果"))
+        title.setObjectName("ChatToolResultTitle")
+        head_lay.addWidget(title)
+        head_lay.addWidget(stretch_spacer())
+        panel_lay.addWidget(head)
+
+        subtitle = str(card.get("subtitle") or "").strip()
+        if subtitle:
+            sub = QLabel(subtitle)
+            sub.setObjectName("ChatToolResultSubtitle")
+            sub.setWordWrap(True)
+            panel_lay.addWidget(sub)
+
+        rows = card.get("rows") or []
+        if rows:
+            table = QWidget()
+            table_lay = QVBoxLayout(table)
+            table_lay.setContentsMargins(0, 1, 0, 0)
+            table_lay.setSpacing(4)
+            for row in rows:
+                line = QWidget()
+                line_lay = QHBoxLayout(line)
+                line_lay.setContentsMargins(0, 0, 0, 0)
+                line_lay.setSpacing(10)
+                key = QLabel(str(row.get("label") or ""))
+                key.setObjectName("ChatToolResultKey")
+                key.setFixedWidth(72)
+                value = QLabel(str(row.get("value") or "—"))
+                value.setObjectName("ChatToolResultValue")
+                value.setWordWrap(True)
+                value.setTextInteractionFlags(
+                    Qt.TextInteractionFlag.TextSelectableByMouse)
+                line_lay.addWidget(key, 0, Qt.AlignmentFlag.AlignTop)
+                line_lay.addWidget(value, 1)
+                table_lay.addWidget(line)
+            panel_lay.addWidget(table)
+
+        self._lay.addWidget(panel)
+        self.setAccessibleName(str(card.get("title") or "工具结果"))
 
 
 class ListBlock(_Block):
@@ -640,7 +872,8 @@ class ChatMessage(QWidget):
                         continue
                     bubble_lay.addWidget(builder(block, self.actionTriggered.emit))
             elif text:
-                bubble_lay.addWidget(TextBlock(text))
+                bubble_lay.addWidget(
+                    TextBlock(text) if is_user else MarkdownBlock(text))
 
         if is_user:
             lay.addWidget(stretch_spacer(), 1)
@@ -663,6 +896,28 @@ class ChatMessage(QWidget):
         """往流式气泡里追加一段文本（仅构造时 `streaming=True` 的气泡有效）。"""
         if self._stream_block is not None:
             self._stream_block.append(delta)
+
+    def finish_stream(self) -> None:
+        """流式结束：把纯文本增量块换成结构化 Markdown 视图。
+
+        流式阶段不逐 token 重排表格，避免正文尚未写完整时反复跳动；
+        收尾时一次性落到最终版式，复制与搜索仍使用账本原文。
+        """
+        if self._stream_block is None or self._bubble_lay is None:
+            return
+        text = self._stream_block._raw  # noqa: SLF001 —— 同模块内容块
+        index = self._bubble_lay.indexOf(self._stream_block)
+        self._bubble_lay.removeWidget(self._stream_block)
+        self._stream_block.setParent(None)
+        self._stream_block.deleteLater()
+        self._stream_block = None
+        self._plain_text = text
+        if text.strip():
+            block = MarkdownBlock(text)
+            if index >= 0:
+                self._bubble_lay.insertWidget(index, block)
+            else:
+                self._bubble_lay.addWidget(block)
 
     def append_thinking(self, delta: str) -> None:
         """往流式气泡里追加一段思考增量（第十一批）。
@@ -756,14 +1011,41 @@ class TypingIndicator(QWidget):
         lay.addWidget(stretch_spacer(), 1)
 
 
+class _MentionHighlighter(QSyntaxHighlighter):
+    """把输入框里的 `@能力类别` 画成浅色高亮块。"""
+
+    _PATTERN = re.compile(r"@(?:项目与报告|项目报告|技能中心|知识库|工作流|智能体)")
+
+    def highlightBlock(self, text: str) -> None:  # noqa: N802
+        fmt = QTextCharFormat()
+        fmt.setForeground(QColor(tokens.PALETTE["primary"]))
+        fmt.setBackground(QColor(tokens.PALETTE["primary_soft"]))
+        fmt.setFontWeight(QFont.Weight.DemiBold)
+        for match in self._PATTERN.finditer(text):
+            self.setFormat(match.start(), match.end() - match.start(), fmt)
+
+
 class ChatInput(QFrame):
     """底部输入区：多行输入 + 发送。"""
 
     submitted = pyqtSignal(str)
 
-    def __init__(self, placeholder: str = "输入你的问题...", parent: QWidget | None = None):
+    def __init__(
+        self,
+        placeholder: str = "输入你的问题...",
+        parent: QWidget | None = None,
+        *,
+        mention_provider: Callable[[], tuple[list[MentionItem], str]] | None = None,
+    ):
         super().__init__(parent)
         self.setObjectName("ChatInput")
+        self._mention_provider = mention_provider
+        self._mention_menu: MentionMenu | None = None
+        self._mention_start = -1
+        self._mention_query = ""
+        self._mention_focus_hook = False
+        self._mention_mouse_hook = False
+        self._sanitizing_at = False
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
@@ -775,6 +1057,8 @@ class ChatInput(QFrame):
         self._edit.setFrameShape(QFrame.Shape.NoFrame)
         self._edit.setFixedHeight(52)
         self._edit.installEventFilter(self)
+        self._mention_highlighter = _MentionHighlighter(self._edit.document())
+        self._edit.textChanged.connect(self._on_input_changed)
         lay.addWidget(self._edit)
 
         bottom = QWidget()
@@ -782,7 +1066,7 @@ class ChatInput(QFrame):
         bottom_lay.setContentsMargins(0, 0, 0, 0)
         bottom_lay.setSpacing(8)
 
-        hint = QLabel("Enter 发送 · Shift+Enter 换行")
+        hint = QLabel("Enter 发送 · Shift+Enter 换行 · @ 选择能力范围")
         hint.setObjectName("ChatInputHint")
         bottom_lay.addWidget(hint)
         bottom_lay.addWidget(stretch_spacer())
@@ -796,8 +1080,44 @@ class ChatInput(QFrame):
     def eventFilter(self, obj, event):  # noqa: N802
         from PyQt6.QtCore import QEvent
 
+        if (event.type() == QEvent.Type.MouseButtonPress
+                and self._mention_menu is not None
+                and self._mention_menu.isVisible()):
+            watched = QApplication.widgetAt(event.globalPosition().toPoint())
+            inside = (
+                watched is self
+                or (watched is not None and self.isAncestorOf(watched))
+                or watched is self._mention_menu
+                or (watched is not None
+                    and self._mention_menu.isAncestorOf(watched))
+            )
+            if not inside:
+                self._close_mentions()
         if obj is self._edit and event.type() == QEvent.Type.KeyPress:
             key = event.key()
+            if event.text() == "@":
+                text = self._edit.toPlainText()
+                selected = self._edit.textCursor().selectedText()
+                if text.count("@") - selected.count("@") >= 1:
+                    event.accept()
+                    return True
+            if self._mention_menu is not None and self._mention_menu.isVisible():
+                if key == Qt.Key.Key_Down:
+                    self._mention_menu.move_selection(1)
+                    event.accept()
+                    return True
+                if key == Qt.Key.Key_Up:
+                    self._mention_menu.move_selection(-1)
+                    event.accept()
+                    return True
+                if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab):
+                    if self._mention_menu.activate_active():
+                        event.accept()
+                        return True
+                if key == Qt.Key.Key_Escape:
+                    self._mention_menu.close()
+                    event.accept()
+                    return True
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                     return False
@@ -809,6 +1129,7 @@ class ChatInput(QFrame):
         text = self._edit.toPlainText().strip()
         if not text:
             return
+        self._close_mentions()
         self._edit.clear()
         self.submitted.emit(text)
 
@@ -822,3 +1143,155 @@ class ChatInput(QFrame):
 
     def focus(self) -> None:
         self._edit.setFocus()
+
+    # -----------------------------------------------------------------
+    # `@` 能力候选
+    # -----------------------------------------------------------------
+    def set_mention_provider(
+        self, provider: Callable[[], tuple[list[MentionItem], str]] | None,
+    ) -> None:
+        self._mention_provider = provider
+        if provider is None:
+            self._close_mentions()
+
+    def dismiss_mentions(self) -> None:
+        self._close_mentions()
+
+    def _mention_context(self) -> tuple[int, str] | None:
+        """光标前是否正处在一个有效 `@` 词里；返回 (`@` 位置, 已输入文字)。"""
+        cursor = self._edit.textCursor()
+        pos = cursor.position()
+        text = self._edit.toPlainText()
+        prefix = text[:pos]
+        at = prefix.rfind("@")
+        if at < 0:
+            return None
+        before = prefix[at - 1] if at > 0 else ""
+        # 只把 ASCII 单词中的 @ 当邮箱/标识符；中文语句里的“请@工作流”
+        # 仍应正常打开候选。
+        if before and before.isascii() and (before.isalnum() or before == "_"):
+            return None
+        query = prefix[at + 1:]
+        if any(ch.isspace() for ch in query) or len(query) > 40:
+            return None
+        return at, query
+
+    def _on_input_changed(self) -> None:
+        if self._sanitizing_at:
+            return
+        self._sanitize_single_at()
+        self._sync_mentions()
+
+    def _sanitize_single_at(self) -> None:
+        """粘贴等路径也保证一个输入最多一个 `@`。"""
+        text = self._edit.toPlainText()
+        positions = [index for index, char in enumerate(text) if char == "@"]
+        if len(positions) <= 1:
+            return
+        cursor_pos = self._edit.textCursor().position()
+        self._sanitizing_at = True
+        try:
+            doc_cursor = QTextCursor(self._edit.document())
+            for index in reversed(positions[1:]):
+                doc_cursor.setPosition(index)
+                doc_cursor.setPosition(index + 1, QTextCursor.MoveMode.KeepAnchor)
+                doc_cursor.removeSelectedText()
+            removed_before = sum(1 for index in positions[1:] if index < cursor_pos)
+            new_pos = max(0, min(cursor_pos - removed_before,
+                                 len(text) - len(positions[1:])))
+            cursor = self._edit.textCursor()
+            cursor.setPosition(new_pos)
+            self._edit.setTextCursor(cursor)
+        finally:
+            self._sanitizing_at = False
+
+    def _sync_mentions(self) -> None:
+        context = self._mention_context()
+        if context is None or self._mention_provider is None:
+            self._close_mentions()
+            return
+        at, query = context
+        try:
+            items, empty_text = self._mention_provider()
+        except Exception as exc:  # noqa: BLE001 —— 菜单读不到能力不掀翻输入框
+            items, empty_text = [], f"读取可用能力失败：{exc}"
+        if self._mention_menu is None:
+            self._mention_menu = MentionMenu(
+                self.window(), title="选择 @ 的能力范围")
+            self._mention_menu.itemSelected.connect(self._insert_mention)
+        self._mention_start = at
+        self._mention_query = query
+        self._mention_menu.set_items(items, query, empty_text=empty_text)
+        self._position_mentions()
+        self._mention_menu.show()
+        self._mention_menu.raise_()
+        if not self._mention_focus_hook:
+            app = QGuiApplication.instance()
+            if app is not None:
+                app.focusChanged.connect(self._on_mention_focus_changed)
+                self._mention_focus_hook = True
+        if not self._mention_mouse_hook:
+            app = QGuiApplication.instance()
+            if app is not None:
+                app.installEventFilter(self)
+                self._mention_mouse_hook = True
+
+    def _position_mentions(self) -> None:
+        if self._mention_menu is None:
+            return
+        menu = self._mention_menu
+        menu.adjustSize()
+        anchor = self._edit.mapToGlobal(self._edit.cursorRect().topLeft())
+        x = max(0, anchor.x() - 8)
+        y = anchor.y() - menu.height() - 8
+        if y < 0:
+            y = anchor.y() + self._edit.cursorRect().height() + 8
+        parent = menu.parentWidget()
+        if parent is not None:
+            local = parent.mapFromGlobal(QPoint(x, y))
+            x = max(0, min(local.x(), parent.width() - menu.width()))
+            y = max(0, min(local.y(), parent.height() - menu.height()))
+        menu.move(x, y)
+
+    def _insert_mention(self, item: MentionItem) -> None:
+        start = self._mention_start
+        if start < 0:
+            return
+        cursor = self._edit.textCursor()
+        end = cursor.position()
+        if end < start or self._edit.toPlainText()[start:start + 1] != "@":
+            self._close_mentions()
+            return
+        cursor.setPosition(start)
+        cursor.setPosition(end, cursor.MoveMode.KeepAnchor)
+        cursor.insertText(f"@{item.inserted} ")
+        self._edit.setTextCursor(cursor)
+        self._close_mentions()
+        self._edit.setFocus()
+
+    def _close_mentions(self) -> None:
+        if self._mention_menu is not None:
+            self._mention_menu.close()
+        if self._mention_focus_hook:
+            app = QGuiApplication.instance()
+            if app is not None:
+                try:
+                    app.focusChanged.disconnect(self._on_mention_focus_changed)
+                except (TypeError, RuntimeError):
+                    pass
+            self._mention_focus_hook = False
+        if self._mention_mouse_hook:
+            app = QGuiApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+            self._mention_mouse_hook = False
+        self._mention_start = -1
+        self._mention_query = ""
+
+    def _on_mention_focus_changed(self, _old, new) -> None:
+        if self._mention_menu is None or not self._mention_menu.isVisible():
+            return
+        if new is self._edit or (
+                new is not None and self._mention_menu.isAncestorOf(new)):
+            return
+        self._close_mentions()

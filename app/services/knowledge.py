@@ -98,11 +98,11 @@ class KnowledgeService(Service):
     # 核心没连上时这些方法抛"连不上"，不冒充成功。
     # ------------------------------------------------------------------
     def doc_upload(
-        self, *, title: str, file_type: str, content: str, project_id: str = ""
+        self, *, title: str, file_type: str, content: str
     ) -> dict[str, Any]:
         """上传文档入库（核心侧审计三段式 + 文档/切片/索引同事务）。"""
         return self.provider.knowledge_doc_upload(
-            title=title, file_type=file_type, content=content, project_id=project_id,
+            title=title, file_type=file_type, content=content,
         )
 
     def doc_delete(self, doc_id: str) -> dict[str, Any]:
@@ -177,3 +177,61 @@ class KnowledgeService(Service):
         """删除本机语义模型（2026-10-04「能进也能出」；破坏性，确认在界面层）。
         如实回执 {deleted, detail}。"""
         return self.provider.knowledge_delete_model()
+
+    # ------------------------------------------------------------------
+    # P4 知识域：系统/平台共享/项目知识、精确选择、复制/发布、待归类
+    # ------------------------------------------------------------------
+    def selectable_platform(self) -> list[dict[str, Any]]:
+        """可选择的平台共享发布版本（只含已发布且未下架的精确版本）。"""
+        return self.provider.knowledge_selectable_platform()
+
+    def selections(self) -> list[dict[str, Any]]:
+        """当前项目明确选择的平台发布版本。"""
+        return self.provider.knowledge_selections()
+
+    def set_selection(self, logical_id: str, version_no: int, action: str) -> dict[str, Any]:
+        """select / upgrade / remove 当前项目的平台共享版本选择。"""
+        return self.provider.knowledge_set_selection(logical_id, version_no, action)
+
+    def copy_platform(self, logical_id: str, version_no: int, *,
+                      title: str = "", idem_key: str = "") -> dict[str, Any]:
+        """复制当前项目已选择的平台发布版本为独立项目文档。"""
+        return self.provider.knowledge_copy_platform(
+            logical_id, version_no, title=title, idem_key=idem_key)
+
+    def publish_project(self, doc_id: str, *, preview: bool = True, title: str = "",
+                        collection: str = "", idem_key: str = "") -> dict[str, Any]:
+        """把项目文档显式发布为平台共享知识（先 preview 脱敏，再确认发布）。"""
+        return self.provider.knowledge_publish_project(
+            doc_id, preview=preview, title=title, collection=collection, idem_key=idem_key)
+
+    def scope_summary(self) -> dict[str, Any]:
+        """当前项目知识范围统计（仅允许集合，不泄露其他项目）。"""
+        return self.provider.knowledge_scope()
+
+    def platform_entries(self, *, keyword: str = "") -> dict[str, Any]:
+        """平台知识管理入口：逻辑条目/草稿/发布版本（仅平台上下文）。"""
+        return self.provider.platform_knowledge_entries(keyword=keyword)
+
+    def save_platform_draft(self, *, logical_id: str = "", collection: str = "",
+                            title: str = "", content: str = "", meta: str = "") -> dict[str, Any]:
+        return self.provider.save_platform_knowledge_draft(
+            logical_id=logical_id, collection=collection, title=title,
+            content=content, meta=meta)
+
+    def publish_platform(self, logical_id: str, *, idem_key: str = "") -> dict[str, Any]:
+        return self.provider.publish_platform_knowledge(logical_id, idem_key=idem_key)
+
+    def withdraw_platform_version(self, logical_id: str, version_no: int, *,
+                                  reason: str = "") -> dict[str, Any]:
+        return self.provider.withdraw_platform_knowledge_version(
+            logical_id, version_no, reason=reason)
+
+    def delete_platform_version(self, logical_id: str, version_no: int) -> dict[str, Any]:
+        return self.provider.delete_platform_knowledge_version(logical_id, version_no)
+
+    def platform_version(self, logical_id: str, version_no: int) -> dict[str, Any] | None:
+        return self.provider.get_platform_knowledge_version(logical_id, version_no)
+
+    def rebuild_platform_index(self, *, fresh: bool = False) -> dict[str, Any]:
+        return self.provider.rebuild_platform_knowledge_index(fresh=fresh)

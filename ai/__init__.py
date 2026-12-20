@@ -29,4 +29,4 @@ from __future__ import annotations
 __all__ = ["__version__"]
 
 # 与设计方案 §3.9 的版本口径一致；`ai/` 独立于 core 的版本号演进。
-__version__ = "0.1.0-p0-1"
+__version__ = "0.2.0"

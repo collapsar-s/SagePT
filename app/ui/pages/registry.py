@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import QWidget
 from ..navigation import page_keys
 from .base import BasePage
 from .dashboard import DashboardPage
-from .placeholder import PlaceholderPage
+from .placeholder import PlaceholderPage, UnavailableCapabilityPage
 from .project_management import ProjectManagementPage
 from .ai_assistant import AIAssistantPage
 from .agents import AgentsPage
@@ -27,7 +27,6 @@ from .skills import SkillsPage
 from .vuln_center import VulnCenterPage
 from .task_center import TaskCenterPage
 from .tools import ToolsPage
-from .plans import PlansPage
 from .workflow import WorkflowPage
 
 #: 已实现的页面
@@ -45,11 +44,24 @@ _REAL_PAGES: dict[str, type[BasePage]] = {
     "ai_assistant": AIAssistantPage,
     "workflow": WorkflowPage,
     "task_center": TaskCenterPage,
-    "plans": PlansPage,
 }
+
+#: Platform-only pages remain reachable without an opened project and never
+#: display project-private business data.
+PLATFORM_PAGES: frozenset[str] = frozenset({
+    "project_management",
+    "tools",
+    "settings",
+})
+
+#: P1 deliberately closed these project domains; P2 keeps their navigation
+#: entries and renders an explicit unavailable state instead of rewiring them.
+_UNAVAILABLE_PROJECT_PAGES: frozenset[str] = frozenset()
 
 
 def create_page(page_key: str, window: QWidget | None = None) -> QWidget:
+    if page_key in _UNAVAILABLE_PROJECT_PAGES:
+        return UnavailableCapabilityPage(page_key, window)
     cls = _REAL_PAGES.get(page_key)
     if cls is not None:
         return cls(window)

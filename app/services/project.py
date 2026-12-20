@@ -6,8 +6,8 @@
 ## 项目是平台的"业务载体"
 
 SagePT 以**安全项目**为业务载体 —— 资产、漏洞、任务、工作流都挂在某个项目之下。
-因此「当前项目」是整个界面的背景设定（见 `services.session`），本抽屉只管
-**项目本身的读写**。
+项目目录属于平台入口；每个窗口的当前项目由 `WorkspaceController` 独立持有，
+本抽屉只管**项目元数据与管理动作**。
 
 ## 只提供界面用得上的方法
 
@@ -27,7 +27,7 @@ class ProjectService(Service):
     """项目管理抽屉。"""
 
     def stats(self) -> list[dict[str, Any]]:
-        """列表页顶部的统计卡（项目总数 / 进行中 / 已完成 / 高风险）。"""
+        """项目目录顶部的元数据统计（总数 / 进行中 / 已完成 / 已归档）。"""
         return self.provider.project_stats()
 
     def list(
@@ -35,7 +35,6 @@ class ProjectService(Service):
         *,
         keyword: str = "",
         status: str = "",
-        risk: str = "",
         sort: str = "",
     ) -> list[dict[str, Any]]:
         """项目列表。
@@ -43,22 +42,7 @@ class ProjectService(Service):
         这组筛选参数是**长期契约**：现在在本地过滤，接入 Go Core 后直接变成
         后端的查询条件，签名不变（见设计方案 §8.1）。
         """
-        return self.provider.projects(keyword=keyword, status=status, risk=risk, sort=sort)
-
-    def selectable_names(self) -> list[str]:
-        """「当前项目」这类**上下文选择器**用的名单：**不含已归档项目**。
-
-        ⚠️ 与 `session.project_names()` 的区别要记牢（2026-09-20 实测确认，
-        别"顺手"把两处合成一处）：
-        - `session.project_names()` —— **含归档**，服务**筛选**下拉：
-          归档项目的旧任务 / 资产 / 漏洞仍要能筛出来，过滤掉就再也找不到了；
-        - 本方法 —— **不含归档**，服务"当前上下文"入口（顶栏切换器 / 首页卡片）：
-          在一个已归档的项目里工作没有意义（核心会拒绝一切新写入）。
-
-        实现照既有先例（`recon/dialogs.py` 与 `vuln_center/dialogs.py` 的
-        `_project_options()`）：**从项目列表按状态过滤，不新增取数接口**。
-        """
-        return [row["name"] for row in self.list() if row["status"] != "已归档"]
+        return self.provider.projects(keyword=keyword, status=status, sort=sort)
 
     def detail(self, project_id: str) -> dict[str, Any] | None:
         """项目详情：概览 / 资产 / 漏洞 / 任务 / 工作流 / 操作记录 六块的数据。"""
@@ -73,9 +57,9 @@ class ProjectService(Service):
         return self.provider.project(project_id)
 
     # ------------------------------------------------------------- 报告
-    def reports(self, project_id: str) -> list[dict[str, Any]]:
+    def reports(self) -> list[dict[str, Any]]:
         """项目内报告台账（详情页「报告」页签的数据源）。"""
-        return self.provider.reports(project_id)
+        return self.provider.reports()
 
     def generate_report(self, **fields: Any) -> dict[str, Any]:
         """生成一份报告（写路径）。

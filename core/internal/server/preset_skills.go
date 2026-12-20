@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 	"github.com/sagept/sagept/core/internal/tools"
@@ -16,8 +17,9 @@ import (
 //
 // ## 为什么要有这一份
 //
-// 技能表是"AI 能调用什么"的唯一来源（`tools.AITools` 按已启用技能派生）。
-// 空表 = AI 一个工具都拿不到 —— 那不该是刚装好程序时的默认状态。
+// 技能表是"智能体运行能调用什么"的唯一来源（`tools.AITools` 按智能体
+// 绑定的已启用技能派生）。空表 = 智能体一个工具都拿不到 —— 那不该是刚装好
+// 程序时的默认状态（AI 对话不直接执行技能）。
 // 所以随程序带一份开箱可用的能力清单，**首次启动装一次**（`SeedPresetSkills`）。
 //
 // ## 为什么写在 Go 里，而不是像 POC 预置那样放 YAML
@@ -30,7 +32,7 @@ import (
 //
 // ## 为什么清单里没有"全端口扫描"
 //
-// 它是唯一的破坏性工具，会惊动目标。要不要让它出现在 AI 手里是**使用者的
+// 它是唯一的破坏性工具，会惊动目标。要不要让它出现在智能体手里是**使用者的
 // 产品决定**，不是随程序预置的默认值 —— 想用的人自己建一条技能绑上
 // （建出来默认是关的，还要再手动打开一次）。预置这一批只放**开箱安全**的八条，
 // 由 `preset_skills_test.go` 钉住。
@@ -175,6 +177,13 @@ func presetSkillInputSchema() string {
 func importPresetSkills(ctx context.Context, deps Deps) (
 	installed, skipped int, failed []*pb.PresetSkillFailure, serr *status.Error,
 ) {
+	if _, ok := projectscope.FromContext(ctx); !ok {
+		// 预置导入是平台目录操作：显式走平台上下文，避免把旧待归类技能
+		// （owner_kind=unassigned）误当成“平台已有同名技能”而跳过重新装入。
+		ctx = projectscope.WithContext(ctx, projectscope.Resolved{
+			Class: projectscope.ClassPlatform,
+		})
+	}
 	list, err := LoadPresetSkills()
 	if err != nil {
 		// 预置清单坏了 = **发布物**的问题，不是使用者的输入问题 —— 如实这么说。
@@ -237,8 +246,9 @@ func (s *skillServer) ImportPresetSkills(
 
 // SeedPresetSkills 在**从没装过预置**时装一次（核心启动时调用）。
 //
-// 为什么要有这一步：技能表是"AI 能调用什么"的唯一来源。空表 = AI 一个工具都
-// 拿不到 —— 那不该是刚装好程序时的默认状态。装一次之后，AI 开箱就能动手。
+// 为什么要有这一步：技能表是"智能体运行能调用什么"的唯一来源。空表 = 智能体
+// 一个工具都拿不到 —— 那不该是刚装好程序时的默认状态。装一次之后，智能体
+// 绑上这些技能就能执行；AI 对话本身仍不直接持有执行能力。
 //
 // ⚠️ **只装一次**：settings 里落一个标记（`presetSeedKey`）。之后即使使用者
 // 把预置技能全删了，也不会在下次启动被塞回来 —— **删掉是使用者的决定，

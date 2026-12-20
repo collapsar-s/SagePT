@@ -24,6 +24,7 @@ from ai.protocols import (
     FrameEOF,
     MAX_FRAME_SIZE,
     PeerCaller,
+    RequestCancelled,
     RequestPeer,
     RPCError,
     error_response,
@@ -239,6 +240,45 @@ class TestServe(unittest.TestCase):
         self.assertEqual(resp["result"], {"text": "你好"})
 
 
+class TestCancellableOutboundCall(unittest.TestCase):
+    def test_parent_cancel_sends_cancel_frame_for_outbound_request(self) -> None:
+        """父对话取消时，Python→Core 的在途能力请求必须带 req_id 停手。
+
+        只丢掉本地等待不够：Core 若没收到 cancel，仍会继续生成报告/草稿或
+        启动运行。这里用真正 PeerCaller 验证请求帧与取消帧严格配对。
+        """
+        cancel = threading.Event()
+        failures: list[BaseException] = []
+        frames: list[bytes] = []
+        peer = PeerCaller(frames.append, outbound_allowed={"capability.invoke"})
+
+        def worker() -> None:
+            try:
+                peer.call(
+                    "capability.invoke", {"capability_id": "workflow.draft.create"},
+                    timeout=5, cancel_when=cancel.is_set)
+            except RequestCancelled as exc:
+                failures.append(exc)
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        deadline = time.monotonic() + 2
+        while not frames and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(frames), 1, "应先发出 capability.invoke 请求帧")
+        request_msg = parse_message(frames[0])
+        cancel.set()
+        thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive(), "取消后出站等待必须立即结束")
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(len(frames), 2, "取消时必须再发一个 cancel 通知帧")
+        cancel_msg = parse_message(frames[1])
+        self.assertEqual(cancel_msg["kind"], "notification")
+        self.assertEqual(cancel_msg["method"], "cancel")
+        self.assertEqual(cancel_msg["params"]["req_id"], request_msg["id"])
+
+
 class TestPeerCaller(unittest.TestCase):
     def test_empty_allowlist_blocks_write_before_any_byte(self) -> None:
         # 铁律 3 的落点：白名单检查在**写线之前** —— 违规调用连一个字节都发不出去
@@ -433,7 +473,7 @@ class TestChannelSelection(unittest.TestCase):
 
         class FakeAssistant:
             def run(self, **kwargs):
-                captured["session_id"] = kwargs["session_id"]
+                captured["run_kwargs"] = kwargs
                 return _FakeOutcome()
 
         class _FakeOutcome:
@@ -448,11 +488,14 @@ class TestChannelSelection(unittest.TestCase):
         with unittest.mock.patch.object(entry, "_build_chat_assistant", fake_build), \
              unittest.mock.patch.object(entry, "_data_root", lambda _explicit: Path("/tmp")):
             result = entry._llm_chat(
-                {"content": "你好", "session_id": "sess-1", "channel_id": " ch-b "},
+                {"content": "你好", "execution_auth": "auth-1", "channel_id": " ch-b "},
                 None)
 
         self.assertEqual(captured["channel_id"], "ch-b")
-        self.assertEqual(captured["session_id"], "sess-1")
+        self.assertEqual(captured["run_kwargs"]["execution_auth"], "auth-1")
+        self.assertNotIn("project_id", captured["run_kwargs"])
+        self.assertNotIn("session_id", captured["run_kwargs"])
+        self.assertNotIn("user_message_id", captured["run_kwargs"])
         self.assertEqual(result["model"], "model-b")
 
 
@@ -462,9 +505,11 @@ class TestOutboundPolicy(unittest.TestCase):
     def test_outbound_allowed_is_exactly_the_read_only_set(self) -> None:
         from ai.__main__ import OUTBOUND_ALLOWED
 
-        # 只允许这四条：
-        #   tool.invoke      —— AI 干活。核心把它翻译成一次建任务（审计三段式
+        # 只允许这五条：
+        #   tool.invoke      —— 智能体干活。核心把它翻译成一次建任务（审计三段式
         #                       在核心侧，AI 层自己碰不到库）；
+        #   capability.invoke —— AI 对话调平台能力的唯一入口（2026-12-11）；
+        #                       能力编号、会话项目、调用方与智能体权限由核心判定；
         #   knowledge.search —— AI 查本机知识库（2026-10-02，只读、不建任务）；
         #   knowledge.chunks —— AI 取切片原文建索引（2026-10-03，只读）；
         #   knowledge.vector_report —— 向量状态上报（2026-10-03）。唯一一条
@@ -473,9 +518,18 @@ class TestOutboundPolicy(unittest.TestCase):
         #                       既定降级「状态表 + 对账」的核心侧通道
         #                       （V6.2 §6.3.2）。知识库**内容**的写入口
         #                       永远不许进这里（§8.2 铁律 3 + 设计 §7）。
-        self.assertEqual(OUTBOUND_ALLOWED, frozenset({
-            "tool.invoke", "knowledge.search", "knowledge.chunks", "knowledge.vector_report",
-        }))
+        self.assertEqual(
+            OUTBOUND_ALLOWED,
+            frozenset({"execution.check", "capability.invoke", "tool.invoke"}),
+        )
+        for legacy in (
+            "knowledge.search",
+            "knowledge.chunks",
+            "knowledge.vector_report",
+            "rag.search",
+            "vector.rebuild",
+        ):
+            self.assertNotIn(legacy, OUTBOUND_ALLOWED)
 
     def test_outbound_allowlist_matches_the_core_gate(self) -> None:
         """两侧白名单必须**同源**：Python 放行的每一条，核心闸门都得认。
@@ -494,8 +548,7 @@ class TestOutboundPolicy(unittest.TestCase):
         src = (root / "core/internal/aibridge/whitelist.go").read_text(encoding="utf-8")
         block = src.split("var peerAllowedMethods", 1)[1].split("}", 1)[0]
         core = set(re.findall(r'"([^"]+)"\s*:\s*true', block))
-        # 正则没抓到 = 白名单的写法变了（改这条断言，别把闸门测试改成空转）
-        self.assertTrue(core, "没能从 peerAllowedMethods 里解析出任何方法名")
+        # P1 没有任何放行项；两侧都必须为空，不能悄悄回退到旧全局入口。
         self.assertEqual(set(OUTBOUND_ALLOWED), core)
 
     def test_main_wires_handler_and_allowlist(self) -> None:
@@ -570,6 +623,19 @@ class TestChatToolList(unittest.TestCase):
         # 缺 parameters 时给空对象（下游要把它当 JSON Schema 用，不能是 None）
         self.assertEqual(specs[0].parameters, {})
 
+    def test_capability_id_is_preserved(self) -> None:
+        """能力清单的稳定标识必须原样进入 ToolSpec，否则会退化成技能调用。"""
+        from ai.__main__ import _tool_specs
+
+        specs = _tool_specs([{
+            "alias": "knowledge_search",
+            "capability_id": "knowledge.search",
+            "display_name": "检索知识库",
+            "description": "按需检索",
+            "parameters": {"type": "object", "properties": {}},
+        }])
+        self.assertEqual(specs[0].capability_id, "knowledge.search")
+
     def test_llm_chat_forwards_tool_list_to_assistant(self) -> None:
         """_llm_chat 必须把载荷里的 tools 翻好、交给执行件。"""
         import ai.__main__ as entry
@@ -582,6 +648,7 @@ class TestChatToolList(unittest.TestCase):
 
         class FakeAssistant:
             def run(self, **kwargs):
+                captured["run_kwargs"] = kwargs
                 return _FakeOutcome()
 
         def fake_build(data_root, channel_id="", tools=()):
@@ -591,13 +658,42 @@ class TestChatToolList(unittest.TestCase):
         with unittest.mock.patch.object(entry, "_build_chat_assistant", fake_build), \
              unittest.mock.patch.object(entry, "_data_root", lambda _explicit: Path("/tmp")):
             entry._llm_chat(
-                {"content": "扫一下 example.com", "session_id": "sess-1",
+                {"content": "扫一下 example.com", "execution_auth": "auth-1",
                  "tools": self._SAMPLE},
                 None)
 
         tools = captured["tools"]
         self.assertEqual([t.name for t in tools], ["port_scan", "t-aaaa"])
         self.assertIn("端口扫描（内置）", tools[0].description)
+        self.assertEqual(captured["run_kwargs"]["execution_auth"], "auth-1")
+        self.assertNotIn("project_id", captured["run_kwargs"])
+        self.assertNotIn("session_id", captured["run_kwargs"])
+
+    def test_scope_search_forwards_scoped_candidates(self) -> None:
+        """向量查询必须把 Core 的范围化集合与允许 doc_id 原样传给向量层。"""
+        import ai.__main__ as entry
+
+        captured: dict = {}
+
+        def fake_scoped(data_root, query, **kwargs):  # noqa: ARG001
+            captured.update({"query": query, **kwargs})
+            return {"semantic_used": False, "semantic_note": "x", "candidates": []}
+
+        with unittest.mock.patch(
+            "ai.rag.search.scoped_semantic_candidates", fake_scoped,
+        ):
+            out = entry._vector_scope_search({
+                "query": "nmap",
+                "top_k": 5,
+                "collections": ["kb_project_a"],
+                "allowed_doc_ids": ["d1"],
+            }, None)
+
+        self.assertEqual(captured["collections"], ["kb_project_a"])
+        self.assertEqual(captured["allowed_doc_ids"], ["d1"])
+        self.assertFalse(out["semantic_used"])
+        # 旧无作用域处理器必须已从正式模块退出（P5）。
+        self.assertFalse(hasattr(entry, "_rag_search"))
 
     def test_tool_payload_keys_match_the_core_contract(self) -> None:
         """跨语言契约：**核心发的 JSON 键 = 本层读的键**（两个方向都钉住）。
@@ -618,6 +714,12 @@ class TestChatToolList(unittest.TestCase):
             encoding="utf-8")
         go_block = go_src.split("type AITool struct {")[1].split("}")[0]
         go_keys = set(re.findall(r'json:"([a-z_]+)"', go_block))
+        # 能力清单是另一张表：从 capability.invoke 的目录组装处扫出它真正
+        # 下发的键（2026-12-11 起对话路径只发这张表）。
+        cap_src = (root / "core" / "internal" / "server" / "capability_invoke.go").read_text(
+            encoding="utf-8")
+        cap_block = cap_src.split("out = append(out, map[string]any{")[1].split("})")[0]
+        go_keys |= set(re.findall(r'"([a-z_]+)":', cap_block))
 
         py_src = (root / "ai" / "__main__.py").read_text(encoding="utf-8")
         py_keys = set(re.findall(r'item\.get\("([a-z_]+)"\)', py_src))

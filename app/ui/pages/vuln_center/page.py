@@ -14,7 +14,7 @@ from . import export as vuln_export
 from .dialogs import PocFormDialog, VulnFormDialog, VulnScanDialog
 from .detail_view import VulnDetailView
 from .list_view import VulnListView
-from .poc_view import PocListView
+from ..placeholder import CapabilityUnavailablePanel
 from ....services import services
 
 #: 页面级页签。原为三个（含「复测管理」）—— 2026-09-20 随「修复 / 复测」环节
@@ -82,10 +82,12 @@ class VulnCenterPage(BasePage):
         # POC 库（设计 §6.2.5：在漏洞中心内，不独立成导航）。
         # ⚠️ 取数走 `on_enter()` 懒加载（`_on_tab_changed` 会调 `refresh`）——
         #    构造期不取数，否则「界面零变化」基线会报轨迹不一致。
-        self.poc_view = PocListView(window)
-        self.poc_view.addRequested.connect(self.create_poc)
-        self.poc_view.importPresetsRequested.connect(self.import_preset_pocs)
-        self.poc_view.deleteRequested.connect(self.delete_poc)
+        self.poc_view = CapabilityUnavailablePanel(
+            "POC 库 · 当前不可用",
+            "POC 域在 P1 项目隔离改造中已关闭，当前保留入口并明确不可用；"
+            "POC 归属与执行授权属于 P3，不在此重新接线旧全局目录。",
+            icon="lock",
+        )
         self.tab_stack.addWidget(self.poc_view)
 
         # ---------------- 详情视图 ----------------

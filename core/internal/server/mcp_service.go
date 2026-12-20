@@ -66,6 +66,12 @@ func (s mcpServiceServer) mcpStatus() (*pb.McpStatus, *status.Error) {
 			Description: t.Description,
 		})
 	}
+	if s.deps.McpBindings != nil {
+		if binding, ok := s.deps.McpBindings.Current(context.Background()); ok {
+			out.ProjectBound = true
+			out.BoundProjectId = binding.ProjectID
+		}
+	}
 	return out, nil
 }
 
@@ -92,12 +98,60 @@ func (s mcpServiceServer) SetMcpEnabled(
 		serr = toStatus(s.deps.Mcp.Start(context.Background()))
 	} else {
 		serr = toStatus(s.deps.Mcp.Stop(context.Background()))
+		s.deps.McpBindings.Clear()
 	}
 	st, merr := s.mcpStatus()
 	if merr != nil {
 		return nil, grpcstatus.Error(codes.Internal, merr.Message)
 	}
 	return &pb.SetMcpEnabledResponse{Status: statusFrom(serr), Mcp: st}, nil
+}
+
+func (s mcpServiceServer) BindMcpToCurrentProject(
+	ctx context.Context, _ *pb.BindMcpToCurrentProjectRequest,
+) (*pb.BindMcpToCurrentProjectResponse, error) {
+	if s.deps.Mcp == nil {
+		return nil, grpcstatus.Error(codes.Internal, "对外 MCP 服务未装配")
+	}
+	binding, serr := s.deps.McpBindings.Bind(ctx)
+	if serr != nil {
+		return &pb.BindMcpToCurrentProjectResponse{
+			Status: statusFrom(serr),
+		}, nil
+	}
+	st, merr := s.mcpStatus()
+	if merr != nil {
+		return nil, grpcstatus.Error(codes.Internal, merr.Message)
+	}
+	return &pb.BindMcpToCurrentProjectResponse{
+		Status: statusOK(),
+		Binding: &pb.McpProjectBinding{
+			BindingId: binding.ID, ProjectId: binding.ProjectID,
+			ScopeId: binding.ScopeID, WindowId: binding.WindowID,
+			Service:   binding.Service,
+			CreatedAt: binding.CreatedAt.UTC().Format(time.RFC3339),
+		},
+		Mcp: st,
+	}, nil
+}
+
+func (s mcpServiceServer) UnbindMcpFromCurrentProject(
+	ctx context.Context, _ *pb.UnbindMcpFromCurrentProjectRequest,
+) (*pb.UnbindMcpFromCurrentProjectResponse, error) {
+	if s.deps.Mcp == nil {
+		return nil, grpcstatus.Error(codes.Internal, "对外 MCP 服务未装配")
+	}
+	serr := s.deps.McpBindings.Unbind(ctx)
+	if serr != nil {
+		return &pb.UnbindMcpFromCurrentProjectResponse{
+			Status: statusFrom(serr),
+		}, nil
+	}
+	st, merr := s.mcpStatus()
+	if merr != nil {
+		return nil, grpcstatus.Error(codes.Internal, merr.Message)
+	}
+	return &pb.UnbindMcpFromCurrentProjectResponse{Status: statusOK(), Mcp: st}, nil
 }
 
 // SetMcpPort 改端口：成功落 `settings`（唯一来源）；失败也把当前状态带回去 ——

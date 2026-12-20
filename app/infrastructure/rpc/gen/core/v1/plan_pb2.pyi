@@ -66,10 +66,9 @@ class ListPlansResponse(_message.Message):
     def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., plans: _Optional[_Iterable[_Union[ScheduledPlan, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageResponse, _Mapping]] = ...) -> None: ...
 
 class UpsertPlanRequest(_message.Message):
-    __slots__ = ("id", "name", "project_id", "tool", "target", "ports", "schedule_kind", "schedule_value", "enabled")
+    __slots__ = ("id", "name", "tool", "target", "ports", "schedule_kind", "schedule_value", "enabled")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TOOL_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     PORTS_FIELD_NUMBER: _ClassVar[int]
@@ -78,14 +77,13 @@ class UpsertPlanRequest(_message.Message):
     ENABLED_FIELD_NUMBER: _ClassVar[int]
     id: str
     name: str
-    project_id: str
     tool: str
     target: str
     ports: _containers.RepeatedScalarFieldContainer[int]
     schedule_kind: str
     schedule_value: str
     enabled: bool
-    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., project_id: _Optional[str] = ..., tool: _Optional[str] = ..., target: _Optional[str] = ..., ports: _Optional[_Iterable[int]] = ..., schedule_kind: _Optional[str] = ..., schedule_value: _Optional[str] = ..., enabled: _Optional[bool] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., tool: _Optional[str] = ..., target: _Optional[str] = ..., ports: _Optional[_Iterable[int]] = ..., schedule_kind: _Optional[str] = ..., schedule_value: _Optional[str] = ..., enabled: _Optional[bool] = ...) -> None: ...
 
 class UpsertPlanResponse(_message.Message):
     __slots__ = ("status", "plan", "created")

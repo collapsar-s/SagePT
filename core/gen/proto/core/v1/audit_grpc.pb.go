@@ -44,15 +44,8 @@ const (
 //
 // AuditService 是审计链的唯一读取入口（写入不对外：唯一写者是核心自己）。
 type AuditServiceClient interface {
-	// QueryAuditLog 翻审计账，可按 项目 / 操作者 / 事件类型 三者**任意组合**过滤，
-	// 按 seq 倒序（最新在前）返回。
-	//
-	// 三个过滤条件都是"空串 = 不过滤"，所以同一个方法同时服务两种用法：
-	//
-	//	· 项目详情「操作记录」—— 只给 project_id；
-	//	· 系统设置 → 日志 的全局检索（D-23 / C-14）—— 三个都可给、也可都不给。
-	//
-	// 不做成两个方法：查询计划完全一样，多一个方法就多一份要同步的语义。
+	// QueryAuditLog 只读取当前项目作用域内的审计记录；操作者 / 事件类型为
+	// “空串 = 当前项目内不过滤”。平台上下文不得调用本方法浏览项目内容。
 	//
 	// **过滤掉链机制记录**（`audit_committed` / `audit_aborted` / `clock_skew_detected`）：
 	// 按 §5.4.4，三段式第 ③ 步在把 intent 更新为 committed 之外，还会
@@ -86,15 +79,8 @@ func (c *auditServiceClient) QueryAuditLog(ctx context.Context, in *QueryAuditLo
 //
 // AuditService 是审计链的唯一读取入口（写入不对外：唯一写者是核心自己）。
 type AuditServiceServer interface {
-	// QueryAuditLog 翻审计账，可按 项目 / 操作者 / 事件类型 三者**任意组合**过滤，
-	// 按 seq 倒序（最新在前）返回。
-	//
-	// 三个过滤条件都是"空串 = 不过滤"，所以同一个方法同时服务两种用法：
-	//
-	//	· 项目详情「操作记录」—— 只给 project_id；
-	//	· 系统设置 → 日志 的全局检索（D-23 / C-14）—— 三个都可给、也可都不给。
-	//
-	// 不做成两个方法：查询计划完全一样，多一个方法就多一份要同步的语义。
+	// QueryAuditLog 只读取当前项目作用域内的审计记录；操作者 / 事件类型为
+	// “空串 = 当前项目内不过滤”。平台上下文不得调用本方法浏览项目内容。
 	//
 	// **过滤掉链机制记录**（`audit_committed` / `audit_aborted` / `clock_skew_detected`）：
 	// 按 §5.4.4，三段式第 ③ 步在把 intent 更新为 committed 之外，还会

@@ -30,28 +30,17 @@ const (
 )
 
 type Project struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // UUID
-	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Status      string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`                        // preparing / active / paused / completed / archived
-	RoeLevel    string                 `protobuf:"bytes,5,opt,name=roe_level,json=roeLevel,proto3" json:"roe_level,omitempty"`    // lenient / standard / strict
-	OwnerId     string                 `protobuf:"bytes,6,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`       // V1 单用户，预留多用户
-	CreatedAt   string                 `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // RFC 3339 UTC
-	UpdatedAt   string                 `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"` // RFC 3339 UTC
-	// ---- 名下数据量（项目列表的「资产数 / 漏洞数」两列）----
-	//
-	// 由核心**一次分组查询**算好给界面（§6.1.3「一次聚合查询，避免 N+1」），
-	// 界面不自己按严重程度过滤 —— 「高风险」的判据只有一份
-	// （`core/internal/storage.IsHighSeverity`）。本项目"同一语义两处实现"
-	// 已复发多次，所以宁可多搬两个字段，也不让界面复制规则。
-	AssetCount int64 `protobuf:"varint,9,opt,name=asset_count,json=assetCount,proto3" json:"asset_count,omitempty"`
-	VulnCount  int64 `protobuf:"varint,10,opt,name=vuln_count,json=vulnCount,proto3" json:"vuln_count,omitempty"`
-	// high_risk_vuln_count = 严重 + 高危的条数。**这就是「高风险项目」的判据**：
-	// > 0 即高风险（见 ProjectStats.high_risk 的同一口径）。
-	HighRiskVulnCount int64 `protobuf:"varint,11,opt,name=high_risk_vuln_count,json=highRiskVulnCount,proto3" json:"high_risk_vuln_count,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // UUID
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	Status        string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`                        // preparing / active / paused / completed / archived
+	RoeLevel      string                 `protobuf:"bytes,5,opt,name=roe_level,json=roeLevel,proto3" json:"roe_level,omitempty"`    // lenient / standard / strict
+	OwnerId       string                 `protobuf:"bytes,6,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`       // V1 单用户，预留多用户
+	CreatedAt     string                 `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // RFC 3339 UTC
+	UpdatedAt     string                 `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"` // RFC 3339 UTC
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Project) Reset() {
@@ -138,27 +127,6 @@ func (x *Project) GetUpdatedAt() string {
 		return x.UpdatedAt
 	}
 	return ""
-}
-
-func (x *Project) GetAssetCount() int64 {
-	if x != nil {
-		return x.AssetCount
-	}
-	return 0
-}
-
-func (x *Project) GetVulnCount() int64 {
-	if x != nil {
-		return x.VulnCount
-	}
-	return 0
-}
-
-func (x *Project) GetHighRiskVulnCount() int64 {
-	if x != nil {
-		return x.HighRiskVulnCount
-	}
-	return 0
 }
 
 type CreateProjectRequest struct {
@@ -809,11 +777,399 @@ func (x *ImportProjectResponse) GetStatus() *Status {
 	return nil
 }
 
+type OpenProjectScopeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	WindowId      string                 `protobuf:"bytes,2,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenProjectScopeRequest) Reset() {
+	*x = OpenProjectScopeRequest{}
+	mi := &file_core_v1_project_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenProjectScopeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenProjectScopeRequest) ProtoMessage() {}
+
+func (x *OpenProjectScopeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_project_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenProjectScopeRequest.ProtoReflect.Descriptor instead.
+func (*OpenProjectScopeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_project_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *OpenProjectScopeRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *OpenProjectScopeRequest) GetWindowId() string {
+	if x != nil {
+		return x.WindowId
+	}
+	return ""
+}
+
+type ProjectScope struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScopeId       string                 `protobuf:"bytes,1,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
+	ProjectId     string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	WindowId      string                 `protobuf:"bytes,3,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	CreatedAt     string                 `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	LastRenewedAt string                 `protobuf:"bytes,5,opt,name=last_renewed_at,json=lastRenewedAt,proto3" json:"last_renewed_at,omitempty"`
+	ExpiresAt     string                 `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectScope) Reset() {
+	*x = ProjectScope{}
+	mi := &file_core_v1_project_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectScope) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectScope) ProtoMessage() {}
+
+func (x *ProjectScope) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_project_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectScope.ProtoReflect.Descriptor instead.
+func (*ProjectScope) Descriptor() ([]byte, []int) {
+	return file_core_v1_project_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ProjectScope) GetScopeId() string {
+	if x != nil {
+		return x.ScopeId
+	}
+	return ""
+}
+
+func (x *ProjectScope) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ProjectScope) GetWindowId() string {
+	if x != nil {
+		return x.WindowId
+	}
+	return ""
+}
+
+func (x *ProjectScope) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *ProjectScope) GetLastRenewedAt() string {
+	if x != nil {
+		return x.LastRenewedAt
+	}
+	return ""
+}
+
+func (x *ProjectScope) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
+}
+
+type OpenProjectScopeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Scope         *ProjectScope          `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenProjectScopeResponse) Reset() {
+	*x = OpenProjectScopeResponse{}
+	mi := &file_core_v1_project_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenProjectScopeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenProjectScopeResponse) ProtoMessage() {}
+
+func (x *OpenProjectScopeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_project_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenProjectScopeResponse.ProtoReflect.Descriptor instead.
+func (*OpenProjectScopeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_project_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *OpenProjectScopeResponse) GetScope() *ProjectScope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+func (x *OpenProjectScopeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+type RenewProjectScopeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScopeId       string                 `protobuf:"bytes,1,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
+	WindowId      string                 `protobuf:"bytes,2,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenewProjectScopeRequest) Reset() {
+	*x = RenewProjectScopeRequest{}
+	mi := &file_core_v1_project_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewProjectScopeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewProjectScopeRequest) ProtoMessage() {}
+
+func (x *RenewProjectScopeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_project_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenewProjectScopeRequest.ProtoReflect.Descriptor instead.
+func (*RenewProjectScopeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_project_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *RenewProjectScopeRequest) GetScopeId() string {
+	if x != nil {
+		return x.ScopeId
+	}
+	return ""
+}
+
+func (x *RenewProjectScopeRequest) GetWindowId() string {
+	if x != nil {
+		return x.WindowId
+	}
+	return ""
+}
+
+type RenewProjectScopeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Scope         *ProjectScope          `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenewProjectScopeResponse) Reset() {
+	*x = RenewProjectScopeResponse{}
+	mi := &file_core_v1_project_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewProjectScopeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewProjectScopeResponse) ProtoMessage() {}
+
+func (x *RenewProjectScopeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_project_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenewProjectScopeResponse.ProtoReflect.Descriptor instead.
+func (*RenewProjectScopeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_project_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RenewProjectScopeResponse) GetScope() *ProjectScope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+func (x *RenewProjectScopeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+type CloseProjectScopeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScopeId       string                 `protobuf:"bytes,1,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
+	WindowId      string                 `protobuf:"bytes,2,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CloseProjectScopeRequest) Reset() {
+	*x = CloseProjectScopeRequest{}
+	mi := &file_core_v1_project_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloseProjectScopeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloseProjectScopeRequest) ProtoMessage() {}
+
+func (x *CloseProjectScopeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_project_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloseProjectScopeRequest.ProtoReflect.Descriptor instead.
+func (*CloseProjectScopeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_project_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *CloseProjectScopeRequest) GetScopeId() string {
+	if x != nil {
+		return x.ScopeId
+	}
+	return ""
+}
+
+func (x *CloseProjectScopeRequest) GetWindowId() string {
+	if x != nil {
+		return x.WindowId
+	}
+	return ""
+}
+
+type CloseProjectScopeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CloseProjectScopeResponse) Reset() {
+	*x = CloseProjectScopeResponse{}
+	mi := &file_core_v1_project_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloseProjectScopeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloseProjectScopeResponse) ProtoMessage() {}
+
+func (x *CloseProjectScopeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_project_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloseProjectScopeResponse.ProtoReflect.Descriptor instead.
+func (*CloseProjectScopeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_project_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *CloseProjectScopeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
 var File_core_v1_project_proto protoreflect.FileDescriptor
 
 const file_core_v1_project_proto_rawDesc = "" +
 	"\n" +
-	"\x15core/v1/project.proto\x12\acore.v1\x1a\x14core/v1/common.proto\"\xce\x02\n" +
+	"\x15core/v1/project.proto\x12\acore.v1\x1a\x14core/v1/common.proto\"\xdd\x01\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -824,13 +1180,7 @@ const file_core_v1_project_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\a \x01(\tR\tcreatedAt\x12\x1d\n" +
 	"\n" +
-	"updated_at\x18\b \x01(\tR\tupdatedAt\x12\x1f\n" +
-	"\vasset_count\x18\t \x01(\x03R\n" +
-	"assetCount\x12\x1d\n" +
-	"\n" +
-	"vuln_count\x18\n" +
-	" \x01(\x03R\tvulnCount\x12/\n" +
-	"\x14high_risk_vuln_count\x18\v \x01(\x03R\x11highRiskVulnCount\"i\n" +
+	"updated_at\x18\b \x01(\tR\tupdatedAt\"i\n" +
 	"\x14CreateProjectRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1b\n" +
@@ -869,14 +1219,45 @@ const file_core_v1_project_proto_rawDesc = "" +
 	"\apayload\x18\x01 \x01(\fR\apayload\"l\n" +
 	"\x15ImportProjectResponse\x12*\n" +
 	"\aproject\x18\x01 \x01(\v2\x10.core.v1.ProjectR\aproject\x12'\n" +
-	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status2\xf0\x03\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"U\n" +
+	"\x17OpenProjectScopeRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1b\n" +
+	"\twindow_id\x18\x02 \x01(\tR\bwindowId\"\xcb\x01\n" +
+	"\fProjectScope\x12\x19\n" +
+	"\bscope_id\x18\x01 \x01(\tR\ascopeId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x1b\n" +
+	"\twindow_id\x18\x03 \x01(\tR\bwindowId\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x04 \x01(\tR\tcreatedAt\x12&\n" +
+	"\x0flast_renewed_at\x18\x05 \x01(\tR\rlastRenewedAt\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x06 \x01(\tR\texpiresAt\"p\n" +
+	"\x18OpenProjectScopeResponse\x12+\n" +
+	"\x05scope\x18\x01 \x01(\v2\x15.core.v1.ProjectScopeR\x05scope\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"R\n" +
+	"\x18RenewProjectScopeRequest\x12\x19\n" +
+	"\bscope_id\x18\x01 \x01(\tR\ascopeId\x12\x1b\n" +
+	"\twindow_id\x18\x02 \x01(\tR\bwindowId\"q\n" +
+	"\x19RenewProjectScopeResponse\x12+\n" +
+	"\x05scope\x18\x01 \x01(\v2\x15.core.v1.ProjectScopeR\x05scope\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"R\n" +
+	"\x18CloseProjectScopeRequest\x12\x19\n" +
+	"\bscope_id\x18\x01 \x01(\tR\ascopeId\x12\x1b\n" +
+	"\twindow_id\x18\x02 \x01(\tR\bwindowId\"D\n" +
+	"\x19CloseProjectScopeResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status2\x81\x06\n" +
 	"\x0eProjectService\x12N\n" +
 	"\rCreateProject\x12\x1d.core.v1.CreateProjectRequest\x1a\x1e.core.v1.CreateProjectResponse\x12N\n" +
 	"\rUpdateProject\x12\x1d.core.v1.UpdateProjectRequest\x1a\x1e.core.v1.UpdateProjectResponse\x12K\n" +
 	"\fListProjects\x12\x1c.core.v1.ListProjectsRequest\x1a\x1d.core.v1.ListProjectsResponse\x12Q\n" +
 	"\x0eArchiveProject\x12\x1e.core.v1.ArchiveProjectRequest\x1a\x1f.core.v1.ArchiveProjectResponse\x12N\n" +
 	"\rExportProject\x12\x1d.core.v1.ExportProjectRequest\x1a\x1e.core.v1.ExportProjectResponse\x12N\n" +
-	"\rImportProject\x12\x1d.core.v1.ImportProjectRequest\x1a\x1e.core.v1.ImportProjectResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
+	"\rImportProject\x12\x1d.core.v1.ImportProjectRequest\x1a\x1e.core.v1.ImportProjectResponse\x12W\n" +
+	"\x10OpenProjectScope\x12 .core.v1.OpenProjectScopeRequest\x1a!.core.v1.OpenProjectScopeResponse\x12Z\n" +
+	"\x11RenewProjectScope\x12!.core.v1.RenewProjectScopeRequest\x1a\".core.v1.RenewProjectScopeResponse\x12Z\n" +
+	"\x11CloseProjectScope\x12!.core.v1.CloseProjectScopeRequest\x1a\".core.v1.CloseProjectScopeResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
 
 var (
 	file_core_v1_project_proto_rawDescOnce sync.Once
@@ -890,55 +1271,73 @@ func file_core_v1_project_proto_rawDescGZIP() []byte {
 	return file_core_v1_project_proto_rawDescData
 }
 
-var file_core_v1_project_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_core_v1_project_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_core_v1_project_proto_goTypes = []any{
-	(*Project)(nil),                // 0: core.v1.Project
-	(*CreateProjectRequest)(nil),   // 1: core.v1.CreateProjectRequest
-	(*CreateProjectResponse)(nil),  // 2: core.v1.CreateProjectResponse
-	(*UpdateProjectRequest)(nil),   // 3: core.v1.UpdateProjectRequest
-	(*UpdateProjectResponse)(nil),  // 4: core.v1.UpdateProjectResponse
-	(*ListProjectsRequest)(nil),    // 5: core.v1.ListProjectsRequest
-	(*ListProjectsResponse)(nil),   // 6: core.v1.ListProjectsResponse
-	(*ArchiveProjectRequest)(nil),  // 7: core.v1.ArchiveProjectRequest
-	(*ArchiveProjectResponse)(nil), // 8: core.v1.ArchiveProjectResponse
-	(*ExportProjectRequest)(nil),   // 9: core.v1.ExportProjectRequest
-	(*ExportProjectResponse)(nil),  // 10: core.v1.ExportProjectResponse
-	(*ImportProjectRequest)(nil),   // 11: core.v1.ImportProjectRequest
-	(*ImportProjectResponse)(nil),  // 12: core.v1.ImportProjectResponse
-	(*Status)(nil),                 // 13: core.v1.Status
-	(*PageRequest)(nil),            // 14: core.v1.PageRequest
-	(*PageResponse)(nil),           // 15: core.v1.PageResponse
+	(*Project)(nil),                   // 0: core.v1.Project
+	(*CreateProjectRequest)(nil),      // 1: core.v1.CreateProjectRequest
+	(*CreateProjectResponse)(nil),     // 2: core.v1.CreateProjectResponse
+	(*UpdateProjectRequest)(nil),      // 3: core.v1.UpdateProjectRequest
+	(*UpdateProjectResponse)(nil),     // 4: core.v1.UpdateProjectResponse
+	(*ListProjectsRequest)(nil),       // 5: core.v1.ListProjectsRequest
+	(*ListProjectsResponse)(nil),      // 6: core.v1.ListProjectsResponse
+	(*ArchiveProjectRequest)(nil),     // 7: core.v1.ArchiveProjectRequest
+	(*ArchiveProjectResponse)(nil),    // 8: core.v1.ArchiveProjectResponse
+	(*ExportProjectRequest)(nil),      // 9: core.v1.ExportProjectRequest
+	(*ExportProjectResponse)(nil),     // 10: core.v1.ExportProjectResponse
+	(*ImportProjectRequest)(nil),      // 11: core.v1.ImportProjectRequest
+	(*ImportProjectResponse)(nil),     // 12: core.v1.ImportProjectResponse
+	(*OpenProjectScopeRequest)(nil),   // 13: core.v1.OpenProjectScopeRequest
+	(*ProjectScope)(nil),              // 14: core.v1.ProjectScope
+	(*OpenProjectScopeResponse)(nil),  // 15: core.v1.OpenProjectScopeResponse
+	(*RenewProjectScopeRequest)(nil),  // 16: core.v1.RenewProjectScopeRequest
+	(*RenewProjectScopeResponse)(nil), // 17: core.v1.RenewProjectScopeResponse
+	(*CloseProjectScopeRequest)(nil),  // 18: core.v1.CloseProjectScopeRequest
+	(*CloseProjectScopeResponse)(nil), // 19: core.v1.CloseProjectScopeResponse
+	(*Status)(nil),                    // 20: core.v1.Status
+	(*PageRequest)(nil),               // 21: core.v1.PageRequest
+	(*PageResponse)(nil),              // 22: core.v1.PageResponse
 }
 var file_core_v1_project_proto_depIdxs = []int32{
 	0,  // 0: core.v1.CreateProjectResponse.project:type_name -> core.v1.Project
-	13, // 1: core.v1.CreateProjectResponse.status:type_name -> core.v1.Status
+	20, // 1: core.v1.CreateProjectResponse.status:type_name -> core.v1.Status
 	0,  // 2: core.v1.UpdateProjectResponse.project:type_name -> core.v1.Project
-	13, // 3: core.v1.UpdateProjectResponse.status:type_name -> core.v1.Status
-	14, // 4: core.v1.ListProjectsRequest.page:type_name -> core.v1.PageRequest
+	20, // 3: core.v1.UpdateProjectResponse.status:type_name -> core.v1.Status
+	21, // 4: core.v1.ListProjectsRequest.page:type_name -> core.v1.PageRequest
 	0,  // 5: core.v1.ListProjectsResponse.projects:type_name -> core.v1.Project
-	15, // 6: core.v1.ListProjectsResponse.page:type_name -> core.v1.PageResponse
-	13, // 7: core.v1.ListProjectsResponse.status:type_name -> core.v1.Status
-	13, // 8: core.v1.ArchiveProjectResponse.status:type_name -> core.v1.Status
-	13, // 9: core.v1.ExportProjectResponse.status:type_name -> core.v1.Status
+	22, // 6: core.v1.ListProjectsResponse.page:type_name -> core.v1.PageResponse
+	20, // 7: core.v1.ListProjectsResponse.status:type_name -> core.v1.Status
+	20, // 8: core.v1.ArchiveProjectResponse.status:type_name -> core.v1.Status
+	20, // 9: core.v1.ExportProjectResponse.status:type_name -> core.v1.Status
 	0,  // 10: core.v1.ImportProjectResponse.project:type_name -> core.v1.Project
-	13, // 11: core.v1.ImportProjectResponse.status:type_name -> core.v1.Status
-	1,  // 12: core.v1.ProjectService.CreateProject:input_type -> core.v1.CreateProjectRequest
-	3,  // 13: core.v1.ProjectService.UpdateProject:input_type -> core.v1.UpdateProjectRequest
-	5,  // 14: core.v1.ProjectService.ListProjects:input_type -> core.v1.ListProjectsRequest
-	7,  // 15: core.v1.ProjectService.ArchiveProject:input_type -> core.v1.ArchiveProjectRequest
-	9,  // 16: core.v1.ProjectService.ExportProject:input_type -> core.v1.ExportProjectRequest
-	11, // 17: core.v1.ProjectService.ImportProject:input_type -> core.v1.ImportProjectRequest
-	2,  // 18: core.v1.ProjectService.CreateProject:output_type -> core.v1.CreateProjectResponse
-	4,  // 19: core.v1.ProjectService.UpdateProject:output_type -> core.v1.UpdateProjectResponse
-	6,  // 20: core.v1.ProjectService.ListProjects:output_type -> core.v1.ListProjectsResponse
-	8,  // 21: core.v1.ProjectService.ArchiveProject:output_type -> core.v1.ArchiveProjectResponse
-	10, // 22: core.v1.ProjectService.ExportProject:output_type -> core.v1.ExportProjectResponse
-	12, // 23: core.v1.ProjectService.ImportProject:output_type -> core.v1.ImportProjectResponse
-	18, // [18:24] is the sub-list for method output_type
-	12, // [12:18] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	20, // 11: core.v1.ImportProjectResponse.status:type_name -> core.v1.Status
+	14, // 12: core.v1.OpenProjectScopeResponse.scope:type_name -> core.v1.ProjectScope
+	20, // 13: core.v1.OpenProjectScopeResponse.status:type_name -> core.v1.Status
+	14, // 14: core.v1.RenewProjectScopeResponse.scope:type_name -> core.v1.ProjectScope
+	20, // 15: core.v1.RenewProjectScopeResponse.status:type_name -> core.v1.Status
+	20, // 16: core.v1.CloseProjectScopeResponse.status:type_name -> core.v1.Status
+	1,  // 17: core.v1.ProjectService.CreateProject:input_type -> core.v1.CreateProjectRequest
+	3,  // 18: core.v1.ProjectService.UpdateProject:input_type -> core.v1.UpdateProjectRequest
+	5,  // 19: core.v1.ProjectService.ListProjects:input_type -> core.v1.ListProjectsRequest
+	7,  // 20: core.v1.ProjectService.ArchiveProject:input_type -> core.v1.ArchiveProjectRequest
+	9,  // 21: core.v1.ProjectService.ExportProject:input_type -> core.v1.ExportProjectRequest
+	11, // 22: core.v1.ProjectService.ImportProject:input_type -> core.v1.ImportProjectRequest
+	13, // 23: core.v1.ProjectService.OpenProjectScope:input_type -> core.v1.OpenProjectScopeRequest
+	16, // 24: core.v1.ProjectService.RenewProjectScope:input_type -> core.v1.RenewProjectScopeRequest
+	18, // 25: core.v1.ProjectService.CloseProjectScope:input_type -> core.v1.CloseProjectScopeRequest
+	2,  // 26: core.v1.ProjectService.CreateProject:output_type -> core.v1.CreateProjectResponse
+	4,  // 27: core.v1.ProjectService.UpdateProject:output_type -> core.v1.UpdateProjectResponse
+	6,  // 28: core.v1.ProjectService.ListProjects:output_type -> core.v1.ListProjectsResponse
+	8,  // 29: core.v1.ProjectService.ArchiveProject:output_type -> core.v1.ArchiveProjectResponse
+	10, // 30: core.v1.ProjectService.ExportProject:output_type -> core.v1.ExportProjectResponse
+	12, // 31: core.v1.ProjectService.ImportProject:output_type -> core.v1.ImportProjectResponse
+	15, // 32: core.v1.ProjectService.OpenProjectScope:output_type -> core.v1.OpenProjectScopeResponse
+	17, // 33: core.v1.ProjectService.RenewProjectScope:output_type -> core.v1.RenewProjectScopeResponse
+	19, // 34: core.v1.ProjectService.CloseProjectScope:output_type -> core.v1.CloseProjectScopeResponse
+	26, // [26:35] is the sub-list for method output_type
+	17, // [17:26] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_core_v1_project_proto_init() }
@@ -953,7 +1352,7 @@ func file_core_v1_project_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_core_v1_project_proto_rawDesc), len(file_core_v1_project_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

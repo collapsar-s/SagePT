@@ -24,8 +24,6 @@ from ..widgets.pagination import Pagination
 from .stats import build_stat_cards
 from .table import Column, DataTable
 from .toolbar import Toolbar
-from ...services import services
-from ...services.session import ALL_PROJECTS
 from ...core import prefs
 from ...infrastructure.providers.backend import (
     NOT_IMPLEMENTED_DESC,
@@ -47,6 +45,8 @@ class TablePage(QWidget):
 
     #: 搜索或筛选变化（调用方应重新取数并 set_rows）
     filterChanged = pyqtSignal()
+    #: 服务端分页模式：页码或每页条数变化，调用方按 (page, page_size) 取数
+    pageRequested = pyqtSignal(int, int)
     #: 行双击 / 回车，参数为**当前页**内的行序号
     rowActivated = pyqtSignal(int)
     #: 行内操作点击，参数为（当前页行序号, 操作名）
@@ -71,6 +71,7 @@ class TablePage(QWidget):
         page_size_options: tuple[int, ...] = prefs.PAGE_SIZE_CHOICES,
         empty_text: str = NOT_IMPLEMENTED_TITLE,
         multi_select: bool = False,
+        server_paginated: bool = False,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
@@ -84,12 +85,10 @@ class TablePage(QWidget):
         #: 存一份筛选定义 —— 导出时要把"当前筛了什么"说成人话写进报告抬头。
         #: （Toolbar 那边也有一份，但那是渲染用的；这里要的是键与选项。）
         self._filters: list[tuple[str, list[str]]] = list(filters or [])
-        #: 「项目」筛选的**选项现取函数**（如 `services.vuln.projects`）。
-        #: 由 `track_current_project()` 填 —— 目标值不在旧选项里时用它补一次。
-        self._project_options_source: Callable[[], list[str]] | None = None
         self._all_rows: list[dict[str, Any]] = []
         self._page_rows: list[dict[str, Any]] = []
         self._page = 1
+        self._server_paginated = server_paginated
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -243,6 +242,17 @@ class TablePage(QWidget):
         self._page = self.pagination.current_page()
         self._render()
 
+    def set_page(self, rows: list[dict[str, Any]], total: int) -> None:
+        """设置服务端返回的当前页；不在本地对这批行再次切片。"""
+        if not self._server_paginated:
+            self.set_rows(rows)
+            return
+        self._all_rows = rows
+        self._page_rows = rows
+        self.pagination.set_total(total)
+        self._page = self.pagination.current_page()
+        self._render()
+
     def set_empty_text(self, title: str, description: str | None = None) -> None:
         """改空态文案（接了真数据的页面用）。
 
@@ -292,8 +302,11 @@ class TablePage(QWidget):
         self.empty.setVisible(not bool(self._all_rows))
 
     def _render(self) -> None:
-        start = (self._page - 1) * self._page_size
-        self._page_rows = self._all_rows[start:start + self._page_size]
+        if self._server_paginated:
+            self._page_rows = self._all_rows
+        else:
+            start = (self._page - 1) * self._page_size
+            self._page_rows = self._all_rows[start:start + self._page_size]
         self.table.set_rows(self._page_rows)
         has_rows = bool(self._all_rows)
         self.table.setVisible(has_rows)
@@ -371,57 +384,6 @@ class TablePage(QWidget):
         return widget.currentText() != before
 
     # -----------------------------------------------------------------
-    # 「项目」筛选跟随当前项目（2026-10-09）
-    # -----------------------------------------------------------------
-    def track_current_project(self, options_source: Callable[[], list[str]]) -> None:
-        """让本页的「项目」筛选**跟随当前项目**（初始对齐 + 订阅切换）。
-
-        ## 为什么要跟
-
-        「当前项目」是全软件唯一的背景设定（见 `services.session`）—— 使用者在
-        顶栏切到哪个项目，各列表就该看哪个项目；切到「全部项目」时所有列表
-        都回到"不筛"、显示全部信息。不跟的话会出现"顶栏在 A 项目、列表还是
-        全部混合"的口径打架（所有者 2026-10-09 裁定统一为跟随）。
-
-        ## 实现要点
-
-        - `options_source` = **含归档**的项目名单取数（与筛选下拉同一份，
-          如 `services.vuln.projects`）——目标值不在页面手上这份旧选项里时
-          现取一次补上（刚建的项目、或页面建得比切换早）。
-        - 与用户手动改值**走同一条程序通路**（`set_filter_value` 屏蔽信号 +
-          调用方显式 `refresh()`）：只多刷"值真的变了"的那一次。
-        - 订阅传的是**本页的绑定方法**（`services.base.Signal` 要求可被弱引用
-          的对象方法，别传就地闭包——出了作用域会静默失效）。
-        """
-        self._project_options_source = options_source
-        self._apply_current_project(services.session.current_project())
-        services.session.projectChanged.connect(self._on_project_context_changed)
-
-    def _project_filter_options(self) -> list[str]:
-        """现取「项目」筛选的完整选项：「全部项目」+（源名单，通常含归档）。"""
-        source = self._project_options_source
-        return [ALL_PROJECTS, *(source() if source is not None else [])]
-
-    def _apply_current_project(self, name: str) -> bool:
-        """把「项目」筛选对齐到当前项目的值；返回"值是否真的变了"。
-
-        ⚠️ 「现取名单」**只在目标不在旧选项里时才执行**（懒求值）——
-        无条件取的话，每次构造 / 每次切项目都会多打一次项目名单查询，
-        而绝大多数时候目标本来就找得到。快照脚本的调用轨迹会照出这种多余动作。
-        """
-        value = name or ALL_PROJECTS
-        select = self.toolbar.select("project")
-        fresh = None
-        if select is not None and select.findText(value) < 0:
-            fresh = self._project_filter_options()
-        return self.set_filter_value("project", value, fresh_options=fresh)
-
-    def _on_project_context_changed(self, name: str) -> None:
-        """服务层说当前项目变了 → 项目筛选跟着换；变了就重取（口径同步收口）。"""
-        if self._apply_current_project(name):
-            self.refresh()
-
-    # -----------------------------------------------------------------
     # 导出（通用）—— 子类**只声明 `EXPORT_COLUMNS` / `EXPORT_TITLE`** 即可
     # -----------------------------------------------------------------
     def export_spec(self) -> ExportSpec | None:
@@ -482,7 +444,8 @@ class TablePage(QWidget):
             self,
             self.rows(),
             spec,
-            scope_desc="当前列表的筛选结果",
+            scope_desc=("当前页（服务端分页）" if self._server_paginated
+                        else "当前列表的筛选结果"),
             filters_desc=self.filters_description(),
             notify=notify,
         )
@@ -500,10 +463,17 @@ class TablePage(QWidget):
     # -----------------------------------------------------------------
     def _on_filter_changed(self) -> None:
         self._page = 1
+        if self._server_paginated and self.pagination.current_page() != 1:
+            self.pagination.blockSignals(True)
+            self.pagination.go_to(1)
+            self.pagination.blockSignals(False)
         self.filterChanged.emit()
 
     def _on_page_changed(self, page: int) -> None:
         self._page = page
+        if self._server_paginated:
+            self.pageRequested.emit(page, self._page_size)
+            return
         self._render()
 
     def _on_page_size_changed(self, text: str) -> None:
@@ -514,5 +484,8 @@ class TablePage(QWidget):
         self._page_size = size
         self._page = 1
         self.pagination.set_page_size(size)
+        if self._server_paginated:
+            self.pageRequested.emit(1, self._page_size)
+            return
         self.pagination.set_total(len(self._all_rows))
         self._render()

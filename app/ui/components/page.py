@@ -68,6 +68,10 @@ class PageHeader(QWidget):
     def set_title(self, text: str) -> None:
         self._title.setText(text)
 
+    def set_description(self, text: str) -> None:
+        if self._desc is not None:
+            self._desc.setText(text)
+
     def add_action(self, widget: QWidget) -> None:
         self._actions_lay.addWidget(widget)
 

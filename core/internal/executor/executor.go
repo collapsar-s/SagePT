@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagept/sagept/core/internal/audit"
@@ -191,13 +192,12 @@ type Deps struct {
 	// ⚠️ 只管端口扫描的拨号；服务识别的 TLS 拨号 / HTTP 探测等有自己的内置超时，
 	//    不吃这个值（★★ 2026-10-25）。
 	DialTimeout time.Duration
-	// AutoRetryLimit 是「任务失败自动重试」的档位（★ 2026-10-26 调度器批 · 第一件）；
-	// **0 = 关闭**（出厂默认 = 改造前行为：失败就是失败）。
-	//
-	// ⚠️ 与 UserAgent / Workers 同一条路：由**启动侧**从核心 `settings` 表读出后注入
-	//    （`AutoRetryLimit(value)` 折算），执行器自己不读配置 —— 让"改完重启核心
-	//    才生效"是结构事实，而不是靠调用方自觉。
-	AutoRetryLimit int
+	// RetryPlanner 在失败终态同一事务里决定是否写入持久化自动重试任务。
+	// 计划逻辑属于任务生命周期，执行器只负责在可靠收尾时调用一次。
+	RetryPlanner TerminalRetryPlanner
+	// AuthorizationGuard 是 server 层唯一授权守卫注入的执行器接口。
+	// nil 时 Start 一律 fail-closed 拒绝启动。
+	AuthorizationGuard ExecutionAuthorizationGuard
 }
 
 // workers / portsDefault / dialTimeout 是三个可配置扫描参数的**取值入口**：
@@ -456,15 +456,36 @@ type Executor struct {
 	// 的唯一机制——此前取消只改库状态，扫描线程会继续把流量跑完。
 	// 三处访问（Start 注册 / run 收尾注销 / Cancel 查表调用）都过 mu。
 	mu   sync.Mutex
-	runs map[string]context.CancelFunc
+	runs map[string]*taskRunHandle
 	// sinks 是**正在执行的任务**的日志缓冲（★ 2026-10-26「实时输出」批）：
 	// taskID → *logSink。用 sync.Map 而不是挂在字段上——同一个 Executor 会
 	// 并发跑多个任务，日志缓冲必须按任务隔离（否则 A 的进度会写进 B 的日志）。
 	sinks sync.Map
 }
 
+// EnsureAuthorizationGuard 仅在尚未接入守卫时注入 server 层唯一实现。
+// 生产装配在 main 中显式注入；这里兜底避免非生产装配静默缺门。
+func (e *Executor) EnsureAuthorizationGuard(g ExecutionAuthorizationGuard) {
+	if e == nil || g == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.deps.AuthorizationGuard == nil {
+		e.deps.AuthorizationGuard = g
+	}
+}
+
+type taskRunHandle struct {
+	cancel          context.CancelFunc
+	done            chan struct{}
+	cancelRequested atomic.Bool
+	// cancelSealed 表示结果已经进入决定阶段，此后再来的取消不能假装改判结果。
+	cancelSealed bool
+}
+
 func New(deps Deps) *Executor {
-	return &Executor{deps: deps, runs: map[string]context.CancelFunc{}}
+	return &Executor{deps: deps, runs: map[string]*taskRunHandle{}}
 }
 
 // openSink / closeSink / sinkOf / logLine 是日志缓冲的四个出入口。
@@ -513,27 +534,77 @@ func (e *Executor) logLine(t storage.TaskRow, line string) {
 // ⚠️ **只负责"停"，不负责改状态**：状态由 server.control 的事务负责
 // （先翻 cancelled 再调这里）；两步各自的失败互不掩盖。
 func (e *Executor) Cancel(taskID string) bool {
+	return e.RequestCancel(taskID)
+}
+
+// RequestCancel 只发取消信号，不修改任务状态；执行器退出收尾时才把任务
+// 写成 cancelled。工作流据此确认任务真的停止，而不是凭请求就宣布已取消。
+func (e *Executor) RequestCancel(taskID string) bool {
 	e.mu.Lock()
-	cancel, ok := e.runs[taskID]
+	handle, ok := e.runs[taskID]
+	if !ok {
+		e.mu.Unlock()
+		return false
+	}
+	if handle.cancelSealed {
+		e.mu.Unlock()
+		return false
+	}
+	callCancel := !handle.cancelRequested.Swap(true)
+	e.mu.Unlock()
+	if callCancel {
+		handle.cancel()
+	}
+	return true
+}
+
+// sealCancelDecision 在终态决定点原子地封住取消入口：此前已请求取消返回 true；
+// 此后 RequestCancel 返回 false，控制端就不会再把一次成功的任务宣称为已取消。
+func (e *Executor) sealCancelDecision(taskID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	handle, ok := e.runs[taskID]
+	if !ok {
+		return false
+	}
+	handle.cancelSealed = true
+	return handle.cancelRequested.Load()
+}
+
+// WaitStopped 等待执行器中的任务退出收尾；false 表示任务已不在本执行器
+// 注册表里或等待超时，调用方需要结合任务表判断，不能猜成“取消成功”。
+func (e *Executor) WaitStopped(ctx context.Context, taskID string) bool {
+	e.mu.Lock()
+	handle, ok := e.runs[taskID]
 	e.mu.Unlock()
 	if !ok {
 		return false
 	}
-	cancel()
-	return true
+	select {
+	case <-handle.done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // register / unregister 是取消注册表的进出场，Start 与 run 的收尾各调一次。
-// unregister 用幂等 delete：run 的 defer 与 Cancel 后的清理不抢。
 func (e *Executor) register(taskID string, cancel context.CancelFunc) {
 	e.mu.Lock()
-	e.runs[taskID] = cancel
+	e.runs[taskID] = &taskRunHandle{cancel: cancel, done: make(chan struct{})}
 	e.mu.Unlock()
 }
 
 func (e *Executor) unregister(taskID string) {
 	e.mu.Lock()
-	delete(e.runs, taskID)
+	if handle, ok := e.runs[taskID]; ok {
+		select {
+		case <-handle.done:
+		default:
+			close(handle.done)
+		}
+		delete(e.runs, taskID)
+	}
 	e.mu.Unlock()
 }
 
@@ -617,41 +688,16 @@ func auditActorOf(source string) (actor, from string) {
 	return audit.ActorUser, source
 }
 
-// Start 校验 → 审计三段式转 running → 异步执行。
-// 由 StartTask RPC 调用；任何一步不过，任务原样留在等待中。
+// Start 审计预写 → 授权守卫在同一写事务内复核/消费审批/转 running → 异步执行。
+// 所有来源都必须经 taskLifecycle 调到这里；任何一步不过，任务不会进入运行中。
 func (e *Executor) Start(ctx context.Context, taskID string) (*storage.TaskRow, *status.Error) {
 	cur, err := e.deps.Store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
 
-	// 归档的项目不许再发起新的执行（与"归档后不能新建任务"同一条语义）：
-	// 归档是只读留档，执行会对外发包，比建任务更进一步。
-	proj, perr := e.deps.Store.GetProject(ctx, cur.ProjectID)
-	if perr != nil {
-		return nil, perr
-	}
-	if proj.Status == "archived" {
-		return nil, status.ProjectArchived(proj.ID, "开始执行任务")
-	}
-
-	if !task.Can(cur.Status, task.ActionStart) {
-		return nil, status.InvalidArgument(
-			"当前状态「%s」不支持「start」；可用操作：%s",
-			cur.Status, availableNames(task.AvailableActions(cur.Status)))
-	}
-
-	// 工具必须已登记（内置 + 外部登记同一份口径，判定在 tools.Resolve）——
-	// 执行器只跑登记过的工具。
-	startSpec, _, specOK := e.resolveSpec(cur.Tool)
-	if !specOK {
-		return nil, status.InvalidArgument(
-			"工具「%s」不可用（未登记 / 已禁用 / 类型不支持），不能开始执行", cur.Tool)
-	}
-
 	detail, _ := json.Marshal(map[string]any{
 		"task_id": cur.ID, "target": cur.Target, "ports": cur.Ports,
-		"full_ports": startSpec.FullPorts,
 	})
 	// 操作者跟着任务来源走（不再写死 user/ui）—— 见 auditActorOf 的说明。
 	startActor, startSource := auditActorOf(cur.Source)
@@ -667,24 +713,36 @@ func (e *Executor) Start(ctx context.Context, taskID string) (*storage.TaskRow, 
 		return nil, aerr
 	}
 
-	var started bool
+	var blocked *status.Error
 	werr := e.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		ok, err := e.deps.Store.UpdateTaskStatusTx(ctx, tx, cur.ID, cur.Status, task.StatusRunning)
-		if err != nil {
-			return err
+		if e.deps.AuthorizationGuard == nil {
+			blocked = status.Internal("授权守卫未接入，拒绝启动任务")
+			return nil
 		}
-		started = ok
+		persist, serr := e.deps.AuthorizationGuard.AuthorizeStartTx(ctx, tx, cur.ID)
+		if serr != nil {
+			blocked = serr
+			if persist {
+				return nil
+			}
+			return serr
+		}
 		return nil
 	})
 	if werr != nil {
-		_ = e.deps.Audit.Abort(context.Background(), intentSeq, "业务写入失败")
+		reason := "业务写入失败"
+		if blocked != nil && blocked.Message != "" {
+			reason = blocked.Message
+		}
+		_ = e.deps.Audit.Abort(context.Background(), intentSeq, reason)
+		if blocked != nil {
+			return nil, blocked
+		}
 		return nil, status.As(werr)
 	}
-	if !started {
-		_ = e.deps.Audit.Abort(context.Background(), intentSeq, "状态已被并发修改")
-		return nil, status.Conflict(
-			"任务 %s 的状态刚刚被改成了别的（你看到的是 %s），请刷新后重试",
-			cur.ID, cur.Status)
+	if blocked != nil {
+		_ = e.deps.Audit.Abort(context.Background(), intentSeq, blocked.Message)
+		return nil, blocked
 	}
 	if err := e.deps.Audit.Commit(context.Background(), intentSeq, cur.ID); err != nil {
 		e.deps.Bus.Publish(event.Event{
@@ -704,10 +762,10 @@ func (e *Executor) Start(ctx context.Context, taskID string) (*storage.TaskRow, 
 	// `Cancel(taskID)` 触发它，扫描循环与出站请求吃这个 ctx。不用调用方
 	// 的 RPC ctx：Start 一返回那个 ctx 就会死，而扫描必须活过整个执行期。
 	taskCtx, cancel := context.WithCancel(context.Background())
-	e.register(cur.ID, cancel)
+	e.register(after.ID, cancel)
 	afterCopy := after
 	go func() {
-		defer e.unregister(cur.ID)
+		defer e.unregister(after.ID)
 		e.run(taskCtx, afterCopy)
 	}()
 
@@ -754,6 +812,16 @@ func (e *Executor) run(ctx context.Context, t storage.TaskRow) {
 				nil, nil, []string{"执行器内部错误，任务按失败收尾"})
 		}
 	}()
+
+	// 开始执行前先复核授权；长任务运行期间由 watcher 持续复核并在失效时取消。
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行",
+			nil, nil, []string{"授权状态已失效，已停止后续派发"})
+		return
+	}
+	watchDone := make(chan struct{})
+	defer close(watchDone)
+	go e.watchAuthorization(ctx, t, watchDone)
 
 	// 执行器只跑登记过的工具。建任务入口已挡住未登记工具，这里是纵深防御：
 	// 万一历史数据带着未登记的工具进来，按失败收尾，而不是猜一个端口集乱扫。
@@ -874,7 +942,10 @@ func (e *Executor) runPortScan(ctx context.Context, t storage.TaskRow, spec tool
 		progressStep = 1
 	}
 
-	for _, port := range ports {
+	for idx, port := range ports {
+		if idx%32 == 0 && !e.checkAuthorization(ctx, t) {
+			break
+		}
 		// 取消检查（★ 2026-10-25）：不发起新探测。**已探测的端口照常出结果、
 		// 没探测的端口一条记录都不留** —— 给没探过的端口编状态就是伪造。
 		if ctx.Err() != nil {
@@ -1087,24 +1158,6 @@ func (e *Executor) finalizeWithResult(t storage.TaskRow, ok bool, summary string
 		to = "failed"
 	}
 
-	intentSeq, aerr := e.deps.Audit.Begin(ctx, audit.Record{
-		EventType: "task_" + to + "_intent",
-		Actor:     "system",
-		Source:    "core",
-		ProjectID: t.ProjectID,
-		Target:    t.Target,
-		Detail:    fmt.Sprintf(`{"task_id":%q,"summary":%q}`, t.ID, summary),
-	})
-	if aerr != nil {
-		// 审计预写失败就不许动业务（三段式红线）——任务停在 running 是
-		// "审计降级"的如实表现，宁可如此也不能留下没入账的结果。
-		e.deps.Bus.Publish(event.Event{
-			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: t.ProjectID,
-			Payload: fmt.Sprintf(`{"reason":"task %s 收尾的 intent 预写失败"}`, t.ID),
-		})
-		return
-	}
-
 	// 日志（★ 2026-10-26「实时输出」批）：执行期间流式落库的那部分**已经写过了**，
 	// 这里只把还没落库的行并进收尾事务，seq 从流式的下一号接着排 ——
 	// 否则收尾这几行会从 1 重排，界面上出现两段 seq=1。
@@ -1122,65 +1175,119 @@ func (e *Executor) finalizeWithResult(t storage.TaskRow, ok bool, summary string
 		}
 	}
 
-	// 自动重试（★ 2026-10-26 调度器批 · 第一件）：**收尾前**就把"要不要重试"定下来。
-	// 那句说明必须并进收尾这一笔事务 —— 否则会出现"任务已失败，但日志还没说
-	// 要不要重试"的空窗（人正盯着详情，看到失败却不知道还会不会自己再来一次）。
-	// 真正派生新任务是**提交成功之后**的事（见下面 retry.fire）。
-	retry, retryNote := e.autoRetryDecision(t, ok)
-	if retryNote != "" {
-		lines = append(lines, retryNote)
+	if !e.markFinalizing(ctx, t) {
+		return
+	}
+	if e.sealCancelDecision(t.ID) {
+		to = "cancelled"
+		if summary == "" {
+			summary = "任务已取消"
+		}
+	}
+
+	errorJSON := ""
+	if to != "succeeded" {
+		payload, _ := json.Marshal(map[string]any{
+			"code":    to,
+			"message": summary,
+			"details": "",
+		})
+		errorJSON = string(payload)
+	}
+
+	// 审计不可用时不放行收尾，但瞬时故障不能让已经结束的执行重新看起来像
+	// 仍在扫描。持续重试预写；进程若退出，启动清扫会如实收成 interrupted。
+	var intentSeq int64
+	for {
+		seq, aerr := e.deps.Audit.Begin(ctx, audit.Record{
+			EventType: "task_" + to + "_intent",
+			Actor:     "system",
+			Source:    "core",
+			ProjectID: t.ProjectID,
+			Target:    t.Target,
+			Detail:    fmt.Sprintf(`{"task_id":%q,"summary":%q}`, t.ID, summary),
+		})
+		if aerr == nil {
+			intentSeq = seq
+			break
+		}
+		e.publishEvent(event.Event{
+			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: t.ProjectID,
+			Payload: fmt.Sprintf(`{"reason":"task %s 收尾的 intent 预写失败，将等待审计恢复"}`, t.ID),
+		})
+		time.Sleep(time.Second)
 	}
 
 	var committed bool
-	werr := e.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		if err := e.deps.Store.InsertScanResultsTx(ctx, tx, results); err != nil {
-			return err
-		}
-		if err := e.deps.Store.InsertFindingsTx(ctx, tx, findings); err != nil {
-			return err
-		}
-		// 资产类型扩采集第一批（2026-10-02）：把发现结果里**已经是观测事实**的
-		// 那几类（域名 / IP / 网页端点 / 技术指纹）沉淀成资产 —— 采集侧早就在产
-		// 它们，只是从来没往台账里落。子域名不在此列（走人工确认，2026-09-19 定案）。
-		// 与结果 / 日志 / 终态同一事务：要么一起入账，要么一起不入账。
-		if _, err := e.deps.Store.IngestFindingsTx(ctx, tx, t.ID, findings); err != nil {
-			return err
-		}
-		if err := e.deps.Store.AppendTaskLogsTx(ctx, tx, t.ID, seqStart, lines); err != nil {
-			return err
-		}
-		// 资产入库第一批（P0-1 定案）：扫描收尾自动沉淀资产，与结果/日志/终态
-		// 同一事务 —— 资产要么跟着这次扫描一起入账，要么一起不入账。
-		// 审计沿用本条收尾链节，不新增；open/closed 语义见 UpsertAssetsTx。
-		if _, err := e.deps.Store.UpsertAssetsTx(ctx, tx, t.ID, results); err != nil {
-			return err
-		}
-		// 漏洞联动（T-07-B，2026-09-20）：扫描命中的漏洞与结果/日志/资产/终态
-		// **同一事务** —— 要么一起入账，要么一起不入账（分开写会留下
-		// "任务失败但漏洞已入库"的不一致）。
-		// ⚠️ 状态是 `discovered`（构造时定的）：扫描只负责"发现"，
-		//    确认由人走状态流转 —— 那正是证据门槛要拦的事。
-		for _, v := range vulns {
-			if err := e.deps.Store.CreateVulnTx(ctx, tx, v); err != nil {
+	alreadyCommitted := false
+	for {
+		committed = false
+		retryNote := ""
+		werr := e.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+			if err := e.deps.Store.InsertScanResultsTx(ctx, tx, results); err != nil {
 				return err
 			}
-		}
-		ok2, err := e.deps.Store.FinalizeTaskTx(ctx, tx, t.ID, to, 100, summary, resultJSON)
-		if err != nil {
-			return err
-		}
-		committed = ok2
-		return nil
-	})
-	if werr != nil {
-		_ = e.deps.Audit.Abort(ctx, intentSeq, "业务写入失败")
-		e.deps.Bus.Publish(event.Event{
-			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: t.ProjectID,
-			Payload: fmt.Sprintf(`{"reason":"task %s 收尾写入失败"}`, t.ID),
+			if err := e.deps.Store.InsertFindingsTx(ctx, tx, findings); err != nil {
+				return err
+			}
+			if _, err := e.deps.Store.IngestFindingsTx(ctx, tx, t.ID, findings); err != nil {
+				return err
+			}
+			if _, err := e.deps.Store.UpsertAssetsTx(ctx, tx, t.ID, results); err != nil {
+				return err
+			}
+			for _, v := range vulns {
+				if err := e.deps.Store.CreateVulnTx(ctx, tx, v); err != nil {
+					return err
+				}
+			}
+			ok2, err := e.deps.Store.FinalizeTaskTx(
+				ctx, tx, t.ID, to, 100, summary, resultJSON, errorJSON,
+			)
+			if err != nil {
+				return err
+			}
+			committed = ok2
+			if ok2 {
+				// 只在执行器真正完成终态提交时写 stop_confirmed；
+				// 请求已发出但执行器尚未确认时，stop_requested 会一直保留。
+				if err := e.deps.Store.MarkTaskStopConfirmedTx(
+					ctx, tx, t.ID, time.Now().UTC(),
+				); err != nil {
+					return err
+				}
+			}
+			if ok2 && e.deps.RetryPlanner != nil {
+				plan, perr := e.deps.RetryPlanner.PlanTerminalTx(ctx, tx, t, to)
+				if perr != nil {
+					return perr
+				}
+				retryNote = plan.Note
+			}
+			logLines := lines
+			if retryNote != "" {
+				logLines = append(append([]string(nil), lines...), retryNote)
+			}
+			if err := e.deps.Store.AppendTaskLogsTx(ctx, tx, t.ID, seqStart, logLines); err != nil {
+				return err
+			}
+			return nil
 		})
-		return
+		if werr == nil {
+			break
+		}
+		// 如果提交响应丢失但事务其实已成功，先确认任务终态，不能重复插结果。
+		if cur, gerr := e.deps.Store.GetTask(ctx, t.ID); gerr == nil && task.IsTerminal(cur.Status) {
+			alreadyCommitted = cur.Status == to
+			break
+		}
+		e.publishEvent(event.Event{
+			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: t.ProjectID,
+			Payload: fmt.Sprintf(`{"reason":"task %s 收尾写入失败，将重试"}`, t.ID),
+		})
+		time.Sleep(time.Second)
 	}
-	if !committed {
+	if !committed && !alreadyCommitted {
 		// 已被取消等抢先改变状态：让位，不覆盖别人的结论
 		_ = e.deps.Audit.Abort(ctx, intentSeq, "状态已被并发修改")
 		return
@@ -1198,11 +1305,68 @@ func (e *Executor) finalizeWithResult(t storage.TaskRow, ok bool, summary string
 	}
 	e.publish(after, after.Progress, "")
 
-	// 状态真的落到 failed 之后才起协程（`committed` 为真 = 那笔事务赢了，
-	// 不是被取消/中断抢先改掉的情况）—— 取消与中断**绝不**自动重试。
-	if retry != nil {
-		go retry.fire(e)
+}
+
+// markFinalizing 把“工具执行已结束、结果尚待可靠提交”变成可观察状态。
+// 审计不可用时保持 running 并重试，不越过审计做人造终态；一旦审计和状态
+// 写入成功，后续数据库/结果提交失败都会停在 finalizing，不会继续伪装运行。
+func (e *Executor) markFinalizing(ctx context.Context, t storage.TaskRow) bool {
+	var intentSeq int64
+	for {
+		seq, aerr := e.deps.Audit.Begin(ctx, audit.Record{
+			EventType: "task_finalizing_intent",
+			Actor:     "system",
+			Source:    "core",
+			ProjectID: t.ProjectID,
+			Target:    t.Target,
+			Detail:    fmt.Sprintf(`{"task_id":%q}`, t.ID),
+		})
+		if aerr == nil {
+			intentSeq = seq
+			break
+		}
+		e.publishEvent(event.Event{
+			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: t.ProjectID,
+			Payload: fmt.Sprintf(`{"reason":"task %s 收尾前审计不可用，等待恢复"}`, t.ID),
+		})
+		time.Sleep(time.Second)
 	}
+
+	for {
+		var updated bool
+		werr := e.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+			ok, err := e.deps.Store.UpdateTaskStatusTx(
+				ctx, tx, t.ID, task.StatusRunning, task.StatusFinalizing,
+			)
+			if err != nil {
+				return err
+			}
+			updated = ok
+			return nil
+		})
+		if werr == nil && updated {
+			break
+		}
+		if werr == nil && !updated {
+			_ = e.deps.Audit.Abort(ctx, intentSeq, "任务已被并发收尾")
+			return false
+		}
+		e.publishEvent(event.Event{
+			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: t.ProjectID,
+			Payload: fmt.Sprintf(`{"reason":"task %s 进入结果待确认状态失败，将重试"}`, t.ID),
+		})
+		time.Sleep(time.Second)
+	}
+	if err := e.deps.Audit.Commit(ctx, intentSeq, t.ID); err != nil {
+		e.publishEvent(event.Event{
+			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: t.ProjectID,
+			Payload: fmt.Sprintf(`{"reason":"task %s 的 finalizing committed 标记失败"}`, t.ID),
+		})
+	}
+	if cur, err := e.deps.Store.GetTask(ctx, t.ID); err == nil {
+		e.publish(cur, cur.Progress, "")
+	}
+	return true
 }
 
 // updateProgress 更新运行进度。进度是运行中的临时量（见包注释的已知边界），

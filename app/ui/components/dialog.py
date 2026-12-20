@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPoint, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -30,6 +30,8 @@ class ModalDialog(QDialog):
 
     #: 主按钮被点击（子类可覆写 on_submit 或监听此信号）
     submitted = pyqtSignal()
+    #: 弹窗（含阴影外沿）与屏幕/顶层窗口边缘之间保留的安全边距
+    _EDGE_MARGIN = 16
 
     def __init__(
         self,
@@ -53,6 +55,7 @@ class ModalDialog(QDialog):
         self.setModal(True)
         self._drag_offset: QPoint | None = None
         self._max_body_height = max_height
+        self._requested_width = max(1, int(width))
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 18, 18, 18)
@@ -108,6 +111,7 @@ class ModalDialog(QDialog):
         close_btn.clicked.connect(self.reject)
         header_lay.addWidget(close_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         root_lay.addWidget(header)
+        self._header = header
 
         # ---------------- 内容 ----------------
         self._scroll = QScrollArea()
@@ -208,8 +212,9 @@ class ModalDialog(QDialog):
             widget.setFocus()
 
         if self.isVisible():
-            self.adjustSize()
-            self._keep_inside_parent()
+            self._apply_modal_geometry(center=False)
+            if widget is not None and self._scroll.isAncestorOf(widget):
+                self._scroll.ensureWidgetVisible(widget, 20, 24)
 
     def clear_error(self) -> None:
         """收起错误提示（重新提交时先清，避免旧提示留在上面）。"""
@@ -222,7 +227,7 @@ class ModalDialog(QDialog):
         holder.hide()
         holder.deleteLater()
         if self.isVisible():
-            self.adjustSize()
+            self._apply_modal_geometry(center=False)
 
     def error_banner(self):
         """当前弹窗内部的错误提示块；没有就返回 None（供验收脚本断言）。"""
@@ -239,15 +244,156 @@ class ModalDialog(QDialog):
             self._error_widget.setStyleSheet("")
             self._error_widget = None
 
-    def _keep_inside_parent(self) -> None:
-        """提示加上去之后弹窗变高，别让它跑出父窗口底部。"""
+    def _host_widget(self) -> QWidget | None:
+        """弹窗所属的顶层窗口（而不是窄小的右栏面板）。"""
         parent = self.parentWidget()
         if parent is None:
+            return None
+        host = parent.window()
+        return host if host is not None else parent
+
+    def _screen_available_rect(self) -> QRect:
+        host = self._host_widget()
+        screen = host.screen() if host is not None else self.screen()
+        if screen is None and QApplication.instance() is not None:
+            screen = QApplication.primaryScreen()
+        if screen is None:
+            return QRect()
+        return QRect(screen.availableGeometry())
+
+    def _available_bounds(self) -> QRect:
+        """弹窗（含阴影外沿）允许出现的区域。
+
+        以顶层窗口和屏幕可用区域的交集为准，并留出统一安全边距；窗口
+        特别小时退回屏幕范围，保证不会因为窄父控件把弹窗顶出屏幕。
+        """
+        screen_rect = self._screen_available_rect()
+        screen_safe = (
+            screen_rect.adjusted(
+                self._EDGE_MARGIN, self._EDGE_MARGIN,
+                -self._EDGE_MARGIN, -self._EDGE_MARGIN,
+            )
+            if screen_rect.isValid() else QRect()
+        )
+        host = self._host_widget()
+        if host is not None and host.width() > 0 and host.height() > 0:
+            host_rect = QRect(host.mapToGlobal(QPoint(0, 0)), host.size())
+            host_safe = host_rect.adjusted(
+                self._EDGE_MARGIN, self._EDGE_MARGIN,
+                -self._EDGE_MARGIN, -self._EDGE_MARGIN,
+            )
+            if screen_safe.isValid():
+                bounds = host_safe.intersected(screen_safe)
+                if bounds.width() >= 240 and bounds.height() >= 180:
+                    return bounds
+                bounds = host_rect.intersected(screen_safe)
+                if bounds.width() >= 200 and bounds.height() >= 120:
+                    return bounds
+            elif host_safe.width() >= 200 and host_safe.height() >= 120:
+                return host_safe
+            elif host_rect.width() > 0 and host_rect.height() > 0:
+                return host_rect
+        if screen_safe.isValid() and screen_safe.width() > 0 and screen_safe.height() > 0:
+            return screen_safe
+        return screen_rect
+
+    def _fit_width_to_bounds(self, bounds: QRect) -> None:
+        if not bounds.isValid():
             return
-        top_left = parent.mapToGlobal(QPoint(0, 0))
-        overflow = (self.y() + self.height()) - (top_left.y() + parent.height())
-        if overflow > 0:
-            self.move(self.x(), max(top_left.y(), self.y() - overflow))
+        outer = self.layout().contentsMargins()
+        max_root_width = max(1, bounds.width() - outer.left() - outer.right())
+        target_width = min(self._requested_width, max_root_width)
+        if self.root.width() != target_width:
+            self.root.setFixedWidth(target_width)
+
+    def _fixed_dialog_height(self) -> int:
+        outer = self.layout().contentsMargins()
+        # DialogRoot 上下各有 1px 边框（QSS），布局可用高比外框少 2px。
+        height = outer.top() + outer.bottom() + 2
+        header_width = max(1, self.root.width() - 2)
+        header_need = self._header.heightForWidth(header_width)
+        if header_need <= 0:
+            header_need = self._header.sizeHint().height()
+        height += max(self._header.minimumHeight(), header_need)
+        if self._footer is not None:
+            height += max(self._footer.height(), self._footer.sizeHint().height())
+        if self._error_holder is not None:
+            height += self._error_holder.sizeHint().height()
+        return height
+
+    def _content_height_cap(self, bounds: QRect) -> int:
+        return max(80, bounds.height() - self._fixed_dialog_height())
+
+    def _prepare_body_height(self, cap: int) -> None:
+        content = self._scroll.widget()
+        if content is not None:
+            self._scroll.setFixedHeight(
+                min(self._content_height(content), max(1, cap)))
+        else:
+            self._scroll.setMaximumHeight(max(1, cap))
+
+    def _clamp_position(self, bounds: QRect, x: int | None = None,
+                        y: int | None = None) -> None:
+        if not bounds.isValid():
+            return
+        x = self.x() if x is None else x
+        y = self.y() if y is None else y
+        max_x = bounds.x() + max(0, bounds.width() - self.width())
+        max_y = bounds.y() + max(0, bounds.height() - self.height())
+        self.move(
+            max(bounds.x(), min(x, max_x)),
+            max(bounds.y(), min(y, max_y)),
+        )
+
+    def _apply_modal_geometry(self, *, center: bool) -> None:
+        bounds = self._available_bounds()
+        if bounds.isValid():
+            self._fit_width_to_bounds(bounds)
+        if self.root.layout() is not None:
+            self.root.layout().activate()
+
+        cap = max(1, self._max_body_height)
+        for _ in range(3):
+            if bounds.isValid():
+                cap = min(cap, self._content_height_cap(bounds))
+            self._prepare_body_height(cap)
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+            self.adjustSize()
+            # adjustSize() 读的是可能滞后的 sizeHint；副标题按宽度换行后，
+            # 弹窗高度若小于实际需求，footer 会压到滚动区最后一行上。
+            if self.height() != self._fixed_dialog_height() + self._scroll.height():
+                self.resize(
+                    self.width(),
+                    self._fixed_dialog_height() + self._scroll.height(),
+                )
+            if not bounds.isValid() or self.height() <= bounds.height():
+                break
+            overflow = self.height() - bounds.height()
+            cap = max(40, self._scroll.height() - overflow)
+
+        if not bounds.isValid():
+            return
+        if center:
+            self._center_on_bounds(bounds)
+        else:
+            self._clamp_position(bounds)
+
+    def _center_on_bounds(self, bounds: QRect) -> None:
+        host = self._host_widget()
+        if host is not None and host.width() > 0 and host.height() > 0:
+            host_rect = QRect(host.mapToGlobal(QPoint(0, 0)), host.size())
+            center = host_rect.center()
+        else:
+            center = bounds.center()
+        self._clamp_position(
+            bounds,
+            center.x() - self.width() // 2,
+            center.y() - self.height() // 2,
+        )
+
+    def _keep_inside_parent(self) -> None:
+        """内容变高或窗口变窄时，重新收紧尺寸并保持在安全边界内。"""
+        self._apply_modal_geometry(center=False)
 
     # -----------------------------------------------------------------
     def _on_submit(self) -> None:
@@ -256,33 +402,16 @@ class ModalDialog(QDialog):
 
     # -----------------------------------------------------------------
     def exec(self) -> int:  # noqa: A003
-        parent = self.parentWidget()
+        host = self._host_widget()
         overlay = None
-        if parent is not None:
-            # 内容过高时按父窗口高度收敛，避免弹窗超出屏幕
-            cap = max(240, min(self._max_body_height, parent.height() - 180))
-            content = self._scroll.widget()
-            if content is not None:
-                # QScrollArea 的 sizeHint 不传递内容高度，这里显式撑开到内容所需高度。
-                # ⚠️ 必须走 `_content_height()`（= 布局的 heightForWidth），**不能**
-                #    直接拿 `content.sizeHint().height()`：自动换行的 QLabel，其
-                #    sizeHint 是按一个更窄的宽度算出来的，会偏高（实测「下载语义模型」
-                #    这个弹窗：sizeHint 483 / 真实 371）。拿它当最小高，多出来的高度
-                #    会被段里的 QLabel 平分吸收 —— 表现为"文字悬在空框中间"。
-                # ⚠️ 而且要**钉死高度**（setFixedHeight），只设 minimum 不够：
-                #    `adjustSize()` 仍会按 QScrollArea 的 sizeHint 多给，实测审计
-                #    环境里 minimum=371 而实际给到 434，文字块照样被撑开。
-                self._scroll.setFixedHeight(min(self._content_height(content), cap))
-            else:
-                self._scroll.setMaximumHeight(cap)
-            overlay = QWidget(parent)
+        if host is not None:
+            overlay = QWidget(host)
             overlay.setObjectName("ModalOverlay")
-            overlay.setGeometry(parent.rect())
+            overlay.setGeometry(host.rect())
             overlay.show()
             overlay.raise_()
         try:
-            self.adjustSize()
-            self._center_on_parent()
+            self._apply_modal_geometry(center=True)
             return super().exec()
         finally:
             if overlay is not None:
@@ -312,15 +441,6 @@ class ModalDialog(QDialog):
         「撑到内容所需高、不超过上限」重做一遍；**变矮也走这里**
         （失败后收起结果区，弹窗要缩回去，不留一大块空白）。
         """
-        parent = self.parentWidget()
-        cap = self._max_body_height
-        if parent is not None:
-            cap = max(240, min(self._max_body_height, parent.height() - 180))
-        content = self._scroll.widget()
-        if content is not None:
-            self._scroll.setFixedHeight(min(self._content_height(content), cap))
-        else:
-            self._scroll.setMaximumHeight(cap)
         # ⚠️ 子块显示/隐藏后的布局重算是**懒**结算的（等下一轮事件循环），
         # 而过期缓存的 minimumSizeHint 会把 resize/adjustSize **钳住**：
         # 实测三连 —— ①结果区收起后弹窗卡在 339 不缩回；②强推
@@ -329,18 +449,12 @@ class ModalDialog(QDialog):
         # （不含输入/定时器事件，无重入风险），布局新鲜了 adjustSize
         # 两个方向都准（实测 219 → 339 → 219 精确往返）。
         QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
-        self.adjustSize()
-        if self.isVisible():
-            self._keep_inside_parent()
+        self._apply_modal_geometry(center=False)
 
     def _center_on_parent(self) -> None:
-        parent = self.parentWidget()
-        if parent is None:
-            return
-        top_left = parent.mapToGlobal(QPoint(0, 0))
-        x = top_left.x() + (parent.width() - self.width()) // 2
-        y = top_left.y() + (parent.height() - self.height()) // 3
-        self.move(max(top_left.x(), x), max(top_left.y(), y))
+        bounds = self._available_bounds()
+        if bounds.isValid():
+            self._center_on_bounds(bounds)
 
     # ---------------- 拖动 ----------------
     def _header_press(self, event) -> None:

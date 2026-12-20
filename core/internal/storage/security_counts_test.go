@@ -5,12 +5,11 @@ import (
 	"testing"
 )
 
-// 安全数据四指标：全平台口径与单项目口径都要对得上，且严重 / 高危**分开数**。
+// 安全数据四指标：只按单个项目口径统计，严重 / 高危**分开数**。
 //
-// 回归背景（2026-09-21）：`GetGlobalStats` / `GetProjectStats` 两处一直返回
-// **空结构体（全 0）** —— 库里明明有资产有漏洞，这两个 0 是**假数字**。
-// 首页那张卡当时靠"界面不读这个字段"躲过去了（显示的是「功能未完成开发」占位），
-// 但协议本身在说谎。这条钉住"算出来的数是对的"。
+// 回归背景（2026-09-21）：统计接口曾返回**空结构体（全 0）** —— 库里明明有
+// 资产有漏洞，这两个 0 是**假数字**。P5 起跨项目/全平台业务统计已退出公开
+// 契约，存储层对空 projectID 也 fail-closed，不再提供"全平台"业务聚合。
 func TestSecurityCounts(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
@@ -28,7 +27,6 @@ func TestSecurityCounts(t *testing.T) {
 	// p2：没有资产，1 条低危 —— **有漏洞，但严重 / 高危都是 0**
 	seedVuln(t, s, p2.ID, "低危漏洞", VulnSeverityLow)
 
-	// ---- 单项目口径 ----
 	got, err := s.SecurityCounts(ctx, p1.ID)
 	if err != nil {
 		t.Fatalf("统计 p1 失败: %v", err)
@@ -47,23 +45,18 @@ func TestSecurityCounts(t *testing.T) {
 		t.Errorf("p2 应 0 资产 / 1 漏洞 / 0 严重 / 0 高危，实际 %+v", got2)
 	}
 
-	// ---- 全平台口径（首页用）：空 projectID ----
-	all, err := s.SecurityCounts(ctx, "")
-	if err != nil {
-		t.Fatalf("统计全平台失败: %v", err)
-	}
-	if all.Assets != 4 || all.Vulns != 5 || all.Critics != 1 || all.High != 2 {
-		t.Errorf("全平台应 4 资产 / 5 漏洞 / 1 严重 / 2 高危，实际 %+v", all)
+	// P5：空 projectID 不再代表全平台，业务统计必须绑定项目。
+	all, serr := s.SecurityCounts(ctx, "")
+	if serr == nil || all.Assets != 0 || all.Vulns != 0 {
+		t.Fatalf("空 projectID 必须 fail-closed，不能返回全平台聚合: %+v %v", all, serr)
 	}
 }
 
 // 库里什么都没有时返回**全 0 且不报错** —— 新装环境就是这样。
-//
-// ⚠️ 这个 0 与"没做"必须能分开：界面显示 0 表示"查过了、是 0 条"，
-// 显示「—」才是"没有数据源"。两者不能混（本项目最在意的一条线）。
 func TestSecurityCountsOnEmptyDatabase(t *testing.T) {
 	s := openTestStore(t)
-	got, err := s.SecurityCounts(context.Background(), "")
+	project := mustProject(t, s, "空项目")
+	got, err := s.SecurityCounts(context.Background(), project.ID)
 	if err != nil {
 		t.Fatalf("空库统计不该报错: %v", err)
 	}
@@ -78,5 +71,49 @@ func TestSecurityCountsOnEmptyDatabase(t *testing.T) {
 	}
 	if none.Vulns != 0 {
 		t.Errorf("不存在的项目应 0 漏洞，实际 %+v", none)
+	}
+}
+
+func TestIsHighSeverity(t *testing.T) {
+	for _, code := range []string{VulnSeverityCritical, VulnSeverityHigh} {
+		if !IsHighSeverity(code) {
+			t.Errorf("%s 应当算高风险", code)
+		}
+	}
+	for _, code := range []string{
+		VulnSeverityMedium, VulnSeverityLow, VulnSeverityInfo, "", "unknown",
+	} {
+		if IsHighSeverity(code) {
+			t.Errorf("%q 不该算高风险", code)
+		}
+	}
+}
+
+// seedAsset 走**真路径**落一个资产（扫描沉淀），不直接写 SQL。
+func seedAsset(t *testing.T, s *Store, projectID, host string, port int) {
+	t.Helper()
+	ctx := context.Background()
+	tk := mustTask(t, s, projectID, host)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("开事务失败: %v", err)
+	}
+	if _, err := s.UpsertAssetsTx(ctx, tx, tk.ID, []ScanResultRow{
+		{ProjectID: projectID, Host: host, Port: port, State: "open"},
+	}); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("沉淀资产失败: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("提交资产失败: %v", err)
+	}
+}
+
+// seedVuln 走**真路径**登记一条漏洞。
+func seedVuln(t *testing.T, s *Store, projectID, title, severity string) {
+	t.Helper()
+	v := NewVuln(projectID, title, "注入", severity, "", "", "")
+	if err := s.CreateVuln(context.Background(), v); err != nil {
+		t.Fatalf("登记漏洞失败: %v", err)
 	}
 }

@@ -208,13 +208,27 @@ class NotificationCenter(QObject):
         super().__init__(parent)
         self._items: deque[dict[str, Any]] = deque(maxlen=MAX_ITEMS)
         self._unread = 0
+        self._project_id = ""
+
+    def set_project(self, project_id: str) -> None:
+        """Bind notifications to one project; switching clears old-project items."""
+
+        current = (project_id or "").strip()
+        if current == self._project_id:
+            return
+        self._project_id = current
+        self.clear()
 
     # ------------------------------------------------------------------
     def feed(self, event: Any) -> None:
         """收一条事件：该提醒就提醒，不该提醒就当没看见。"""
+        event_project = str(getattr(event, "project_id", "") or "")
+        if self._project_id and event_project and event_project != self._project_id:
+            return
         item = build_item(event)
         if item is None:
             return
+        item["project_id"] = self._project_id
         # ⚠️ 开关在**生成时**判断，不是在显示时判断 ——
         #    这样"关掉开关"之后旧通知还在（用户自己刚看过的内容不该凭空消失），
         #    只是不再新增。这也是所有通知中心的通行做法。
@@ -243,6 +257,7 @@ class NotificationCenter(QObject):
             "time": mapping.format_time(_now_stamp()),
             "page_key": KIND_PAGE[KIND_SYSTEM],
             "task_id": "",
+            "project_id": "",
         })
         self._unread += 1
         self.changed.emit()

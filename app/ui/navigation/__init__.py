@@ -2,6 +2,8 @@
 
 from .structure import (
     NAV_GROUPS,
+    PLATFORM_NAV_GROUPS,
+    PROJECT_NAV_GROUPS,
     breadcrumb,
     default_page,
     find_item,
@@ -10,10 +12,13 @@ from .structure import (
     iter_all_nodes,
     iter_items,
     page_keys,
+    platform_breadcrumb,
 )
 
 __all__ = [
     "NAV_GROUPS",
+    "PLATFORM_NAV_GROUPS",
+    "PROJECT_NAV_GROUPS",
     "breadcrumb",
     "default_page",
     "find_item",
@@ -22,4 +27,5 @@ __all__ = [
     "iter_all_nodes",
     "iter_items",
     "page_keys",
+    "platform_breadcrumb",
 ]

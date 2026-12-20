@@ -51,6 +51,7 @@ SOURCE_NUMPY = "numpy"
 SOURCE_HF_HUB = "huggingface-hub"
 SOURCE_GRPCIO = "grpcio"
 SOURCE_HTTPX = "httpx"              # ⚠️ Python 库 httpx（不是 ProjectDiscovery 那个同名工具）
+SOURCE_MARKDOWN_IT = "markdown-it-py"
 
 #: **不随本机变化**的两种"没有版本号"——它们不是"读不到"，而是"本来就没有"，
 #: 所以**不能**显示成 `—`（那会被读成"查不到 / 坏了"）。两者含义不同，必须分开：
@@ -73,7 +74,7 @@ NO_VERSION = "—"
 _LOCAL_SOURCES: frozenset[str] = frozenset({
     SOURCE_APP, SOURCE_PYQT, SOURCE_QT, SOURCE_PYQT_QT, SOURCE_SQLITE,
     SOURCE_CHROMADB, SOURCE_ONNXRUNTIME, SOURCE_NUMPY, SOURCE_HF_HUB,
-    SOURCE_GRPCIO, SOURCE_HTTPX,
+    SOURCE_GRPCIO, SOURCE_HTTPX, SOURCE_MARKDOWN_IT,
 })
 
 
@@ -153,6 +154,8 @@ def resolve(source: str) -> str:
         return _dist("grpcio")
     if source == SOURCE_HTTPX:
         return _dist("httpx")
+    if source == SOURCE_MARKDOWN_IT:
+        return _dist("markdown-it-py")
     return ""
 
 

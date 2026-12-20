@@ -227,6 +227,26 @@ func fakePeerMain(mode string) int {
 			}
 			return 0
 		}
+	case "inbound-cancel":
+		// 扮演 Python：向 Core 发一个长请求，随后用该出站请求的编号发 cancel
+		// 通知。测试里的 DispatchContext 必须在 ctx.Done() 上被唤醒。
+		reqID := int64(700)
+		req := Message{JSONRPC: "2.0", ID: &reqID, Method: "capability.invoke",
+			Params: json.RawMessage(`{"capability_id":"workflow.draft.create"}`)}
+		payload, _ := json.Marshal(req)
+		if WriteFrame(os.Stdout, payload) != nil {
+			return 1
+		}
+		params, _ := json.Marshal(map[string]any{"req_id": reqID})
+		notice, _ := json.Marshal(Message{JSONRPC: "2.0", Method: "cancel", Params: params})
+		if WriteFrame(os.Stdout, notice) != nil {
+			return 1
+		}
+		for {
+			if _, err := ReadFrame(os.Stdin); err != nil {
+				return 0
+			}
+		}
 	}
 	return 2
 }
@@ -351,6 +371,31 @@ func TestCallCancelSendsCancelFrame(t *testing.T) {
 	}
 	if json.Unmarshal(raw, &got) != nil || !got.GotCancel {
 		t.Fatalf("对端应收到 req_id 对得上的取消帧，实际 %s", raw)
+	}
+}
+
+func TestPeerCancelNotificationCancelsInboundDispatchContext(t *testing.T) {
+	ctxDone := make(chan string, 1)
+	br := newTestBridge(t, "inbound-cancel", Options{
+		DispatchContext: func(ctx context.Context, method string, _ json.RawMessage) (any, *RPCError) {
+			<-ctx.Done()
+			ctxDone <- method
+			return nil, &RPCError{Code: CodeInternalError, Message: "已按取消帧停手"}
+		},
+	})
+
+	select {
+	case method := <-ctxDone:
+		if method != "capability.invoke" {
+			t.Fatalf("取消的应是对端能力请求，实际 %q", method)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("收到对端 cancel 通知后，DispatchContext 的上下文没有被取消")
+	}
+	select {
+	case <-br.Done():
+		t.Fatal("取消单次请求不应关闭整条专线")
+	default:
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
+	appstatus "github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 )
 
@@ -47,7 +48,7 @@ func waitRun(t *testing.T, conn *grpc.ClientConn, runID string, timeout time.Dur
 		}
 		last = resp.GetRun()
 		switch last.GetStatus() {
-		case "succeeded", "failed", "cancelled":
+		case "succeeded", "failed", "cancelled", "stopped":
 			return last
 		}
 		time.Sleep(80 * time.Millisecond)
@@ -64,6 +65,15 @@ func runWorkflow(t *testing.T, conn *grpc.ClientConn, req *pb.RunWorkflowRequest
 		t.Fatalf("运行工作流的 RPC 本身失败: %v", err)
 	}
 	return resp
+}
+
+func enableWorkflowForRun(t *testing.T, conn *grpc.ClientConn, id string) {
+	t.Helper()
+	resp, err := pb.NewWorkflowServiceClient(conn).UpdateWorkflow(context.Background(),
+		&pb.UpdateWorkflowRequest{Id: id, Status: storage.WorkflowStatusEnabled})
+	if err != nil || resp.GetStatus().GetCode() != "" {
+		t.Fatalf("启用工作流失败: %v / %v", err, resp.GetStatus())
+	}
 }
 
 // 一条真的会跑出结果的链路：开始 → 端口扫描（节点写了目标）→ 结束。
@@ -96,17 +106,18 @@ func TestWorkflowRunExecutesToolNodeForReal(t *testing.T) {
 	defer func() { _ = listener.Close() }()
 	openPort := listener.Addr().(*net.TCPAddr).Port
 
-	projectID := newProject(t, conn, "工作流运行验收项目")
+	newProject(t, conn, "工作流运行验收项目")
 	w := newWorkflow(t, conn, "真跑一条")
 	def := toolWorkflowDef("127.0.0.1", []int{openPort})
 	saved := saveWorkflow(t, conn, w.GetId(), def, w.GetVersion())
 	if code := saved.GetStatus().GetCode(); code != "" {
 		t.Fatalf("保存应当通过：%s", saved.GetStatus().GetMessage())
 	}
+	enableWorkflowForRun(t, conn, w.GetId())
 
 	// ① 运行前**再校验一次**（工具可用性可能变了）——这里顺带钉住"运行入口自己会校验"
 	started := runWorkflow(t, conn, &pb.RunWorkflowRequest{
-		WorkflowId: w.GetId(), ProjectId: projectID,
+		WorkflowId: w.GetId(),
 	})
 	if code := started.GetStatus().GetCode(); code != "" {
 		t.Fatalf("运行应当被接受，实际 [%s] %s", code, started.GetStatus().GetMessage())
@@ -142,6 +153,9 @@ func TestWorkflowRunExecutesToolNodeForReal(t *testing.T) {
 	if len(detail.GetDetail().GetNodes()) != 3 {
 		t.Fatalf("应有 3 条节点痕迹，实际 %d", len(detail.GetDetail().GetNodes()))
 	}
+	if len(detail.GetDetail().GetSteps()) != 3 {
+		t.Fatalf("应有 3 条持久步骤，实际 %d", len(detail.GetDetail().GetSteps()))
+	}
 	var toolNode *pb.WorkflowNodeState
 	for _, n := range detail.GetDetail().GetNodes() {
 		if n.GetNodeId() == "n2" {
@@ -154,13 +168,28 @@ func TestWorkflowRunExecutesToolNodeForReal(t *testing.T) {
 	if toolNode.GetTaskId() == "" {
 		t.Fatal("工具节点必须留下任务编号（否则「这次运行产生了哪些任务」答不出来）")
 	}
+	linked := false
+	toolStepID := ""
+	for _, step := range detail.GetDetail().GetSteps() {
+		if step.GetNodeId() == "n2" && step.GetIterationIndex() < 0 {
+			toolStepID = step.GetId()
+		}
+		for _, link := range step.GetTasks() {
+			if step.GetNodeId() == "n2" && link.GetTaskId() == toolNode.GetTaskId() &&
+				link.GetRelation() == "executed" {
+				linked = true
+			}
+		}
+	}
+	if !linked {
+		t.Fatal("工具步骤必须持久关联本轮实际执行的任务")
+	}
 	if toolNode.GetDurationMs() < 0 {
 		t.Fatalf("耗时不该是负数：%d", toolNode.GetDurationMs())
 	}
 
 	// ④ 那条任务真的在任务中心里，且来源是 workflow、目标端口真的扫过
 	tasks, err := pb.NewTaskServiceClient(conn).ListTasks(ctx, &pb.ListTasksRequest{
-		ProjectId: projectID,
 	})
 	if err != nil {
 		t.Fatalf("列任务的 RPC 本身失败: %v", err)
@@ -176,6 +205,13 @@ func TestWorkflowRunExecutesToolNodeForReal(t *testing.T) {
 		}
 		if tk.GetTarget() != "127.0.0.1" {
 			t.Fatalf("任务目标应当是节点里写的那个，实际 %q", tk.GetTarget())
+		}
+		origin := tk.GetOrigin()
+		if origin == nil || origin.GetChannel() != "workflow" ||
+			origin.GetRootRef() != runID || origin.GetParentRef() != "n2" ||
+			origin.GetItemRef() == "" || origin.GetItemRef() != toolStepID {
+			t.Fatalf("工作流任务来源应精确指向运行/节点/步骤: %+v step=%q",
+				origin, toolStepID)
 		}
 	}
 	if !found {
@@ -204,7 +240,7 @@ func TestWorkflowRunConditionFalseSkipsDownstream(t *testing.T) {
 	conn := dialWithToken(t, h.addr)
 	cli := pb.NewWorkflowServiceClient(conn)
 	ctx := context.Background()
-	projectID := newProject(t, conn, "条件用例项目")
+	newProject(t, conn, "条件用例项目")
 
 	// 一个刻意扫不到东西的目标端口（回环上没人监听的那个端口）
 	deadPort := 1
@@ -221,7 +257,8 @@ func TestWorkflowRunConditionFalseSkipsDownstream(t *testing.T) {
 	if code := saved.GetStatus().GetCode(); code != "" {
 		t.Fatalf("保存应当通过：%s", saved.GetStatus().GetMessage())
 	}
-	started := runWorkflow(t, conn, &pb.RunWorkflowRequest{WorkflowId: w.GetId(), ProjectId: projectID})
+	enableWorkflowForRun(t, conn, w.GetId())
+	started := runWorkflow(t, conn, &pb.RunWorkflowRequest{WorkflowId: w.GetId()})
 	if code := started.GetStatus().GetCode(); code != "" {
 		t.Fatalf("运行应当被接受，实际 %s", started.GetStatus().GetMessage())
 	}
@@ -255,7 +292,7 @@ func TestWorkflowRunRejectsBadGraphWithoutCreatingRun(t *testing.T) {
 	conn := dialWithToken(t, h.addr)
 	cli := pb.NewWorkflowServiceClient(conn)
 	ctx := context.Background()
-	projectID := newProject(t, conn, "坏图运行项目")
+	newProject(t, conn, "坏图运行项目")
 	w := newWorkflow(t, conn, "没画完的图")
 
 	// 保存一张"工具没登记"的图是存不进去的（保存会校验）——所以这里直接改库里的定义，
@@ -265,7 +302,7 @@ func TestWorkflowRunRejectsBadGraphWithoutCreatingRun(t *testing.T) {
 	 "edges":[["n1","n2"]]}`
 	saveDirect(t, h, w.GetId(), raw)
 
-	resp := runWorkflow(t, conn, &pb.RunWorkflowRequest{WorkflowId: w.GetId(), ProjectId: projectID})
+	resp := runWorkflow(t, conn, &pb.RunWorkflowRequest{WorkflowId: w.GetId()})
 	if code := resp.GetStatus().GetCode(); code == "" {
 		t.Fatal("工具已不可用的图不该跑起来")
 	}
@@ -281,17 +318,6 @@ func TestWorkflowRunRejectsBadGraphWithoutCreatingRun(t *testing.T) {
 	}
 }
 
-// 运行必须选项目（工具节点产生的任务要挂在项目下）——不选就如实拒绝。
-func TestWorkflowRunRequiresProject(t *testing.T) {
-	h := newHarness(t)
-	conn := dialWithToken(t, h.addr)
-	w := newWorkflow(t, conn, "没选项目")
-	resp := runWorkflow(t, conn, &pb.RunWorkflowRequest{WorkflowId: w.GetId()})
-	if code := resp.GetStatus().GetCode(); code != "INVALID_ARGUMENT" {
-		t.Fatalf("不选项目应被拒，实际 code=%q", code)
-	}
-}
-
 // 归档项目不能跑（归档是只读留档）——且拒绝的理由要说"运行工作流"这个动作。
 func TestWorkflowRunRejectsArchivedProject(t *testing.T) {
 	h := newHarness(t)
@@ -300,20 +326,18 @@ func TestWorkflowRunRejectsArchivedProject(t *testing.T) {
 	projectID := newProject(t, conn, "待归档项目")
 	w := newWorkflow(t, conn, "归档项目上跑")
 	saveWorkflow(t, conn, w.GetId(), testWorkflowDef, w.GetVersion())
+	enableWorkflowForRun(t, conn, w.GetId())
 
 	if _, err := pb.NewProjectServiceClient(conn).ArchiveProject(ctx,
 		&pb.ArchiveProjectRequest{Id: projectID}); err != nil {
 		t.Fatalf("归档项目的 RPC 本身失败: %v", err)
 	}
-	resp := runWorkflow(t, conn, &pb.RunWorkflowRequest{
-		WorkflowId: w.GetId(), ProjectId: projectID,
-	})
-	if code := resp.GetStatus().GetCode(); code != "CONFLICT" {
-		t.Fatalf("归档项目应被拒（CONFLICT），实际 code=%q msg=%s",
-			code, resp.GetStatus().GetMessage())
-	}
-	if msg := resp.GetStatus().GetMessage(); !containsText(msg, "运行工作流") {
-		t.Fatalf("拒绝的话要说清是哪个动作被拦，实际 %q", msg)
+	// 归档使该项目全部作用域失效（P1）：运行工作流随旧作用域一起被拒。
+	if _, err := pb.NewWorkflowServiceClient(conn).RunWorkflow(context.Background(),
+		&pb.RunWorkflowRequest{WorkflowId: w.GetId()}); err == nil {
+		t.Fatal("归档项目不得再运行工作流")
+	} else {
+		requireGRPCReason(t, err, appstatus.CodeProjectScopeClosed)
 	}
 }
 
@@ -331,8 +355,8 @@ func TestWorkflowCancelDoesNotPretendSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RPC 本身失败: %v", err)
 	}
-	if code := resp.GetStatus().GetCode(); code != "NOT_FOUND" {
-		t.Fatalf("取消不存在的运行应 NOT_FOUND，实际 %q", code)
+	if code := resp.GetStatus().GetCode(); code != "PROJECT_OBJECT_NOT_FOUND" {
+		t.Fatalf("取消不存在的运行应 PROJECT_OBJECT_NOT_FOUND（当前项目内不存在），实际 %q", code)
 	}
 
 	// 造一条"上一次进程留下的"运行记录（状态 running，但本进程没有它的句柄）
@@ -424,7 +448,7 @@ func TestWorkflowDryRunCreatesNothing(t *testing.T) {
 	cli := pb.NewWorkflowServiceClient(conn)
 	ctx := context.Background()
 
-	projectID := newProject(t, conn, "试运行零副作用项目")
+	newProject(t, conn, "试运行零副作用项目")
 	w := newWorkflow(t, conn, "试运行一条")
 	def := toolWorkflowDef("127.0.0.1", []int{80})
 	saved := saveWorkflow(t, conn, w.GetId(), def, w.GetVersion())
@@ -434,7 +458,6 @@ func TestWorkflowDryRunCreatesNothing(t *testing.T) {
 
 	countTasks := func() int {
 		tasks, err := pb.NewTaskServiceClient(conn).ListTasks(ctx, &pb.ListTasksRequest{
-			ProjectId: projectID,
 		})
 		if err != nil {
 			t.Fatalf("列任务的 RPC 本身失败: %v", err)

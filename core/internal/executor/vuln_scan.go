@@ -134,6 +134,11 @@ func (e *Executor) runVulnScan(ctx context.Context, t storage.TaskRow, spec tool
 	if len(ports) == 0 {
 		ports = pocDefaultPorts
 	}
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行", nil, nil,
+			[]string{"授权状态已失效，漏洞扫描未发起"})
+		return
+	}
 	host, ports := webTarget(t.Target, ports)
 
 	allowed := make(map[int]bool, len(ports))
@@ -141,7 +146,9 @@ func (e *Executor) runVulnScan(ctx context.Context, t storage.TaskRow, spec tool
 		allowed[p] = true
 	}
 
-	pocs, _, serr := e.deps.Store.ListPocs(context.Background(), "", "", "", pocMaxPOCs, 0)
+	// Background task execution has no project scope; ListPocs then exposes
+	// only the platform preset catalog, never unassigned or other projects' POCs.
+	pocs, _, serr := e.deps.Store.ListPocs(ctx, "", "", "", pocMaxPOCs, 0)
 	if serr != nil {
 		e.finalize(t, false, "读 POC 库失败："+serr.Message,
 			nil, nil, []string{"读 POC 库失败：" + serr.Message})
@@ -188,6 +195,10 @@ func (e *Executor) collectVulnScan(
 	var nucleiPocs []storage.PocRow
 
 	for i, p := range pocs {
+		if ctx.Err() != nil || !e.checkAuthorization(ctx, t) {
+			lines = append(lines, "授权已失效或任务已取消，停止后续规则派发")
+			break
+		}
 		if onProgress != nil {
 			onProgress(i+1, total)
 		}
@@ -411,6 +422,9 @@ func (e *Executor) runPocSteps(
 	)
 
 	for _, step := range doc.Steps {
+		if ctx.Err() != nil {
+			return false, "", "", ctx.Err()
+		}
 		var (
 			reqText  string
 			respText string
@@ -708,6 +722,9 @@ func nucleiTargets(host string, ports []int) []string {
 func (e *Executor) runNucleiPocs(
 	ctx context.Context, t storage.TaskRow, host string, ports []int, pocs []storage.PocRow,
 ) ([]storage.VulnRow, []string, error) {
+	if !e.checkAuthorization(ctx, t) {
+		return nil, []string{"授权状态已失效，nuclei 批次未启动"}, nil
+	}
 	raw := e.deps.Store.GetSettingWithDefault(ctx, tools.ExternalSettingKey, "")
 	entry, ok := tools.ResolveExternalByKind(raw, "nuclei")
 	if !ok {

@@ -66,6 +66,11 @@ func (e *Executor) runExternal(ctx context.Context, t storage.TaskRow, entry too
 	}()
 
 	// 参数与目标校验按工具类型定（判据写在白名单分支里，不在调用点猜）。
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行", nil, nil,
+			[]string{"授权状态已失效，外部进程未启动"})
+		return
+	}
 	var args []string
 	var stdinLines []string
 	switch entry.Kind {

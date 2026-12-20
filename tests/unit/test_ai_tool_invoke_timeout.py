@@ -36,6 +36,8 @@ class TimeoutRecordingPeer(RecordingPeer):
         self.timeouts: list[float] = []
 
     def call(self, method, params=None, *, timeout=10.0):
+        if method == "execution.check":
+            return {"ok": True}
         self.timeouts.append(timeout)
         return super().call(method, params, timeout=timeout)
 

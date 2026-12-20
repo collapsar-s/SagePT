@@ -11,6 +11,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -46,7 +47,33 @@ func (s *Store) InsertScanResultsTx(ctx context.Context, tx *sql.Tx, results []S
 		return nil
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	taskProjects := map[string]string{}
 	for _, r := range results {
+		projectID, serr := scopeProjectID(ctx, r.ProjectID)
+		if serr != nil {
+			return serr
+		}
+		if projectID != "" {
+			r.ProjectID = projectID
+		}
+		if strings.TrimSpace(r.ProjectID) == "" {
+			return status.InvalidArgument("扫描结果缺少项目归属")
+		}
+		taskProject, known := taskProjects[r.TaskID]
+		if !known {
+			err := tx.QueryRowContext(ctx,
+				`SELECT project_id FROM tasks WHERE id = ?`, r.TaskID).Scan(&taskProject)
+			if errors.Is(err, sql.ErrNoRows) {
+				return status.ProjectObjectNotFound("当前项目内不存在")
+			}
+			if err != nil {
+				return fmt.Errorf("校验扫描结果来源任务失败: %w", err)
+			}
+			taskProjects[r.TaskID] = taskProject
+		}
+		if taskProject != r.ProjectID {
+			return status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		id := r.ID
 		if id == "" {
 			id = uuid.NewString()
@@ -68,9 +95,21 @@ func (s *Store) InsertScanResultsTx(ctx context.Context, tx *sql.Tx, results []S
 
 // ListScanResults 读一个任务的全部扫描结果（按端口排序，展示稳定）。
 func (s *Store) ListScanResults(ctx context.Context, taskID string) ([]ScanResultRow, *status.Error) {
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT id, task_id, project_id, host, port, state, scanned_at
-		 FROM scan_results WHERE task_id = ? ORDER BY port`, taskID)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, serr
+	}
+	query := `SELECT r.id, r.task_id, r.project_id, r.host, r.port, r.state, r.scanned_at
+		 FROM scan_results r
+		 JOIN tasks t ON t.id = r.task_id AND t.project_id = r.project_id
+		 WHERE r.task_id = ?`
+	args := []any{taskID}
+	if projectID != "" {
+		query += ` AND r.project_id = ?`
+		args = append(args, projectID)
+	}
+	query += ` ORDER BY r.port`
+	rows, err := s.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, status.As(fmt.Errorf("读取扫描结果失败: %w", err))
 	}
@@ -88,6 +127,67 @@ func (s *Store) ListScanResults(ctx context.Context, taskID string) ([]ScanResul
 	return out, nil
 }
 
+// ListTaskResults 返回单个任务的全部探测结果（包括 closed / filtered）。
+// 任务详情按页读取它，避免一次展示把全端口扫描的几万行全部搬过 IPC。
+func (s *Store) ListTaskResults(
+	ctx context.Context, taskID string, limit, offset int,
+) ([]ScanResultRow, int64, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	scopeCond := ""
+	scopeArgs := []any{}
+	if projectID != "" {
+		scopeCond = ` AND r.project_id = ?`
+		scopeArgs = append(scopeArgs, projectID)
+	}
+	var total int64
+	if err := s.reader.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM scan_results r
+		 JOIN tasks t ON t.id = r.task_id AND t.project_id = r.project_id
+		 WHERE r.task_id = ?`+scopeCond,
+		append([]any{taskID}, scopeArgs...)...,
+	).Scan(&total); err != nil {
+		return nil, 0, status.As(fmt.Errorf("统计任务结果失败: %w", err))
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT r.id, r.task_id, r.project_id, r.host, r.port, r.state, r.scanned_at
+		  FROM scan_results r
+		  JOIN tasks t ON t.id = r.task_id AND t.project_id = r.project_id
+		 WHERE r.task_id = ?`+scopeCond+`
+		 ORDER BY r.port, r.id
+		 LIMIT ? OFFSET ?`,
+		append(append([]any{taskID}, scopeArgs...), limit, offset)...,
+	)
+	if err != nil {
+		return nil, 0, status.As(fmt.Errorf("读取任务结果失败: %w", err))
+	}
+	defer rows.Close()
+
+	var out []ScanResultRow
+	for rows.Next() {
+		var r ScanResultRow
+		if err := rows.Scan(
+			&r.ID, &r.TaskID, &r.ProjectID, &r.Host, &r.Port,
+			&r.State, &r.ScannedAt,
+		); err != nil {
+			return nil, 0, status.As(fmt.Errorf("解析任务结果失败: %w", err))
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, status.As(fmt.Errorf("遍历任务结果失败: %w", err))
+	}
+	return out, total, nil
+}
+
 // ListOpenScanResults 读一个任务**开放端口**的结果（按端口排序），并返回开放端口总数。
 //
 // ## 为什么不能直接用 ListScanResults（对外 MCP 批次新增）
@@ -100,19 +200,34 @@ func (s *Store) ListScanResults(ctx context.Context, taskID string) ([]ScanResul
 // 所以这里只取 `state = 'open'`（= 发现），limit 由调用方定，另回一个总数
 // 让上层能如实说"共 N 条，只给了前 M 条"。
 func (s *Store) ListOpenScanResults(ctx context.Context, taskID string, limit int) ([]ScanResultRow, int64, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	scopeCond := ""
+	scopeArgs := []any{}
+	if projectID != "" {
+		scopeCond = ` AND r.project_id = ?`
+		scopeArgs = append(scopeArgs, projectID)
+	}
 	var total int64
 	if err := s.reader.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM scan_results WHERE task_id = ? AND state = 'open'`,
-		taskID).Scan(&total); err != nil {
+		`SELECT COUNT(*) FROM scan_results r
+		 JOIN tasks t ON t.id = r.task_id AND t.project_id = r.project_id
+		 WHERE r.task_id = ? AND r.state = 'open'`+scopeCond,
+		append([]any{taskID}, scopeArgs...)...).Scan(&total); err != nil {
 		return nil, 0, status.As(fmt.Errorf("统计开放端口失败: %w", err))
 	}
 	if limit <= 0 {
 		limit = 200
 	}
 	rows, err := s.reader.QueryContext(ctx,
-		`SELECT id, task_id, project_id, host, port, state, scanned_at
-		 FROM scan_results WHERE task_id = ? AND state = 'open'
-		 ORDER BY port LIMIT ?`, taskID, limit)
+		`SELECT r.id, r.task_id, r.project_id, r.host, r.port, r.state, r.scanned_at
+		 FROM scan_results r
+		 JOIN tasks t ON t.id = r.task_id AND t.project_id = r.project_id
+		 WHERE r.task_id = ? AND r.state = 'open'`+scopeCond+`
+		 ORDER BY r.port LIMIT ?`,
+		append(append([]any{taskID}, scopeArgs...), limit)...)
 	if err != nil {
 		return nil, 0, status.As(fmt.Errorf("读取开放端口失败: %w", err))
 	}
@@ -144,6 +259,16 @@ type ScanFindingRow struct {
 // 入库状态由 LEFT JOIN assets 推导 —— 自动入库（P0-1 定案）下 open 结果
 // 必有资产；对不上时 AssetID 为空，由界面如实显示，不在这里硬造一个状态。
 func (s *Store) ListScanFindings(ctx context.Context, projectID, taskID string, limit, offset int) ([]ScanFindingRow, int64, *status.Error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	if taskID != "" && projectID != "" {
+		task, gerr := s.GetTask(ctx, taskID)
+		if gerr != nil || task.ProjectID != projectID {
+			return nil, 0, status.ProjectObjectNotFound("当前项目内不存在")
+		}
+	}
 	where := []string{"r.state = 'open'"}
 	args := []any{}
 	if projectID != "" {
@@ -169,7 +294,7 @@ func (s *Store) ListScanFindings(ctx context.Context, projectID, taskID string, 
 		`SELECT r.id, r.task_id, r.project_id, r.host, r.port, r.state, r.scanned_at,
 		        t.target, COALESCE(a.id, '')
 		 FROM scan_results r
-		 JOIN tasks t ON t.id = r.task_id
+		 JOIN tasks t ON t.id = r.task_id AND t.project_id = r.project_id
 		 LEFT JOIN assets a ON a.project_id = r.project_id AND a.host = r.host AND a.port = r.port
 		 WHERE `+cond+` ORDER BY r.scanned_at DESC LIMIT ? OFFSET ?`,
 		append(args, limit, offset)...)
@@ -198,6 +323,15 @@ func (s *Store) AppendTaskLogsTx(ctx context.Context, tx *sql.Tx, taskID string,
 	if len(lines) == 0 {
 		return nil
 	}
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return serr
+	}
+	if projectID != "" {
+		if _, serr := s.GetTaskTx(ctx, tx, taskID); serr != nil {
+			return serr
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	for i, line := range lines {
 		if _, err := tx.ExecContext(ctx,
@@ -213,9 +347,20 @@ func (s *Store) AppendTaskLogsTx(ctx context.Context, tx *sql.Tx, taskID string,
 
 // ListTaskLogs 读一个任务的全部执行日志（按 seq 保序）。
 func (s *Store) ListTaskLogs(ctx context.Context, taskID string) ([]TaskLogRow, *status.Error) {
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT id, task_id, seq, line, logged_at
-		 FROM task_logs WHERE task_id = ? ORDER BY seq`, taskID)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, serr
+	}
+	query := `SELECT l.id, l.task_id, l.seq, l.line, l.logged_at
+		FROM task_logs l JOIN tasks t ON t.id = l.task_id
+		WHERE l.task_id = ?`
+	args := []any{taskID}
+	if projectID != "" {
+		query += ` AND t.project_id = ?`
+		args = append(args, projectID)
+	}
+	query += ` ORDER BY l.seq`
+	rows, err := s.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, status.As(fmt.Errorf("读取执行日志失败: %w", err))
 	}
@@ -245,10 +390,21 @@ func (s *Store) ListTaskLogsAfter(ctx context.Context, taskID string, afterSeq, 
 	if limit <= 0 {
 		limit = -1 // SQLite: 负数 = 不限制
 	}
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT id, task_id, seq, line, logged_at
-		 FROM task_logs WHERE task_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
-		taskID, afterSeq, limit)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, serr
+	}
+	query := `SELECT l.id, l.task_id, l.seq, l.line, l.logged_at
+		FROM task_logs l JOIN tasks t ON t.id = l.task_id
+		WHERE l.task_id = ? AND l.seq > ?`
+	args := []any{taskID, afterSeq}
+	if projectID != "" {
+		query += ` AND t.project_id = ?`
+		args = append(args, projectID)
+	}
+	query += ` ORDER BY l.seq LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, status.As(fmt.Errorf("读取执行日志失败: %w", err))
 	}
@@ -269,9 +425,23 @@ func (s *Store) ListTaskLogsAfter(ctx context.Context, taskID string, afterSeq, 
 // WHERE 带 status='running'：执行器若与取消/暂停竞争，写不进去就算了 ——
 // 状态以状态机裁决为准，进度不抢。
 func (s *Store) UpdateTaskProgressTx(ctx context.Context, tx *sql.Tx, id string, progress int) error {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return serr
+	}
+	if projectID != "" {
+		if _, serr := s.GetTaskTx(ctx, tx, id); serr != nil {
+			return serr
+		}
+	}
+	query := `UPDATE tasks SET progress = ? WHERE id = ? AND status = 'running'`
+	args := []any{progress, id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
 	res, err := tx.ExecContext(ctx,
-		"UPDATE tasks SET progress = ? WHERE id = ? AND status = 'running'",
-		progress, id)
+		query, args...)
 	if err != nil {
 		return fmt.Errorf("更新任务进度失败: %w", err)
 	}
@@ -285,29 +455,65 @@ func (s *Store) UpdateTaskProgressTx(ctx context.Context, tx *sql.Tx, id string,
 // 只有还在 running 的任务会被收尾（WHERE status='running'）——
 // 若已被取消/暂停抢先改变状态，这里返回 false，执行器的收尾让位。
 //
-// resultJSON 是**变参**（HTTP/API 节点批，2026-10-11）：只有"产出走通用
-// result_json 列"的工具会传（今天只有内置 httpreq）。加成变参而不是固定参数，
-// 是为了让既有调用点一行都不用动 —— 与 executor.finalize 的 vulns 变参同一条
-// 先例。给了空串按"没有"处理（不覆盖）。
+// payload 是兼容旧调用点的变参：第 1 项是通用 result_json，第 2 项是
+// 结构化 error JSON。给出非空值才覆盖原列，空串表示本次不写。
 func (s *Store) FinalizeTaskTx(ctx context.Context, tx *sql.Tx, id, to string,
-	progress int, summary string, resultJSON ...string) (bool, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
-	var resultAny any
-	if len(resultJSON) > 0 && resultJSON[0] != "" {
-		resultAny = resultJSON[0]
+	progress int, summary string, payload ...string) (bool, error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return false, serr
 	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET status = ?, progress = ?, result_summary = ?,
+	if projectID != "" {
+		if _, serr := s.GetTaskTx(ctx, tx, id); serr != nil {
+			return false, serr
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var resultAny, errorAny any
+	if len(payload) > 0 && payload[0] != "" {
+		resultAny = payload[0]
+	}
+	if len(payload) > 1 && payload[1] != "" {
+		errorAny = payload[1]
+	}
+	var fromStatus string
+	statusQuery := `SELECT status FROM tasks WHERE id = ?`
+	statusArgs := []any{id}
+	if projectID != "" {
+		statusQuery += ` AND project_id = ?`
+		statusArgs = append(statusArgs, projectID)
+	}
+	if err := tx.QueryRowContext(ctx, statusQuery, statusArgs...).Scan(&fromStatus); err != nil {
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return false, fmt.Errorf("确认任务收尾前状态失败: %w", err)
+	}
+	if fromStatus != "running" && fromStatus != "finalizing" {
+		return false, nil
+	}
+	updateQuery := `UPDATE tasks SET status = ?, progress = ?, result_summary = ?,
 		 result_json = COALESCE(?, result_json),
+		 error = COALESCE(?, error),
 		 finished_at = COALESCE(finished_at, ?)
-		 WHERE id = ? AND status = 'running'`,
-		to, progress, summary, resultAny, now, id)
+		 WHERE id = ? AND status = ?`
+	updateArgs := []any{to, progress, summary, resultAny, errorAny, now, id, fromStatus}
+	if projectID != "" {
+		updateQuery += ` AND project_id = ?`
+		updateArgs = append(updateArgs, projectID)
+	}
+	res, err := tx.ExecContext(ctx, updateQuery, updateArgs...)
 	if err != nil {
 		return false, fmt.Errorf("收尾任务失败: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("确认任务收尾失败: %w", err)
+	}
+	if n > 0 {
+		if err := AppendTaskTransitionTx(ctx, tx, id, fromStatus, to, "finalized"); err != nil {
+			return false, fmt.Errorf("记录任务收尾变化失败: %w", err)
+		}
 	}
 	return n > 0, nil
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/workflow"
 )
@@ -20,7 +21,8 @@ import (
 // 这一分工是整个工作流模块的边界：存储层不认识"节点""边"这些概念。
 type WorkflowRow struct {
 	ID          string
-	ProjectID   string // 空 = 全局模板（平台级工作流）
+	OwnerKind   string
+	ProjectID   string
 	Name        string
 	Description string
 	TriggerType string // manual / schedule / event / ai
@@ -33,18 +35,21 @@ type WorkflowRow struct {
 
 // WorkflowRunRow 对应 workflow_runs 表。
 type WorkflowRunRow struct {
-	ID          string
-	WorkflowID  string
-	WorkflowDef string // ★ 定义快照：运行期只读这份，不回读 workflows.definition
-	ProjectID   string
-	TriggerType string
-	Status      string
-	Input       string
-	Output      string
-	NodeStates  string
-	Error       string
-	CreatedAt   string
-	FinishedAt  string
+	ID                 string
+	WorkflowID         string
+	WorkflowDef        string // ★ 定义快照：运行期只读这份，不回读 workflows.definition
+	ProjectID          string
+	TriggerType        string
+	Status             string
+	Input              string
+	Output             string
+	NodeStates         string
+	Error              string
+	CreatedAt          string
+	FinishedAt         string
+	ResumedFromRunID   string
+	ResumedFromStepID  string
+	ResumeTargetNodeID string
 
 	// WorkflowName **不是 workflow_runs 的列**：它来自读取时的连表
 	// （执行记录页要显示"哪个工作流跑的"，逐行再查一次工作流名就是 N+1）。
@@ -100,11 +105,13 @@ var ValidWorkflowTriggers = []string{
 //	所以这几个值必须经 `mapping.py` 翻成中文再给界面 ——
 //	原样透出会让执行记录整列变灰底（且不报错，属静默失效）。
 const (
-	WorkflowRunPending   = workflow.RunPending
-	WorkflowRunRunning   = workflow.RunRunning
-	WorkflowRunSucceeded = workflow.RunSucceeded
-	WorkflowRunFailed    = workflow.RunFailed
-	WorkflowRunCancelled = workflow.RunCancelled
+	WorkflowRunPending    = workflow.RunPending
+	WorkflowRunRunning    = workflow.RunRunning
+	WorkflowRunSucceeded  = workflow.RunSucceeded
+	WorkflowRunFailed     = workflow.RunFailed
+	WorkflowRunCancelled  = workflow.RunCancelled
+	WorkflowRunCancelling = workflow.RunCancelling
+	WorkflowRunStopped    = workflow.RunStopped
 )
 
 // ValidWorkflowRunStatuses 运行状态全集。**由状态机派生**，不手抄一份：
@@ -134,6 +141,7 @@ func NewWorkflow(name, description, triggerType, definition string) (WorkflowRow
 	now := time.Now().UTC().Format(time.RFC3339)
 	return WorkflowRow{
 		ID:          uuid.NewString(),
+		OwnerKind:   "platform",
 		Name:        name,
 		Description: description,
 		TriggerType: triggerType,
@@ -145,14 +153,32 @@ func NewWorkflow(name, description, triggerType, definition string) (WorkflowRow
 	}, nil
 }
 
+func NewProjectWorkflow(
+	projectID, name, description, triggerType, definition string,
+) (WorkflowRow, *status.Error) {
+	row, serr := NewWorkflow(name, description, triggerType, definition)
+	if serr != nil {
+		return WorkflowRow{}, serr
+	}
+	row.OwnerKind = "project"
+	row.ProjectID = strings.TrimSpace(projectID)
+	return row, nil
+}
+
 // CreateWorkflowTx 在事务里写入一条工作流。
 func (s *Store) CreateWorkflowTx(ctx context.Context, tx *sql.Tx, w WorkflowRow) error {
+	ownerKind, projectID, serr := catalogOwnership(ctx, w.OwnerKind, w.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	w.OwnerKind = ownerKind
+	w.ProjectID = projectID
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO workflows
-		  (id, project_id, name, description, trigger_type, definition, version,
+		  (id, owner_kind, project_id, name, description, trigger_type, definition, version,
 		   status, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, nullable(w.ProjectID), w.Name, nullable(w.Description),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.OwnerKind, nullable(w.ProjectID), w.Name, nullable(w.Description),
 		w.TriggerType, w.Definition, w.Version, w.Status, w.CreatedAt, w.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -176,12 +202,16 @@ func (s *Store) CreateWorkflowTx(ctx context.Context, tx *sql.Tx, w WorkflowRow)
 func (s *Store) SaveWorkflowDefinitionTx(
 	ctx context.Context, tx *sql.Tx, id, definition string, expectedVersion int,
 ) (bool, error) {
+	condition, scopeArgs, serr := workflowWriteCondition(ctx)
+	if serr != nil {
+		return false, serr
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := tx.ExecContext(ctx, `
 		UPDATE workflows
 		   SET definition = ?, version = version + 1, updated_at = ?
-		 WHERE id = ? AND version = ?`,
-		definition, now, id, expectedVersion)
+		 WHERE id = ? AND version = ?`+condition,
+		append([]any{definition, now, id, expectedVersion}, scopeArgs...)...)
 	if err != nil {
 		return false, fmt.Errorf("保存工作流定义失败: %w", err)
 	}
@@ -192,14 +222,22 @@ func (s *Store) SaveWorkflowDefinitionTx(
 	return n > 0, nil
 }
 
-const workflowSelect = `SELECT id, COALESCE(project_id,''), name, COALESCE(description,''),
+const workflowSelect = `SELECT id, owner_kind, COALESCE(project_id,''), name, COALESCE(description,''),
 	trigger_type, definition, version, status, created_at, updated_at
 	FROM workflows`
 
 // GetWorkflow 按 id 读取。
 func (s *Store) GetWorkflow(ctx context.Context, id string) (WorkflowRow, *status.Error) {
-	w, err := scanWorkflow(s.reader.QueryRowContext(ctx, workflowSelect+` WHERE id = ?`, id))
+	condition, args, serr := workflowReadCondition(ctx)
+	if serr != nil {
+		return WorkflowRow{}, serr
+	}
+	w, err := scanWorkflow(s.reader.QueryRowContext(ctx,
+		workflowSelect+` WHERE id = ?`+condition, append([]any{id}, args...)...))
 	if errors.Is(err, sql.ErrNoRows) {
+		if _, ok := projectscope.FromContext(ctx); ok {
+			return WorkflowRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return WorkflowRow{}, status.NotFound("工作流不存在：%s", id)
 	}
 	if err != nil {
@@ -214,19 +252,45 @@ func (s *Store) GetWorkflow(ctx context.Context, id string) (WorkflowRow, *statu
 // 界面那三个中文词由 `mapping.py` 反查成代号再下推 —— 翻译只有一处。
 type WorkflowFilter struct {
 	ProjectID string
-	Status    string
-	Keyword   string
-	Limit     int
-	Offset    int
+	// IncludeGlobal 为 true 且 ProjectID 非空时，同时返回全局模板
+	// （project_id 为 NULL / 空串）。AI 能力按“当前项目 + 全局模板”查询时使用。
+	IncludeGlobal bool
+	Status        string
+	Keyword       string
+	Limit         int
+	Offset        int
 }
 
 // ListWorkflows 返回符合条件的工作流与总数。
 func (s *Store) ListWorkflows(ctx context.Context, f WorkflowFilter) ([]WorkflowRow, int64, *status.Error) {
 	where := []string{"1=1"}
 	args := []any{}
-	if f.ProjectID != "" {
-		where = append(where, "project_id = ?")
-		args = append(args, f.ProjectID)
+	resolved, scoped := projectscope.FromContext(ctx)
+	if scoped {
+		switch resolved.Class {
+		case projectscope.ClassProject:
+			if f.ProjectID != "" && f.ProjectID != resolved.ProjectID {
+				return nil, 0, status.ProjectObjectNotFound("当前项目内不存在")
+			}
+			where = append(where, `(owner_kind = 'platform'
+				OR (owner_kind = 'project' AND project_id = ?))`)
+			args = append(args, resolved.ProjectID)
+		case projectscope.ClassPlatform:
+			where = append(where, "owner_kind = 'platform'")
+		default:
+			return nil, 0, status.ProjectScopeRequired("缺少有效工作流访问作用域")
+		}
+	} else if f.ProjectID != "" {
+		if f.IncludeGlobal {
+			where = append(where, `(owner_kind = 'platform'
+				OR (owner_kind = 'project' AND project_id = ?))`)
+			args = append(args, f.ProjectID)
+		} else {
+			where = append(where, "owner_kind = 'project' AND project_id = ?")
+			args = append(args, f.ProjectID)
+		}
+	} else {
+		where = append(where, "owner_kind <> 'unassigned'")
 	}
 	if f.Status != "" {
 		where = append(where, "status = ?")
@@ -286,10 +350,15 @@ type WorkflowRunStat struct {
 
 // WorkflowRunStats 按工作流批量取"跑过几次 / 最后一次"，避免逐行查询。
 func (s *Store) WorkflowRunStats(ctx context.Context) (map[string]WorkflowRunStat, *status.Error) {
+	scopeCond, scopeArgs, serr := projectColumnScope(ctx, "project_id")
+	if serr != nil {
+		return nil, serr
+	}
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT workflow_id, COUNT(*), MAX(created_at)
 		  FROM workflow_runs
-		 GROUP BY workflow_id`)
+		 WHERE 1=1`+scopeCond+`
+		 GROUP BY workflow_id`, scopeArgs...)
 	if err != nil {
 		return nil, status.Internal("统计工作流运行次数失败: %v", err)
 	}
@@ -329,13 +398,19 @@ type WorkflowRunFilter struct {
 // `pocs` 删除后漏洞仍在、来源变空是同一条先例）。
 // 用 INNER JOIN 的话，删掉工作流会让它的执行记录**从界面上整体消失**，
 // 而库里明明还在 —— 那是"数据在、看不见"，比"记录没了"更难排查。
-const workflowRunFrom = ` FROM workflow_runs r LEFT JOIN workflows w ON w.id = r.workflow_id`
+const workflowRunFrom = ` FROM workflow_runs r
+	LEFT JOIN workflows w
+	  ON w.id = r.workflow_id
+	 AND (w.owner_kind = 'platform'
+	      OR (w.owner_kind = 'project' AND w.project_id = r.project_id))`
 
 // 选中列与 workflowRunFrom 成对。名字取 `COALESCE(w.name,”)`：工作流没了就是空串，
 // 由界面把空串显示成「该工作流已删除」（**不在这里编人话** —— 措辞属于界面层）。
-const workflowRunColumns = `r.id, r.workflow_id, r.workflow_def, r.project_id, r.trigger_type,
+const workflowRunColumns = `r.id, r.workflow_id, r.workflow_def, COALESCE(r.project_id,''), r.trigger_type,
 	r.status, COALESCE(r.input,''), COALESCE(r.output,''), COALESCE(r.node_states,''),
-	COALESCE(r.error,''), r.created_at, COALESCE(r.finished_at,''), COALESCE(w.name,'')`
+	COALESCE(r.error,''), r.created_at, COALESCE(r.finished_at,''), COALESCE(w.name,''),
+	COALESCE(r.resumed_from_run_id,''), COALESCE(r.resumed_from_step_id,''),
+	COALESCE(r.resume_target_node_id,'')`
 
 const workflowRunSelect = `SELECT ` + workflowRunColumns + workflowRunFrom
 
@@ -349,9 +424,13 @@ func (s *Store) ListWorkflowRuns(
 		where = append(where, "r.workflow_id = ?")
 		args = append(args, f.WorkflowID)
 	}
-	if f.ProjectID != "" {
+	projectID, serr := scopeProjectID(ctx, f.ProjectID)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	if projectID != "" {
 		where = append(where, "r.project_id = ?")
-		args = append(args, f.ProjectID)
+		args = append(args, projectID)
 	}
 	if f.Status != "" {
 		where = append(where, "r.status = ?")
@@ -402,7 +481,7 @@ func (s *Store) ListWorkflowRuns(
 
 func scanWorkflow(r rowScanner) (WorkflowRow, error) {
 	var w WorkflowRow
-	err := r.Scan(&w.ID, &w.ProjectID, &w.Name, &w.Description, &w.TriggerType,
+	err := r.Scan(&w.ID, &w.OwnerKind, &w.ProjectID, &w.Name, &w.Description, &w.TriggerType,
 		&w.Definition, &w.Version, &w.Status, &w.CreatedAt, &w.UpdatedAt)
 	return w, err
 }
@@ -411,7 +490,8 @@ func scanWorkflowRun(r rowScanner) (WorkflowRunRow, error) {
 	var wr WorkflowRunRow
 	err := r.Scan(&wr.ID, &wr.WorkflowID, &wr.WorkflowDef, &wr.ProjectID, &wr.TriggerType,
 		&wr.Status, &wr.Input, &wr.Output, &wr.NodeStates, &wr.Error,
-		&wr.CreatedAt, &wr.FinishedAt, &wr.WorkflowName)
+		&wr.CreatedAt, &wr.FinishedAt, &wr.WorkflowName,
+		&wr.ResumedFromRunID, &wr.ResumedFromStepID, &wr.ResumeTargetNodeID)
 	return wr, err
 }
 
@@ -436,12 +516,6 @@ func NewWorkflowRun(workflowID, defSnapshot, projectID, triggerType, input strin
 	if strings.TrimSpace(workflowID) == "" {
 		return WorkflowRunRow{}, status.InvalidArgument("工作流编号不能为空")
 	}
-	if strings.TrimSpace(projectID) == "" {
-		// ⚠️ 运行**必须绑项目**：工具节点要建任务，而任务必须有项目。
-		// 工作流本身可以是全局模板（project_id 为空），但"跑一次"一定要落到项目上。
-		return WorkflowRunRow{}, status.InvalidArgument(
-			"运行工作流必须指定项目（工具节点产生的任务要挂在项目下）")
-	}
 	if !contains(ValidWorkflowTriggers, triggerType) {
 		return WorkflowRunRow{}, status.InvalidArgument("触发方式不合法：%s（可选 %s）",
 			triggerType, strings.Join(ValidWorkflowTriggers, " / "))
@@ -460,14 +534,24 @@ func NewWorkflowRun(workflowID, defSnapshot, projectID, triggerType, input strin
 
 // CreateWorkflowRunTx 在事务里写入一条运行记录。
 func (s *Store) CreateWorkflowRunTx(ctx context.Context, tx *sql.Tx, r WorkflowRunRow) error {
+	projectID, serr := scopeProjectID(ctx, r.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	if strings.TrimSpace(projectID) == "" {
+		return status.ProjectScopeRequired("工作流运行必须绑定项目")
+	}
+	r.ProjectID = projectID
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO workflow_runs
 		  (id, workflow_id, workflow_def, project_id, trigger_type, status,
-		   input, output, node_states, error, created_at, finished_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-		r.ID, r.WorkflowID, r.WorkflowDef, r.ProjectID, r.TriggerType, r.Status,
+		   input, output, node_states, error, created_at, finished_at,
+		   resumed_from_run_id, resumed_from_step_id, resume_target_node_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+		r.ID, r.WorkflowID, r.WorkflowDef, nullable(r.ProjectID), r.TriggerType, r.Status,
 		nullable(r.Input), nullable(r.Output), nullable(r.NodeStates),
-		nullable(r.Error), r.CreatedAt)
+		nullable(r.Error), r.CreatedAt, nullable(r.ResumedFromRunID),
+		nullable(r.ResumedFromStepID), nullable(r.ResumeTargetNodeID))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return status.AlreadyExists("运行记录已存在：%s", r.ID)
@@ -479,8 +563,22 @@ func (s *Store) CreateWorkflowRunTx(ctx context.Context, tx *sql.Tx, r WorkflowR
 
 // GetWorkflowRun 按 id 读一条运行记录（连表带出工作流名）。
 func (s *Store) GetWorkflowRun(ctx context.Context, id string) (WorkflowRunRow, *status.Error) {
-	r, err := scanWorkflowRun(s.reader.QueryRowContext(ctx, workflowRunSelect+` WHERE r.id = ?`, id))
+	projectID, serr := scopeProjectID(ctx, "")
+	if serr != nil {
+		return WorkflowRunRow{}, serr
+	}
+	condition := ""
+	args := []any{id}
+	if projectID != "" {
+		condition = ` AND r.project_id = ?`
+		args = append(args, projectID)
+	}
+	r, err := scanWorkflowRun(s.reader.QueryRowContext(ctx,
+		workflowRunSelect+` WHERE r.id = ?`+condition, args...))
 	if errors.Is(err, sql.ErrNoRows) {
+		if projectID != "" {
+			return WorkflowRunRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return WorkflowRunRow{}, status.NotFound("执行记录不存在：%s", id)
 	}
 	if err != nil {
@@ -495,8 +593,13 @@ func (s *Store) GetWorkflowRun(ctx context.Context, id string) (WorkflowRunRow, 
 // 两者写在一起的话，每次节点落定都要重写一遍终态列，那才是真的危险。
 // 状态与结论由 `FinishWorkflowRunTx` 一次性原子写成。
 func (s *Store) SaveRunNodeStatesTx(ctx context.Context, tx *sql.Tx, id, nodeStates string) error {
+	condition, args, serr := projectColumnScope(ctx, "project_id")
+	if serr != nil {
+		return serr
+	}
 	res, err := tx.ExecContext(ctx,
-		"UPDATE workflow_runs SET node_states = ? WHERE id = ?", nodeStates, id)
+		"UPDATE workflow_runs SET node_states = ? WHERE id = ?"+condition,
+		append([]any{nodeStates, id}, args...)...)
 	if err != nil {
 		return fmt.Errorf("更新运行痕迹失败: %w", err)
 	}
@@ -519,12 +622,16 @@ func (s *Store) FinishWorkflowRunTx(
 		return false, fmt.Errorf("运行收尾必须是终态，收到 %s", to)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	condition, scopeArgs, serr := projectColumnScope(ctx, "project_id")
+	if serr != nil {
+		return false, serr
+	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE workflow_runs
 		   SET status = ?, output = ?, node_states = ?, error = ?,
 		       finished_at = COALESCE(finished_at, ?)
-		 WHERE id = ? AND status IN ('pending','running')`,
-		to, nullable(output), nullable(nodeStates), nullable(errText), now, id)
+		 WHERE id = ? AND status IN ('pending','running','cancelling')`+condition,
+		append([]any{to, nullable(output), nullable(nodeStates), nullable(errText), now, id}, scopeArgs...)...)
 	if err != nil {
 		return false, fmt.Errorf("收尾运行记录失败: %w", err)
 	}
@@ -546,11 +653,22 @@ func (s *Store) FailStaleRuns(ctx context.Context) (int64, *status.Error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	var n int64
 	werr := s.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE workflow_run_steps
+			   SET status = 'skipped',
+			       reason = '核心重启后不再调度；已启动任务的真实状态请到任务中心查看',
+			       finished_at = COALESCE(finished_at, ?), updated_at = ?
+			 WHERE status IN ('pending','running')
+			   AND run_id IN (
+			     SELECT id FROM workflow_runs WHERE status IN ('pending','running','cancelling')
+			   )`, now, now); err != nil {
+			return fmt.Errorf("收尾中断运行的步骤失败: %w", err)
+		}
 		res, err := tx.ExecContext(ctx, `
 			UPDATE workflow_runs
-			   SET status = ?, error = ?, finished_at = COALESCE(finished_at, ?)
-			 WHERE status IN ('pending','running')`,
-			WorkflowRunFailed,
+			   SET status = CASE WHEN status = 'cancelling' THEN 'stopped' ELSE 'failed' END,
+			       error = ?, finished_at = COALESCE(finished_at, ?)
+			 WHERE status IN ('pending','running','cancelling')`,
 			`{"code":"WORKFLOW_RUNTIME","message":"核心在本次运行期间重启过，这次运行已中断"}`,
 			now)
 		if err != nil {
@@ -590,7 +708,12 @@ func (s *Store) FailStaleRuns(ctx context.Context) (int64, *status.Error) {
 //
 // 返回删掉的行数：0 = 这条不存在（调用方据此报 NOT_FOUND，而不是"删除成功"）。
 func (s *Store) DeleteWorkflowTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM workflows WHERE id = ?`, id)
+	condition, args, serr := workflowWriteCondition(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM workflows WHERE id = ?`+condition, append([]any{id}, args...)...)
 	if err != nil {
 		return 0, fmt.Errorf("删除工作流失败: %w", err)
 	}
@@ -629,8 +752,13 @@ func (s *Store) UpdateWorkflowMetaTx(
 		return true, nil
 	}
 	args = append(args, id)
+	condition, scopeArgs, serr := workflowWriteCondition(ctx)
+	if serr != nil {
+		return false, serr
+	}
+	args = append(args, scopeArgs...)
 	res, err := tx.ExecContext(ctx,
-		"UPDATE workflows SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...)
+		"UPDATE workflows SET "+strings.Join(sets, ", ")+" WHERE id = ?"+condition, args...)
 	if err != nil {
 		return false, fmt.Errorf("更新工作流信息失败: %w", err)
 	}
@@ -654,6 +782,12 @@ func (s *Store) CountRunningRuns(ctx context.Context, workflowID string) (int64,
 		where += " AND workflow_id = ?"
 		args = append(args, workflowID)
 	}
+	scopeCond, scopeArgs, serr := projectColumnScope(ctx, "project_id")
+	if serr != nil {
+		return 0, serr
+	}
+	where += scopeCond
+	args = append(args, scopeArgs...)
 	var n int64
 	if err := s.reader.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM workflow_runs WHERE "+where, args...).Scan(&n); err != nil {
@@ -685,6 +819,12 @@ func (s *Store) DeleteFinishedRunsTx(
 		where += " AND workflow_id = ?"
 		args = append(args, workflowID)
 	}
+	scopeCond, scopeArgs, serr := projectColumnScope(ctx, "project_id")
+	if serr != nil {
+		return 0, serr
+	}
+	where += scopeCond
+	args = append(args, scopeArgs...)
 	res, err := tx.ExecContext(ctx, `DELETE FROM workflow_runs WHERE `+where, args...)
 	if err != nil {
 		return 0, fmt.Errorf("清理运行记录失败: %w", err)
@@ -712,4 +852,37 @@ func argsOf(values []string) []any {
 		out = append(out, v)
 	}
 	return out
+}
+
+func workflowReadCondition(ctx context.Context) (string, []any, *status.Error) {
+	resolved, ok := projectscope.FromContext(ctx)
+	if !ok {
+		return "", nil, nil
+	}
+	switch resolved.Class {
+	case projectscope.ClassPlatform:
+		return " AND owner_kind = 'platform'", nil, nil
+	case projectscope.ClassProject:
+		return ` AND (owner_kind = 'platform'
+			OR (owner_kind = 'project' AND project_id = ?))`,
+			[]any{resolved.ProjectID}, nil
+	default:
+		return "", nil, status.ProjectScopeRequired("缺少有效工作流访问作用域")
+	}
+}
+
+func workflowWriteCondition(ctx context.Context) (string, []any, *status.Error) {
+	resolved, ok := projectscope.FromContext(ctx)
+	if !ok {
+		return "", nil, nil
+	}
+	switch resolved.Class {
+	case projectscope.ClassPlatform:
+		return "", nil, status.PlatformScopeRejected("平台上下文不能修改项目工作流")
+	case projectscope.ClassProject:
+		return " AND owner_kind = 'project' AND project_id = ?",
+			[]any{resolved.ProjectID}, nil
+	default:
+		return "", nil, status.ProjectScopeRequired("缺少有效工作流写入作用域")
+	}
 }

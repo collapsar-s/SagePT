@@ -65,6 +65,16 @@ class McpServiceStub:
                 request_serializer=core_dot_v1_dot_mcp__pb2.GetMcpDocRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_mcp__pb2.GetMcpDocResponse.FromString,
                 _registered_method=True)
+        self.BindMcpToCurrentProject = channel.unary_unary(
+                '/core.v1.McpService/BindMcpToCurrentProject',
+                request_serializer=core_dot_v1_dot_mcp__pb2.BindMcpToCurrentProjectRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_mcp__pb2.BindMcpToCurrentProjectResponse.FromString,
+                _registered_method=True)
+        self.UnbindMcpFromCurrentProject = channel.unary_unary(
+                '/core.v1.McpService/UnbindMcpFromCurrentProject',
+                request_serializer=core_dot_v1_dot_mcp__pb2.UnbindMcpFromCurrentProjectRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_mcp__pb2.UnbindMcpFromCurrentProjectResponse.FromString,
+                _registered_method=True)
 
 
 class McpServiceServicer:
@@ -107,6 +117,18 @@ class McpServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def BindMcpToCurrentProject(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UnbindMcpFromCurrentProject(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_McpServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -139,6 +161,16 @@ def add_McpServiceServicer_to_server(servicer, server):
                     servicer.GetMcpDoc,
                     request_deserializer=core_dot_v1_dot_mcp__pb2.GetMcpDocRequest.FromString,
                     response_serializer=core_dot_v1_dot_mcp__pb2.GetMcpDocResponse.SerializeToString,
+            ),
+            'BindMcpToCurrentProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.BindMcpToCurrentProject,
+                    request_deserializer=core_dot_v1_dot_mcp__pb2.BindMcpToCurrentProjectRequest.FromString,
+                    response_serializer=core_dot_v1_dot_mcp__pb2.BindMcpToCurrentProjectResponse.SerializeToString,
+            ),
+            'UnbindMcpFromCurrentProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.UnbindMcpFromCurrentProject,
+                    request_deserializer=core_dot_v1_dot_mcp__pb2.UnbindMcpFromCurrentProjectRequest.FromString,
+                    response_serializer=core_dot_v1_dot_mcp__pb2.UnbindMcpFromCurrentProjectResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -304,6 +336,60 @@ class McpService:
             '/core.v1.McpService/GetMcpDoc',
             core_dot_v1_dot_mcp__pb2.GetMcpDocRequest.SerializeToString,
             core_dot_v1_dot_mcp__pb2.GetMcpDocResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BindMcpToCurrentProject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.McpService/BindMcpToCurrentProject',
+            core_dot_v1_dot_mcp__pb2.BindMcpToCurrentProjectRequest.SerializeToString,
+            core_dot_v1_dot_mcp__pb2.BindMcpToCurrentProjectResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UnbindMcpFromCurrentProject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.McpService/UnbindMcpFromCurrentProject',
+            core_dot_v1_dot_mcp__pb2.UnbindMcpFromCurrentProjectRequest.SerializeToString,
+            core_dot_v1_dot_mcp__pb2.UnbindMcpFromCurrentProjectResponse.FromString,
             options,
             channel_credentials,
             insecure,

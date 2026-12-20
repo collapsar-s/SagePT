@@ -70,6 +70,11 @@ func (e *Executor) runContentDiscover(ctx context.Context, t storage.TaskRow, sp
 	if len(ports) == 0 {
 		ports = httpProbeDefaults
 	}
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行", nil, nil,
+			[]string{"授权状态已失效，内容发现未发起"})
+		return
+	}
 
 	findings, lines, ok, summary := collectContentDiscoveries(
 		ctx, t.ID, t.ProjectID, t.Target, ports, e.ua(), e.schemes(),

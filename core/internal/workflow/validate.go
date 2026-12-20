@@ -124,6 +124,7 @@ func Validate(def *Definition, checker ToolChecker, skills SkillChecker) Report 
 	if def == nil {
 		return rep
 	}
+	rep.Issues = append(rep.Issues, ValidateInputDefinitions(def)...)
 	g := def.Index()
 	// 技能解析一次、记在图上：错误清单（②）、风险汇总（④）、产出字段表
 	// 三处都从 g.SkillTools 读（见 skill.go 的"解析只做一遍"）。

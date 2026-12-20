@@ -24,6 +24,10 @@ type Options struct {
 	// ⚠️ 白名单闸门在 DispatchPeerRequest（whitelist.go）—— 接线时必须经过它，
 	//    不允许把 Dispatch 直接指到业务实现上（那等于闸门形同虚设）。
 	Dispatch func(method string, params json.RawMessage) (any, *RPCError)
+	// DispatchContext 与 Dispatch 同义，但把本次对端请求的生命周期传给实现。
+	// 非 nil 时优先使用。Python 在父对话取消时发 `cancel {req_id}`，Bridge
+	// 会取消对应上下文，避免父请求已经无人等待、Core 能力仍在后台继续执行。
+	DispatchContext func(ctx context.Context, method string, params json.RawMessage) (any, *RPCError)
 
 	// OnExit 子进程退出时回调一次（无论正常退出还是崩溃）。
 	OnExit func(err error)
@@ -57,6 +61,9 @@ type Bridge struct {
 	pending map[int64]*pendingCall
 	nextID  int64
 
+	inboundMu  sync.Mutex
+	inboundCtx map[int64]context.CancelFunc
+
 	done       chan struct{}
 	finishOnce sync.Once
 	exitErr    error
@@ -75,6 +82,7 @@ func New(cmd *exec.Cmd, opts Options) *Bridge {
 		cmd:        cmd,
 		opts:       opts,
 		pending:    make(map[int64]*pendingCall),
+		inboundCtx: make(map[int64]context.CancelFunc),
 		done:       make(chan struct{}),
 		stderrDone: make(chan struct{}),
 	}
@@ -266,8 +274,17 @@ func (b *Bridge) readLoop(r io.Reader) {
 		}
 		switch {
 		case msg.Method != "" && msg.ID != nil: // 对端发来的请求
-			go b.answerPeer(msg)
+			// 先在读循环里登记取消上下文，再交给工作 goroutine。否则紧跟在
+			// 请求后的 cancel 帧可能先到，而 worker 还没来得及登记，取消会被丢掉。
+			ctx, cancel := context.WithCancel(context.Background())
+			b.inboundMu.Lock()
+			b.inboundCtx[*msg.ID] = cancel
+			b.inboundMu.Unlock()
+			go b.answerPeer(ctx, cancel, msg)
 		case msg.Method != "" && msg.ID == nil: // 通知帧：先让挂起的调用认领（流式增量）
+			if msg.Method == "cancel" && b.cancelInbound(msg.Params) {
+				continue
+			}
 			if !b.routeNotification(msg.Method, msg.Params) {
 				b.opts.Notify(msg.Method, msg.Params)
 			}
@@ -312,11 +329,41 @@ func (b *Bridge) routeNotification(method string, params json.RawMessage) bool {
 	return true // 已归属某次调用：无论它要不要通知，都不再进全局
 }
 
+// cancelInbound 处理 Python 对"它发给 Core 的请求"发出的取消帧。
+// 只认当前登记中的对端请求编号；迟到或对不上号的取消忽略。
+func (b *Bridge) cancelInbound(params json.RawMessage) bool {
+	var p struct {
+		ReqID int64 `json:"req_id"`
+	}
+	if json.Unmarshal(params, &p) != nil || p.ReqID == 0 {
+		return false
+	}
+	b.inboundMu.Lock()
+	cancel := b.inboundCtx[p.ReqID]
+	b.inboundMu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
+}
+
 // answerPeer 处理 Python 发来的请求：闸门（Dispatch）→ 写回响应。
-func (b *Bridge) answerPeer(msg Message) {
+func (b *Bridge) answerPeer(ctx context.Context, cancel context.CancelFunc, msg Message) {
+	defer func() {
+		if msg.ID != nil {
+			b.inboundMu.Lock()
+			delete(b.inboundCtx, *msg.ID)
+			b.inboundMu.Unlock()
+		}
+		cancel()
+	}()
+
 	var result any
 	var rerr *RPCError
-	if b.opts.Dispatch == nil {
+	if b.opts.DispatchContext != nil {
+		result, rerr = b.opts.DispatchContext(ctx, msg.Method, msg.Params)
+	} else if b.opts.Dispatch == nil {
 		rerr = &RPCError{Code: CodeMethodNotFound,
 			Message: fmt.Sprintf("核心侧没有实现任何可供 Python 调用的方法（收到「%s」）", msg.Method)}
 	} else {
@@ -353,6 +400,13 @@ func (b *Bridge) finish(err error) {
 			delete(b.pending, id)
 		}
 		b.mu.Unlock()
+
+		b.inboundMu.Lock()
+		for id, cancel := range b.inboundCtx {
+			cancel()
+			delete(b.inboundCtx, id)
+		}
+		b.inboundMu.Unlock()
 
 		b.exitErr = err
 		close(b.done)

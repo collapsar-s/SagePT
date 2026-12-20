@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,6 +36,7 @@ from .rpc import mapping
 from .rpc.client import CoreClient, CoreUnavailable
 from .rpc.gen.core.v1 import (
     common_pb2,
+    execution_plan_pb2,
     plan_pb2,
     poc_pb2,
     project_pb2,
@@ -102,36 +104,22 @@ def _task_display_title(t: Any) -> str:
 class Commands:
     """连着核心时的命令实现。"""
 
-    def __init__(self, client: CoreClient) -> None:
+    def __init__(self, client: CoreClient, *, project_id: str = "") -> None:
         self._client = client
+        self._project_id = (
+            project_id or str(getattr(client, "project_id", "") or "")
+        ).strip()
 
     # ------------------------------------------------------------------ 查找
-    def _resolve_project_id(self, project_name: str) -> tuple[str, str]:
-        """项目名 → 项目 id。返回 `(id, 错误说明)`。
+    def _require_open_project(self) -> str:
+        """Return an error text when no project is open in this window."""
+        from .runtime_context import current_runtime
 
-        为什么按名字查：界面下拉里显示的是项目名（`CreateTaskRequest` 要的是 id）。
-        名称重复时**宁可报错也不随便挑一个** —— 挑错了就会把任务挂到别的项目上。
-        """
-        wanted = (project_name or "").strip()
-        if not wanted:
-            return "", "请选择所属项目"
-
-        resp = self._client.call(
-            self._client.project.ListProjects,
-            project_pb2.ListProjectsRequest(
-                page=common_pb2.PageRequest(page_size=200)
-            ),
+        runtime = current_runtime()
+        project_id = self._project_id or (
+            runtime.project_id if runtime is not None else ""
         )
-        code, message = _status_of(resp)
-        if code:
-            return "", f"读取项目名单失败：{message or code}"
-
-        matched = [p.id for p in resp.projects if p.name == wanted]
-        if not matched:
-            return "", f"找不到项目「{wanted}」（可能已被归档）"
-        if len(matched) > 1:
-            return "", f"有多个项目都叫「{wanted}」，无法确定是哪一个"
-        return matched[0], ""
+        return "" if project_id else "请先从项目入口打开一个项目"
 
     # ------------------------------------------------------------------ 项目
     def create_project(
@@ -272,7 +260,11 @@ class Commands:
             }[self._TASK_CONTROLS[action]]
         elif action in self._TASK_DERIVED:
             req = task_pb2.RetryTaskRequest(
-                id=task_id, re_execute=self._TASK_DERIVED[action]
+                id=task_id,
+                re_execute=self._TASK_DERIVED[action],
+                idem_key=uuid.uuid4().hex,
+                trigger_kind=("re_execute" if self._TASK_DERIVED[action]
+                              else "manual_retry"),
             )
             rpc = self._client.task.RetryTask
         else:
@@ -297,6 +289,11 @@ class Commands:
                 f"已创建{action}任务「{title}」，当前状态：{display_status}",
                 derived_task_id=t.id,
             )
+        if action == "取消" and t.status == "running":
+            return CommandResult.success(
+                f"已请求取消任务，当前状态：{display_status}（等待执行器确认停止）",
+                task_id=t.id, status=t.status,
+            )
         return CommandResult.success(
             f"已{action}任务，当前状态：{display_status}",
             task_id=t.id,
@@ -307,7 +304,6 @@ class Commands:
     def create_task(
         self,
         *,
-        project_name: str,
         type_code: str,
         tool: str,
         target: str,
@@ -330,9 +326,8 @@ class Commands:
         工具是否已登记、项目是否已归档，都由 Go Core 在创建时判定并原样回传原因。
         界面这一侧只做最基础的"不许交空值"。
         """
-        pid, perr = self._resolve_project_id(project_name)
-        if not pid:
-            return CommandResult.failure(perr)
+        if project_error := self._require_open_project():
+            return CommandResult.failure(project_error)
 
         clean_target = (target or "").strip()
         if not clean_target:
@@ -345,12 +340,17 @@ class Commands:
             return CommandResult.failure(port_error)
 
         req = task_pb2.CreateTaskRequest(
-            project_id=pid,
             type=type_code,
             tool=tool,
             target=clean_target,
             ports=ports,
             source=source,
+            request_id=uuid.uuid4().hex,
+            origin=task_pb2.TaskOrigin(
+                channel="ui",
+                label="人工创建任务",
+            ),
+            start_policy="manual",
         )
         try:
             resp = self._client.call(self._client.task.CreateTask, req)
@@ -365,17 +365,341 @@ class Commands:
 
         # 提示里显示**中文类型名**，不是落库代号 —— 使用者不该看到 `port_scan`
         display_type = mapping.task_type(resp.task.type)
-        note = f"已创建任务「{display_type} · {resp.task.target}」，当前状态：等待中"
+        if resp.task.authorization_state == "approval_required":
+            note = (f"已创建任务「{display_type} · {resp.task.target}」，"
+                    "当前状态：等待人工审批（请到任务中心审批后再开始执行）")
+        else:
+            note = f"已创建任务「{display_type} · {resp.task.target}」，当前状态：等待中"
         return CommandResult.success(
             note,
             task_id=resp.task.id,
+        )
+
+    # ------------------------------------------------------------------ 授权与审批
+    def decide_approval(
+        self, *, approval_id: str, approve: bool, reason: str = ""
+    ) -> CommandResult:
+        """通过 / 拒绝一条待审批执行请求（不自动启动任务）。"""
+        if not (approval_id or "").strip():
+            return CommandResult.failure("缺少审批单编号")
+        req = task_pb2.DecideApprovalRequest(
+            id=approval_id.strip(),
+            approve=bool(approve),
+            reason=(reason or "").strip(),
+        )
+        try:
+            resp = self._client.call(self._client.task.DecideApproval, req)
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        label = mapping.approval_status(resp.approval.status)
+        return CommandResult.success(
+            ("已批准" if approve else "已拒绝") + f"该次执行（审批状态：{label}）",
+            approval_id=resp.approval.id,
+            status=resp.approval.status,
+            status_label=label,
+        )
+
+    def create_authorization_baseline(
+        self,
+        *,
+        allowed_targets: str,
+        allowed_actions: list[str] | None = None,
+        allowed_ports: str = "",
+        approval_required_risks: list[str] | None = None,
+        expires_at: str = "",
+        budget_json: str = "",
+    ) -> CommandResult:
+        """创建（或替代）项目授权基线的新版本。"""
+        if project_error := self._require_open_project():
+            return CommandResult.failure(project_error)
+        targets = [
+            item.strip()
+            for item in (allowed_targets or "").replace("\n", ",").split(",")
+            if item.strip()
+        ]
+        if not targets:
+            return CommandResult.failure("请至少填写一个允许目标（可用 * 表示全部目标）")
+        actions = [str(a).strip().lower() for a in (allowed_actions or []) if str(a).strip()]
+        if not actions:
+            return CommandResult.failure("请至少勾选一个允许动作")
+        req = task_pb2.CreateAuthorizationBaselineRequest(
+            allowed_targets=targets,
+            allowed_actions=actions,
+            allowed_ports=(allowed_ports or "").strip(),
+            approval_required_risks=[
+                str(r).strip().lower()
+                for r in (approval_required_risks or [])
+                if str(r).strip()
+            ],
+            expires_at=(expires_at or "").strip(),
+            budget_json=(budget_json or "").strip() or "{}",
+        )
+        try:
+            resp = self._client.call(
+                self._client.task.CreateAuthorizationBaseline, req
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        note = f"已创建项目授权基线 v{resp.baseline.version}（生效中）"
+        if resp.stopped_tasks:
+            note += f"；已请求停止 {resp.stopped_tasks} 个旧基线下的运行中任务（等待执行器确认）"
+        return CommandResult.success(
+            note,
+            baseline_id=resp.baseline.id,
+            version=int(resp.baseline.version),
+            stopped_tasks=int(resp.stopped_tasks),
+        )
+
+    def revoke_authorization_baseline(
+        self, *, baseline_id: str, reason: str = ""
+    ) -> CommandResult:
+        """撤销当前有效授权基线；相关运行中任务只请求停止，不伪装成已停止。"""
+        if not (baseline_id or "").strip():
+            return CommandResult.failure("缺少授权基线编号")
+        req = task_pb2.RevokeAuthorizationBaselineRequest(
+            id=baseline_id.strip(),
+            reason=(reason or "").strip(),
+        )
+        try:
+            resp = self._client.call(
+                self._client.task.RevokeAuthorizationBaseline, req
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        note = f"已撤销授权基线 v{resp.baseline.version}"
+        if resp.stopped_tasks:
+            note += f"；已请求停止 {resp.stopped_tasks} 个运行中任务（等待执行器确认）"
+        return CommandResult.success(
+            note,
+            baseline_id=resp.baseline.id,
+            stopped_tasks=int(resp.stopped_tasks),
+        )
+
+    # ------------------------------------------------------------------ 执行计划
+    def create_execution_plan(
+        self,
+        *,
+        title: str,
+        steps: list[dict[str, Any]] | None = None,
+        goal: str = "",
+        description: str = "",
+        plan_key: str = "",
+        budget_json: str = "{}",
+        expires_at: str = "",
+    ) -> CommandResult:
+        """创建执行计划草稿（不创建任务、不启动执行）。"""
+        if project_error := self._require_open_project():
+            return CommandResult.failure(project_error)
+        clean_title = (title or "").strip()
+        if not clean_title:
+            return CommandResult.failure("请填写执行计划标题")
+        rows = list(steps or [])
+        if not rows:
+            return CommandResult.failure("执行计划至少需要一个步骤")
+        req = execution_plan_pb2.CreateExecutionPlanRequest(
+            plan_key=(plan_key or "").strip(),
+            title=clean_title,
+            goal=(goal or "").strip(),
+            description=(description or "").strip(),
+            budget_json=(budget_json or "").strip() or "{}",
+            expires_at=(expires_at or "").strip(),
+        )
+        for index, item in enumerate(rows):
+            step = req.steps.add()
+            step.step_key = str(item.get("step_key") or "").strip()
+            step.step_no = int(item.get("step_no") or (index + 1))
+            step.title = str(item.get("title") or "").strip()
+            step.action = str(item.get("action") or "").strip()
+            step.tool_id = str(item.get("tool_id") or item.get("tool") or "").strip()
+            step.target = str(item.get("target") or "").strip()
+            step.ports.extend(
+                int(p) for p in (item.get("ports") or []) if str(p).strip()
+            )
+            step.params_json = str(item.get("params_json") or "{}").strip() or "{}"
+            step.risk_level = str(item.get("risk_level") or "").strip()
+            step.expected_outputs = str(item.get("expected_outputs") or "[]").strip() or "[]"
+            step.depends_on = str(item.get("depends_on") or "[]").strip() or "[]"
+            step.stop_condition = str(item.get("stop_condition") or "").strip()
+        try:
+            resp = self._client.call(
+                self._client.execution_plan.CreateExecutionPlan, req
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        plan = resp.plan
+        return CommandResult.success(
+            f"已创建执行计划「{plan.title}」v{plan.version}（草稿）；"
+            "提交并批准后才成为有效计划版本，仍不会自动创建或启动任务。",
+            plan_id=plan.id,
+            plan_key=plan.plan_key,
+            version=int(plan.version),
+        )
+
+    def submit_execution_plan(self, *, plan_id: str) -> CommandResult:
+        if not (plan_id or "").strip():
+            return CommandResult.failure("缺少执行计划编号")
+        try:
+            resp = self._client.call(
+                self._client.execution_plan.SubmitExecutionPlan,
+                execution_plan_pb2.SubmitExecutionPlanRequest(id=plan_id.strip()),
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        plan = resp.plan
+        return CommandResult.success(
+            f"已提交执行计划「{plan.title}」v{plan.version} 审批；批准前不能用于任务授权。",
+            plan_id=plan.id,
+            status=plan.status,
+        )
+
+    def approve_execution_plan(self, *, plan_id: str, reason: str = "") -> CommandResult:
+        if not (plan_id or "").strip():
+            return CommandResult.failure("缺少执行计划编号")
+        try:
+            resp = self._client.call(
+                self._client.execution_plan.ApproveExecutionPlan,
+                execution_plan_pb2.ApproveExecutionPlanRequest(
+                    id=plan_id.strip(), reason=(reason or "").strip()
+                ),
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        plan = resp.plan
+        note = (
+            f"已批准执行计划「{plan.title}」v{plan.version}；计划版本生效不等于任务获准执行，"
+            "实际步骤仍需创建任务并经 AuthorizationGuard 与单步审批。"
+        )
+        if resp.superseded_versions:
+            note += f"；已替代旧版本 {resp.superseded_versions} 个"
+        if resp.stopped_tasks:
+            note += f"；已请求停止 {resp.stopped_tasks} 个旧版本运行中任务"
+        return CommandResult.success(
+            note,
+            plan_id=plan.id,
+            superseded_versions=int(resp.superseded_versions),
+            stopped_tasks=int(resp.stopped_tasks),
+        )
+
+    def reject_execution_plan(self, *, plan_id: str, reason: str = "") -> CommandResult:
+        if not (plan_id or "").strip():
+            return CommandResult.failure("缺少执行计划编号")
+        try:
+            resp = self._client.call(
+                self._client.execution_plan.RejectExecutionPlan,
+                execution_plan_pb2.RejectExecutionPlanRequest(
+                    id=plan_id.strip(), reason=(reason or "").strip()
+                ),
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        return CommandResult.success(
+            f"已拒绝执行计划「{resp.plan.title}」v{resp.plan.version}。",
+            plan_id=resp.plan.id,
+        )
+
+    def revoke_execution_plan(self, *, plan_id: str, reason: str = "") -> CommandResult:
+        if not (plan_id or "").strip():
+            return CommandResult.failure("缺少执行计划编号")
+        try:
+            resp = self._client.call(
+                self._client.execution_plan.RevokeExecutionPlan,
+                execution_plan_pb2.RevokeExecutionPlanRequest(
+                    id=plan_id.strip(), reason=(reason or "").strip()
+                ),
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        note = f"已撤销执行计划「{resp.plan.title}」v{resp.plan.version}"
+        if resp.stopped_tasks:
+            note += f"；已请求停止 {resp.stopped_tasks} 个运行中任务（等待执行器确认）"
+        return CommandResult.success(
+            note,
+            plan_id=resp.plan.id,
+            stopped_tasks=int(resp.stopped_tasks),
+        )
+
+    def create_task_from_plan_step(
+        self,
+        *,
+        plan_version_id: str,
+        step: dict[str, Any],
+    ) -> CommandResult:
+        """从已批准计划的步骤创建一条等待中的任务；仍走唯一 CreateTask 入口。"""
+        step_id = str(step.get("id") or "").strip()
+        if not (plan_version_id or "").strip() or not step_id:
+            return CommandResult.failure("缺少执行计划版本或步骤编号")
+        if project_error := self._require_open_project():
+            return CommandResult.failure(project_error)
+        target = str(step.get("target") or "").strip()
+        tool = str(step.get("tool_id") or "").strip()
+        action = str(step.get("action") or "").strip()
+        if not target or not tool or not action:
+            return CommandResult.failure("执行计划步骤缺少 action / tool_id / target")
+        ports = [int(p) for p in (step.get("ports") or [])]
+        req = task_pb2.CreateTaskRequest(
+            type=action,
+            tool=tool,
+            target=target,
+            ports=ports,
+            config=str(step.get("params_json_exact") or step.get("params_json") or "{}"),
+            source="ui",
+            request_id=uuid.uuid4().hex,
+            origin=task_pb2.TaskOrigin(
+                channel="ui",
+                root_ref=plan_version_id.strip(),
+                item_ref=step_id,
+                label=f"执行计划步骤：{str(step.get('step_key') or '')}",
+            ),
+            start_policy="manual",
+            plan_version_id=plan_version_id.strip(),
+            plan_step_id=step_id,
+        )
+        try:
+            resp = self._client.call(self._client.task.CreateTask, req)
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        t = resp.task
+        note = f"已按执行计划步骤创建任务「{t.target}」（当前状态：等待中）"
+        if t.authorization_state == "approval_required":
+            note += "；命中人工确认边界，需审批通过后再开始执行"
+        return CommandResult.success(
+            note,
+            task_id=t.id,
+            plan_version_id=t.plan_version_id,
+            plan_step_id=t.plan_step_id,
         )
 
     # ------------------------------------------------------------------ 漏洞
     def create_vuln(
         self,
         *,
-        project_name: str,
         title: str,
         severity: str,
         vuln_type: str = "",
@@ -401,12 +725,10 @@ class Commands:
         if not severity_code:
             return CommandResult.failure(f"未知的严重程度「{(severity or '').strip()}」")
 
-        project_id, err = self._resolve_project_id(project_name)
-        if err:
-            return CommandResult.failure(err)
+        if project_error := self._require_open_project():
+            return CommandResult.failure(project_error)
 
         req = vuln_pb2.CreateVulnRequest(
-            project_id=project_id,
             title=clean_title,
             vuln_type=(vuln_type or "").strip(),
             severity=severity_code,
@@ -1177,10 +1499,10 @@ class Commands:
         )
 
     # ------------------------------------------------------------------ 运行
-    def run_workflow(self, *, workflow_id: str, project_name: str = "",
+    def run_workflow(self, *, workflow_id: str,
                      target: str = "", ports_text: str = "",
-                     project_id: str = "",
-                     loop_overrides: dict[str, list] | None = None) -> CommandResult:
+                     loop_overrides: dict[str, list] | None = None,
+                     inputs: dict[str, Any] | None = None) -> CommandResult:
         """跑一次工作流。
 
         ## 三件事都在核心判，界面只做"不许交空值"
@@ -1206,19 +1528,8 @@ class Commands:
         clean = (workflow_id or "").strip()
         if not clean:
             return CommandResult.failure("没有要运行的工作流 —— 请先在列表里选一个")
-        # 项目：续跑给了编号就直接用（运行记录里带着，再按名字解析是绕路）；
-        # 普通运行给名字 —— 两条路都要落到一个真实项目上，同一句话拒绝。
-        pid = (project_id or "").strip()
-        if not pid:
-            name = (project_name or "").strip()
-            if not name:
-                # 工作流本身不绑项目（是全局模板），但"跑一次"必须落到某个项目上：
-                # 工具节点产生的任务要挂在项目下。这是**产品事实**，不是实现细节。
-                return CommandResult.failure(
-                    "请先选择这次运行属于哪个项目（工具产生的任务要挂在项目下）")
-            pid, perr = self._resolve_project_id(name)
-            if not pid:
-                return CommandResult.failure(perr)
+        if project_error := self._require_open_project():
+            return CommandResult.failure(project_error)
 
         ports, port_error = parse_ports(ports_text or "")
         if port_error:
@@ -1233,13 +1544,18 @@ class Commands:
         ]
 
         try:
+            request_kwargs: dict[str, Any] = {
+                "workflow_id": clean,
+                "loop_overrides": overrides,
+            }
+            if inputs is not None:
+                request_kwargs["input_json"] = json.dumps(inputs, ensure_ascii=False)
+            else:
+                request_kwargs["target"] = (target or "").strip()
+                request_kwargs["ports"] = ports
             resp = self._client.call(
                 self._client.workflow.RunWorkflow,
-                workflow_pb2.RunWorkflowRequest(
-                    workflow_id=clean, project_id=pid,
-                    target=(target or "").strip(), ports=ports,
-                    loop_overrides=overrides,
-                ),
+                workflow_pb2.RunWorkflowRequest(**request_kwargs),
             )
         except CoreUnavailable as exc:
             return CommandResult.failure(str(exc))
@@ -1254,11 +1570,13 @@ class Commands:
             "已开始运行 —— 到「执行记录」看进度",
             run_id=run.id, workflow_id=run.workflow_id,
             status=mapping.workflow_run_status(run.status),
+            input_raw=run.input,
         )
 
     # ------------------------------------------------------------------ 试运行
     def dry_run_workflow(self, *, workflow_id: str, target: str = "",
-                         ports_text: str = "") -> CommandResult:
+                         ports_text: str = "",
+                         inputs: dict[str, Any] | None = None) -> CommandResult:
         """试运行一张图（**同步**、**零副作用**）。
 
         ## 与 run_workflow 的三个差别（都是产品事实，不是实现细节）
@@ -1288,6 +1606,8 @@ class Commands:
                 self._client.workflow.DryRunWorkflow,
                 workflow_pb2.DryRunWorkflowRequest(
                     workflow_id=clean, target=(target or "").strip(), ports=ports,
+                    input_json=(json.dumps(inputs, ensure_ascii=False)
+                                if inputs is not None else ""),
                 ),
             )
         except CoreUnavailable as exc:
@@ -1345,9 +1665,75 @@ class Commands:
             # 已经跑完的 / 核心重启过的 —— 原样说，**不假装取消成功**
             return CommandResult.failure(message or code, code)
         return CommandResult.success(
-            "已取消这次运行。注意：已经交给执行器的任务仍会跑完，"
-            "可在任务中心单独取消它。",
+            "已请求停止并取消本轮任务；在任务中心确认全部结束前，运行会保持「正在取消」。",
             run_id=clean,
+            status=mapping.workflow_run_status(resp.run.status),
+        )
+
+    def stop_workflow_run(self, *, run_id: str, cancel_tasks: bool = False) -> CommandResult:
+        clean = (run_id or "").strip()
+        if not clean:
+            return CommandResult.failure("没有要停止的运行")
+        try:
+            resp = self._client.call(
+                self._client.workflow.StopWorkflowRun,
+                workflow_pb2.StopWorkflowRunRequest(id=clean, cancel_tasks=bool(cancel_tasks)),
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        status_text = mapping.workflow_run_status(resp.run.status)
+        if resp.run.status == "cancelling":
+            msg = "已停止派发后续步骤，正在等待任务中心确认本轮任务结束"
+        elif resp.run.status == "cancelled":
+            msg = "已停止本次运行，任务已确认取消"
+        elif cancel_tasks:
+            msg = "已停止派发后续步骤；存在无法确认停止的任务，请在任务中心处理"
+        else:
+            msg = "已停止派发后续步骤；已经启动的任务继续在任务中心运行"
+        return CommandResult.success(
+            msg, run_id=clean, status=status_text,
+            active_task_count=int(resp.run.active_task_count),
+        )
+
+    def preview_workflow_resume(self, *, run_id: str, step_id: str) -> CommandResult:
+        try:
+            resp = self._client.call(
+                self._client.workflow.PreviewWorkflowResume,
+                workflow_pb2.PreviewWorkflowResumeRequest(
+                    run_id=(run_id or "").strip(), step_id=(step_id or "").strip()),
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        return CommandResult.success(
+            resp.reason or ("可以继续，但需要确认可能的副作用" if resp.warnings else "可以从这一步继续"),
+            allowed=bool(resp.allowed), warnings=list(resp.warnings), reason=resp.reason,
+        )
+
+    def resume_workflow_run(
+        self, *, run_id: str, step_id: str, confirm: bool = False,
+    ) -> CommandResult:
+        try:
+            resp = self._client.call(
+                self._client.workflow.ResumeWorkflowRun,
+                workflow_pb2.ResumeWorkflowRunRequest(
+                    run_id=(run_id or "").strip(), step_id=(step_id or "").strip(),
+                    confirm=bool(confirm),
+                ),
+            )
+        except CoreUnavailable as exc:
+            return CommandResult.failure(str(exc))
+        code, message = _status_of(resp)
+        if code:
+            return CommandResult.failure(message or code, code)
+        return CommandResult.success(
+            "已创建续跑运行：沿用的步骤会显示原运行与时间",
+            run_id=resp.run.id, workflow_id=resp.run.workflow_id,
             status=mapping.workflow_run_status(resp.run.status),
         )
 
@@ -1490,12 +1876,11 @@ class Commands:
         """
         if not (fields.get("name") or "").strip():
             return CommandResult.failure("缺少计划名，无法保存")
-        if not (fields.get("project_id") or "").strip():
-            return CommandResult.failure("缺少项目，无法保存 —— 到期建的任务没有项目挂不住")
+        if project_error := self._require_open_project():
+            return CommandResult.failure(project_error)
         req = plan_pb2.UpsertPlanRequest(
             id=str(fields.get("id") or ""),
             name=str(fields.get("name") or "").strip(),
-            project_id=str(fields.get("project_id") or "").strip(),
             tool=str(fields.get("tool") or "").strip(),
             target=str(fields.get("target") or "").strip(),
             ports=[int(x) for x in (fields.get("ports") or [])],
@@ -1558,6 +1943,33 @@ class OfflineCommands:
 
     def create_task(self, **_kwargs: Any) -> CommandResult:
         return CommandResult.failure(f"无法创建任务：{self._reason}")
+
+    def decide_approval(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法处理审批：{self._reason}")
+
+    def create_authorization_baseline(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法配置授权基线：{self._reason}")
+
+    def revoke_authorization_baseline(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法撤销授权基线：{self._reason}")
+
+    def create_execution_plan(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法创建执行计划：{self._reason}")
+
+    def submit_execution_plan(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法提交执行计划：{self._reason}")
+
+    def approve_execution_plan(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法批准执行计划：{self._reason}")
+
+    def reject_execution_plan(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法拒绝执行计划：{self._reason}")
+
+    def revoke_execution_plan(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法撤销执行计划：{self._reason}")
+
+    def create_task_from_plan_step(self, **_kwargs: Any) -> CommandResult:
+        return CommandResult.failure(f"无法按计划步骤创建任务：{self._reason}")
 
     def create_vuln(self, **_kwargs: Any) -> CommandResult:
         return CommandResult.failure(f"无法登记漏洞：{self._reason}")
@@ -1661,6 +2073,11 @@ def current() -> Any:
     """
     if _override is not None:
         return _override
+    from .runtime_context import current_runtime
+
+    runtime = current_runtime()
+    if runtime is not None and runtime.commands is not None:
+        return runtime.commands
     from . import bootstrap
 
     client = bootstrap.active_client()

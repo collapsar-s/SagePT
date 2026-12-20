@@ -22,18 +22,6 @@ message Project {
   string owner_id    = 6;  // V1 单用户，预留多用户
   string created_at  = 7;  // RFC 3339 UTC
   string updated_at  = 8;  // RFC 3339 UTC
-
-  // ---- 名下数据量（项目列表的「资产数 / 漏洞数」两列）----
-  //
-  // 由核心**一次分组查询**算好给界面（§6.1.3「一次聚合查询，避免 N+1」），
-  // 界面不自己按严重程度过滤 —— 「高风险」的判据只有一份
-  // （`core/internal/storage.IsHighSeverity`）。本项目"同一语义两处实现"
-  // 已复发多次，所以宁可多搬两个字段，也不让界面复制规则。
-  int64 asset_count          = 9;
-  int64 vuln_count           = 10;
-  // high_risk_vuln_count = 严重 + 高危的条数。**这就是「高风险项目」的判据**：
-  // > 0 即高风险（见 ProjectStats.high_risk 的同一口径）。
-  int64 high_risk_vuln_count = 11;
 }
 
 message CreateProjectRequest {
@@ -99,6 +87,44 @@ message ImportProjectResponse {
   Status  status  = 2;
 }
 
+message OpenProjectScopeRequest {
+  string project_id = 1;
+  string window_id  = 2;
+}
+
+message ProjectScope {
+  string scope_id         = 1;
+  string project_id       = 2;
+  string window_id        = 3;
+  string created_at       = 4;
+  string last_renewed_at  = 5;
+  string expires_at       = 6;
+}
+
+message OpenProjectScopeResponse {
+  ProjectScope scope  = 1;
+  Status       status = 2;
+}
+
+message RenewProjectScopeRequest {
+  string scope_id  = 1;
+  string window_id = 2;
+}
+
+message RenewProjectScopeResponse {
+  ProjectScope scope  = 1;
+  Status       status = 2;
+}
+
+message CloseProjectScopeRequest {
+  string scope_id  = 1;
+  string window_id = 2;
+}
+
+message CloseProjectScopeResponse {
+  Status status = 1;
+}
+
 service ProjectService {
   rpc CreateProject (CreateProjectRequest) returns (CreateProjectResponse);
   rpc UpdateProject (UpdateProjectRequest) returns (UpdateProjectResponse);
@@ -106,4 +132,7 @@ service ProjectService {
   rpc ArchiveProject(ArchiveProjectRequest) returns (ArchiveProjectResponse);
   rpc ExportProject (ExportProjectRequest) returns (ExportProjectResponse);
   rpc ImportProject (ImportProjectRequest) returns (ImportProjectResponse);
+  rpc OpenProjectScope  (OpenProjectScopeRequest)  returns (OpenProjectScopeResponse);
+  rpc RenewProjectScope (RenewProjectScopeRequest) returns (RenewProjectScopeResponse);
+  rpc CloseProjectScope (CloseProjectScopeRequest) returns (CloseProjectScopeResponse);
 }

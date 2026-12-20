@@ -26,7 +26,9 @@ from ..widgets.button import (
 )
 from .card import Card, CardHeader, MiniCard
 from ..widgets.check_tile import CheckTile
-from .chat import ChatInput, ChatMessage, TypingIndicator
+from .chat import ChatInput, ChatMessage, ToolResultCard, TypingIndicator
+from .markdown_block import MarkdownBlock
+from .mention_menu import MentionItem, MentionMenu
 from .code_block import CodeBlock
 from .charts import DonutChart, DonutLegend, LineChart, LineLegend
 from .descriptions import Descriptions
@@ -65,7 +67,8 @@ __all__ = [
     # code block
     "CodeBlock",
     # chat
-    "ChatInput", "ChatMessage", "TypingIndicator",
+    "ChatInput", "ChatMessage", "ToolResultCard", "TypingIndicator",
+    "MarkdownBlock", "MentionItem", "MentionMenu",
     # charts
     "DonutChart", "DonutLegend", "LineChart", "LineLegend",
     # descriptions

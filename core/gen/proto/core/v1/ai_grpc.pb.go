@@ -12,8 +12,7 @@
 //   否则审计链会出现未记录的操作）。界面与（将来的）Python AI 层
 //   都只通过本服务读写账本。
 //
-//   project_id **允许为空**（待裁定 A-5 保留）：支持不绑项目的跨项目分析；
-//   给了就必须是真实存在的项目。
+//   会话必须绑定当前打开项目；项目来自核心签发的项目作用域，不支持跨项目分析。
 //
 //   消息正文 > 32KB 时只存前 500 字符摘要、正文外置（content_ref 指向
 //   data/ai_attachments/）。**这个外置策略由写消息的那段编排执行**（对话主流程，
@@ -54,12 +53,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AIService_CreateAISession_FullMethodName = "/core.v1.AIService/CreateAISession"
-	AIService_ListAISessions_FullMethodName  = "/core.v1.AIService/ListAISessions"
-	AIService_RenameAISession_FullMethodName = "/core.v1.AIService/RenameAISession"
-	AIService_DeleteAISession_FullMethodName = "/core.v1.AIService/DeleteAISession"
-	AIService_ListAIMessages_FullMethodName  = "/core.v1.AIService/ListAIMessages"
-	AIService_Chat_FullMethodName            = "/core.v1.AIService/Chat"
+	AIService_CreateAISession_FullMethodName        = "/core.v1.AIService/CreateAISession"
+	AIService_ListAISessions_FullMethodName         = "/core.v1.AIService/ListAISessions"
+	AIService_RenameAISession_FullMethodName        = "/core.v1.AIService/RenameAISession"
+	AIService_DeleteAISession_FullMethodName        = "/core.v1.AIService/DeleteAISession"
+	AIService_ListAIMessages_FullMethodName         = "/core.v1.AIService/ListAIMessages"
+	AIService_GetAICapabilityContext_FullMethodName = "/core.v1.AIService/GetAICapabilityContext"
+	AIService_Chat_FullMethodName                   = "/core.v1.AIService/Chat"
 )
 
 // AIServiceClient is the client API for AIService service.
@@ -76,6 +76,8 @@ type AIServiceClient interface {
 	DeleteAISession(ctx context.Context, in *DeleteAISessionRequest, opts ...grpc.CallOption) (*DeleteAISessionResponse, error)
 	// ListAIMessages 按会话读消息，按发生顺序（created_at 升序）。
 	ListAIMessages(ctx context.Context, in *ListAIMessagesRequest, opts ...grpc.CallOption) (*ListAIMessagesResponse, error)
+	// GetAICapabilityContext 返回当前会话绑定项目与真实可用能力快照（只读）。
+	GetAICapabilityContext(ctx context.Context, in *GetAICapabilityContextRequest, opts ...grpc.CallOption) (*GetAICapabilityContextResponse, error)
 	// Chat 流式对话（服务端流，照 WatchEvents 先例）：用户消息与 AI 回复都落账本。
 	Chat(ctx context.Context, in *ChatRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ChatEvent], error)
 }
@@ -138,6 +140,16 @@ func (c *aIServiceClient) ListAIMessages(ctx context.Context, in *ListAIMessages
 	return out, nil
 }
 
+func (c *aIServiceClient) GetAICapabilityContext(ctx context.Context, in *GetAICapabilityContextRequest, opts ...grpc.CallOption) (*GetAICapabilityContextResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAICapabilityContextResponse)
+	err := c.cc.Invoke(ctx, AIService_GetAICapabilityContext_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *aIServiceClient) Chat(ctx context.Context, in *ChatRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ChatEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &AIService_ServiceDesc.Streams[0], AIService_Chat_FullMethodName, cOpts...)
@@ -171,6 +183,8 @@ type AIServiceServer interface {
 	DeleteAISession(context.Context, *DeleteAISessionRequest) (*DeleteAISessionResponse, error)
 	// ListAIMessages 按会话读消息，按发生顺序（created_at 升序）。
 	ListAIMessages(context.Context, *ListAIMessagesRequest) (*ListAIMessagesResponse, error)
+	// GetAICapabilityContext 返回当前会话绑定项目与真实可用能力快照（只读）。
+	GetAICapabilityContext(context.Context, *GetAICapabilityContextRequest) (*GetAICapabilityContextResponse, error)
 	// Chat 流式对话（服务端流，照 WatchEvents 先例）：用户消息与 AI 回复都落账本。
 	Chat(*ChatRequest, grpc.ServerStreamingServer[ChatEvent]) error
 	mustEmbedUnimplementedAIServiceServer()
@@ -197,6 +211,9 @@ func (UnimplementedAIServiceServer) DeleteAISession(context.Context, *DeleteAISe
 }
 func (UnimplementedAIServiceServer) ListAIMessages(context.Context, *ListAIMessagesRequest) (*ListAIMessagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAIMessages not implemented")
+}
+func (UnimplementedAIServiceServer) GetAICapabilityContext(context.Context, *GetAICapabilityContextRequest) (*GetAICapabilityContextResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAICapabilityContext not implemented")
 }
 func (UnimplementedAIServiceServer) Chat(*ChatRequest, grpc.ServerStreamingServer[ChatEvent]) error {
 	return status.Error(codes.Unimplemented, "method Chat not implemented")
@@ -312,6 +329,24 @@ func _AIService_ListAIMessages_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AIService_GetAICapabilityContext_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAICapabilityContextRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AIServiceServer).GetAICapabilityContext(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AIService_GetAICapabilityContext_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AIServiceServer).GetAICapabilityContext(ctx, req.(*GetAICapabilityContextRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AIService_Chat_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ChatRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -349,6 +384,10 @@ var AIService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListAIMessages",
 			Handler:    _AIService_ListAIMessages_Handler,
+		},
+		{
+			MethodName: "GetAICapabilityContext",
+			Handler:    _AIService_GetAICapabilityContext_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

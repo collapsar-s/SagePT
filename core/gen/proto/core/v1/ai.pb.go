@@ -12,8 +12,7 @@
 //   否则审计链会出现未记录的操作）。界面与（将来的）Python AI 层
 //   都只通过本服务读写账本。
 //
-//   project_id **允许为空**（待裁定 A-5 保留）：支持不绑项目的跨项目分析；
-//   给了就必须是真实存在的项目。
+//   会话必须绑定当前打开项目；项目来自核心签发的项目作用域，不支持跨项目分析。
 //
 //   消息正文 > 32KB 时只存前 500 字符摘要、正文外置（content_ref 指向
 //   data/ai_attachments/）。**这个外置策略由写消息的那段编排执行**（对话主流程，
@@ -60,7 +59,7 @@ const (
 type AISession struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// 空 = 未绑定项目的跨项目分析（设计 §7.3.6 原文允许）。
+	// 必填：AI 会话必须绑定项目，创建后不可变更。
 	ProjectId string `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	Title     string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	// 产生本场对话的模型（对话发生时由核心写入；刚建的会话为空是实话）。
@@ -186,7 +185,12 @@ type AIMessage struct {
 	// 本条的输入 token 消耗（迁移 0022）。只有 assistant 行非零 ——
 	// 会话级总花费要按条折算（输入单价 × 输入 + 输出单价 × 输出），
 	// 只有会话累计的输出 token 算不出总账；旧消息此列为 0，花费如实算不出。
-	PromptTokens  int64 `protobuf:"varint,14,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
+	PromptTokens int64 `protobuf:"varint,14,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
+	// P4：生成时记录的精确知识引用（来源版本/切片/内容哈希）；来源失效时
+	// 仅标 unavailable，不复制全文替代。
+	Citations []*KnowledgeCitation `protobuf:"bytes,15,rep,name=citations,proto3" json:"citations,omitempty"`
+	// 隔离改造前历史消息（不自动进入模型上下文）
+	LegacyHistory bool `protobuf:"varint,16,opt,name=legacy_history,json=legacyHistory,proto3" json:"legacy_history,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -319,17 +323,157 @@ func (x *AIMessage) GetPromptTokens() int64 {
 	return 0
 }
 
+func (x *AIMessage) GetCitations() []*KnowledgeCitation {
+	if x != nil {
+		return x.Citations
+	}
+	return nil
+}
+
+func (x *AIMessage) GetLegacyHistory() bool {
+	if x != nil {
+		return x.LegacyHistory
+	}
+	return false
+}
+
+// KnowledgeCitation 是一条回答引用的精确来源标识。
+type KnowledgeCitation struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// system / platform / project
+	Kind          string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	DocId         string `protobuf:"bytes,2,opt,name=doc_id,json=docId,proto3" json:"doc_id,omitempty"`
+	ChunkId       string `protobuf:"bytes,3,opt,name=chunk_id,json=chunkId,proto3" json:"chunk_id,omitempty"`
+	ChunkIndex    string `protobuf:"bytes,4,opt,name=chunk_index,json=chunkIndex,proto3" json:"chunk_index,omitempty"`
+	Title         string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	LogicalId     string `protobuf:"bytes,6,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo     int64  `protobuf:"varint,7,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	SystemVersion string `protobuf:"bytes,8,opt,name=system_version,json=systemVersion,proto3" json:"system_version,omitempty"`
+	ContentHash   string `protobuf:"bytes,9,opt,name=content_hash,json=contentHash,proto3" json:"content_hash,omitempty"`
+	// available / unavailable（来源被删/下架后只保留标识）
+	Availability  string `protobuf:"bytes,10,opt,name=availability,proto3" json:"availability,omitempty"`
+	SourceNote    string `protobuf:"bytes,11,opt,name=source_note,json=sourceNote,proto3" json:"source_note,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KnowledgeCitation) Reset() {
+	*x = KnowledgeCitation{}
+	mi := &file_core_v1_ai_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KnowledgeCitation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KnowledgeCitation) ProtoMessage() {}
+
+func (x *KnowledgeCitation) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_ai_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KnowledgeCitation.ProtoReflect.Descriptor instead.
+func (*KnowledgeCitation) Descriptor() ([]byte, []int) {
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *KnowledgeCitation) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetDocId() string {
+	if x != nil {
+		return x.DocId
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetChunkId() string {
+	if x != nil {
+		return x.ChunkId
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetChunkIndex() string {
+	if x != nil {
+		return x.ChunkIndex
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *KnowledgeCitation) GetSystemVersion() string {
+	if x != nil {
+		return x.SystemVersion
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetContentHash() string {
+	if x != nil {
+		return x.ContentHash
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetAvailability() string {
+	if x != nil {
+		return x.Availability
+	}
+	return ""
+}
+
+func (x *KnowledgeCitation) GetSourceNote() string {
+	if x != nil {
+		return x.SourceNote
+	}
+	return ""
+}
+
 type CreateAISessionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Title         string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`                          // 可空：界面显示"未命名会话"是展示层的口径
-	ProjectId     string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 可空（见文件头）；给了必须是存在的项目
+	Title         string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"` // 可空：界面显示"未命名会话"是展示层的口径
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateAISessionRequest) Reset() {
 	*x = CreateAISessionRequest{}
-	mi := &file_core_v1_ai_proto_msgTypes[2]
+	mi := &file_core_v1_ai_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -341,7 +485,7 @@ func (x *CreateAISessionRequest) String() string {
 func (*CreateAISessionRequest) ProtoMessage() {}
 
 func (x *CreateAISessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[2]
+	mi := &file_core_v1_ai_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -354,19 +498,12 @@ func (x *CreateAISessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAISessionRequest.ProtoReflect.Descriptor instead.
 func (*CreateAISessionRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{2}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *CreateAISessionRequest) GetTitle() string {
 	if x != nil {
 		return x.Title
-	}
-	return ""
-}
-
-func (x *CreateAISessionRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
 	}
 	return ""
 }
@@ -381,7 +518,7 @@ type CreateAISessionResponse struct {
 
 func (x *CreateAISessionResponse) Reset() {
 	*x = CreateAISessionResponse{}
-	mi := &file_core_v1_ai_proto_msgTypes[3]
+	mi := &file_core_v1_ai_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -393,7 +530,7 @@ func (x *CreateAISessionResponse) String() string {
 func (*CreateAISessionResponse) ProtoMessage() {}
 
 func (x *CreateAISessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[3]
+	mi := &file_core_v1_ai_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -406,7 +543,7 @@ func (x *CreateAISessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAISessionResponse.ProtoReflect.Descriptor instead.
 func (*CreateAISessionResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{3}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *CreateAISessionResponse) GetSession() *AISession {
@@ -424,18 +561,16 @@ func (x *CreateAISessionResponse) GetStatus() *Status {
 }
 
 type ListAISessionsRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// 空 = 全部（含未绑定项目的会话）。要"只看某项目"才传。
-	ProjectId     string       `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	Keyword       string       `protobuf:"bytes,2,opt,name=keyword,proto3" json:"keyword,omitempty"` // 匹配标题
-	Page          *PageRequest `protobuf:"bytes,3,opt,name=page,proto3" json:"page,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keyword       string                 `protobuf:"bytes,2,opt,name=keyword,proto3" json:"keyword,omitempty"` // 匹配标题
+	Page          *PageRequest           `protobuf:"bytes,3,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListAISessionsRequest) Reset() {
 	*x = ListAISessionsRequest{}
-	mi := &file_core_v1_ai_proto_msgTypes[4]
+	mi := &file_core_v1_ai_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -447,7 +582,7 @@ func (x *ListAISessionsRequest) String() string {
 func (*ListAISessionsRequest) ProtoMessage() {}
 
 func (x *ListAISessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[4]
+	mi := &file_core_v1_ai_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -460,14 +595,7 @@ func (x *ListAISessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAISessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListAISessionsRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *ListAISessionsRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListAISessionsRequest) GetKeyword() string {
@@ -495,7 +623,7 @@ type ListAISessionsResponse struct {
 
 func (x *ListAISessionsResponse) Reset() {
 	*x = ListAISessionsResponse{}
-	mi := &file_core_v1_ai_proto_msgTypes[5]
+	mi := &file_core_v1_ai_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -507,7 +635,7 @@ func (x *ListAISessionsResponse) String() string {
 func (*ListAISessionsResponse) ProtoMessage() {}
 
 func (x *ListAISessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[5]
+	mi := &file_core_v1_ai_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -520,7 +648,7 @@ func (x *ListAISessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAISessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListAISessionsResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{5}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListAISessionsResponse) GetSessions() []*AISession {
@@ -554,7 +682,7 @@ type RenameAISessionRequest struct {
 
 func (x *RenameAISessionRequest) Reset() {
 	*x = RenameAISessionRequest{}
-	mi := &file_core_v1_ai_proto_msgTypes[6]
+	mi := &file_core_v1_ai_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -566,7 +694,7 @@ func (x *RenameAISessionRequest) String() string {
 func (*RenameAISessionRequest) ProtoMessage() {}
 
 func (x *RenameAISessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[6]
+	mi := &file_core_v1_ai_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -579,7 +707,7 @@ func (x *RenameAISessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameAISessionRequest.ProtoReflect.Descriptor instead.
 func (*RenameAISessionRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{6}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RenameAISessionRequest) GetId() string {
@@ -606,7 +734,7 @@ type RenameAISessionResponse struct {
 
 func (x *RenameAISessionResponse) Reset() {
 	*x = RenameAISessionResponse{}
-	mi := &file_core_v1_ai_proto_msgTypes[7]
+	mi := &file_core_v1_ai_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -618,7 +746,7 @@ func (x *RenameAISessionResponse) String() string {
 func (*RenameAISessionResponse) ProtoMessage() {}
 
 func (x *RenameAISessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[7]
+	mi := &file_core_v1_ai_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -631,7 +759,7 @@ func (x *RenameAISessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameAISessionResponse.ProtoReflect.Descriptor instead.
 func (*RenameAISessionResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{7}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RenameAISessionResponse) GetSession() *AISession {
@@ -657,7 +785,7 @@ type DeleteAISessionRequest struct {
 
 func (x *DeleteAISessionRequest) Reset() {
 	*x = DeleteAISessionRequest{}
-	mi := &file_core_v1_ai_proto_msgTypes[8]
+	mi := &file_core_v1_ai_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -669,7 +797,7 @@ func (x *DeleteAISessionRequest) String() string {
 func (*DeleteAISessionRequest) ProtoMessage() {}
 
 func (x *DeleteAISessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[8]
+	mi := &file_core_v1_ai_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -682,7 +810,7 @@ func (x *DeleteAISessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAISessionRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAISessionRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{8}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DeleteAISessionRequest) GetId() string {
@@ -704,7 +832,7 @@ type DeleteAISessionResponse struct {
 
 func (x *DeleteAISessionResponse) Reset() {
 	*x = DeleteAISessionResponse{}
-	mi := &file_core_v1_ai_proto_msgTypes[9]
+	mi := &file_core_v1_ai_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -716,7 +844,7 @@ func (x *DeleteAISessionResponse) String() string {
 func (*DeleteAISessionResponse) ProtoMessage() {}
 
 func (x *DeleteAISessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[9]
+	mi := &file_core_v1_ai_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -729,7 +857,7 @@ func (x *DeleteAISessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAISessionResponse.ProtoReflect.Descriptor instead.
 func (*DeleteAISessionResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{9}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DeleteAISessionResponse) GetDeletedMessages() int64 {
@@ -756,7 +884,7 @@ type ListAIMessagesRequest struct {
 
 func (x *ListAIMessagesRequest) Reset() {
 	*x = ListAIMessagesRequest{}
-	mi := &file_core_v1_ai_proto_msgTypes[10]
+	mi := &file_core_v1_ai_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -768,7 +896,7 @@ func (x *ListAIMessagesRequest) String() string {
 func (*ListAIMessagesRequest) ProtoMessage() {}
 
 func (x *ListAIMessagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[10]
+	mi := &file_core_v1_ai_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -781,7 +909,7 @@ func (x *ListAIMessagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAIMessagesRequest.ProtoReflect.Descriptor instead.
 func (*ListAIMessagesRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{10}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListAIMessagesRequest) GetSessionId() string {
@@ -809,7 +937,7 @@ type ListAIMessagesResponse struct {
 
 func (x *ListAIMessagesResponse) Reset() {
 	*x = ListAIMessagesResponse{}
-	mi := &file_core_v1_ai_proto_msgTypes[11]
+	mi := &file_core_v1_ai_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -821,7 +949,7 @@ func (x *ListAIMessagesResponse) String() string {
 func (*ListAIMessagesResponse) ProtoMessage() {}
 
 func (x *ListAIMessagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[11]
+	mi := &file_core_v1_ai_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -834,7 +962,7 @@ func (x *ListAIMessagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAIMessagesResponse.ProtoReflect.Descriptor instead.
 func (*ListAIMessagesResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{11}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListAIMessagesResponse) GetMessages() []*AIMessage {
@@ -874,7 +1002,7 @@ type ChatRequest struct {
 
 func (x *ChatRequest) Reset() {
 	*x = ChatRequest{}
-	mi := &file_core_v1_ai_proto_msgTypes[12]
+	mi := &file_core_v1_ai_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -886,7 +1014,7 @@ func (x *ChatRequest) String() string {
 func (*ChatRequest) ProtoMessage() {}
 
 func (x *ChatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[12]
+	mi := &file_core_v1_ai_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -899,7 +1027,7 @@ func (x *ChatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatRequest.ProtoReflect.Descriptor instead.
 func (*ChatRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{12}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ChatRequest) GetSessionId() string {
@@ -927,20 +1055,27 @@ func (x *ChatRequest) GetChannelId() string {
 // 结果摘要）。工具的执行 = 一次建任务（tool.invoke 唯一路径），所以结果里的
 // task_id / status / summary 是**任务中心**的事实，不是 AI 转述的事实。
 type ChatToolCall struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                       // 模型给的调用 id
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                   // 工具名
-	Arguments     string                 `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`         // 模型给的参数（原样 JSON 串，可能不合法 —— 由核心校验）
-	TaskId        string                 `protobuf:"bytes,4,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"` // tool_result 里有：这次调用对应的任务编号
-	Status        string                 `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`               // tool_result 里有：任务终态
-	Summary       string                 `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`             // tool_result 里有：任务结果摘要
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                       // 模型给的调用 id
+	Name      string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                   // 工具名
+	Arguments string                 `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`         // 模型给的参数（原样 JSON 串，可能不合法 —— 由核心校验）
+	TaskId    string                 `protobuf:"bytes,4,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"` // tool_result 里有：这次调用对应的任务编号
+	Status    string                 `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`               // tool_result 里有：任务终态
+	Summary   string                 `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`             // tool_result 里有：任务结果摘要
+	// tool_result 里有：能力返回的白名单结构化摘要（JSON 串）。
+	// 只用于界面结果卡，不是与模型共享的完整工具上下文；大字段在 AI 层
+	// `_normalize_tool_record` 已按总预算截断。
+	DataJson string `protobuf:"bytes,7,opt,name=data_json,json=dataJson,proto3" json:"data_json,omitempty"`
+	// tool_result 里有：稳定能力编号（例如 workflow.draft.create）。
+	// 空 = 旧消息 / 普通技能工具 —— 界面按工具别名兼容。
+	CapabilityId  string `protobuf:"bytes,8,opt,name=capability_id,json=capabilityId,proto3" json:"capability_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatToolCall) Reset() {
 	*x = ChatToolCall{}
-	mi := &file_core_v1_ai_proto_msgTypes[13]
+	mi := &file_core_v1_ai_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -952,7 +1087,7 @@ func (x *ChatToolCall) String() string {
 func (*ChatToolCall) ProtoMessage() {}
 
 func (x *ChatToolCall) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[13]
+	mi := &file_core_v1_ai_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -965,7 +1100,7 @@ func (x *ChatToolCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatToolCall.ProtoReflect.Descriptor instead.
 func (*ChatToolCall) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{13}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ChatToolCall) GetId() string {
@@ -1010,6 +1145,20 @@ func (x *ChatToolCall) GetSummary() string {
 	return ""
 }
 
+func (x *ChatToolCall) GetDataJson() string {
+	if x != nil {
+		return x.DataJson
+	}
+	return ""
+}
+
+func (x *ChatToolCall) GetCapabilityId() string {
+	if x != nil {
+		return x.CapabilityId
+	}
+	return ""
+}
+
 // ChatError 的 message 必须**带"想做什么"**（项目硬约定）：
 // "想调用模型服务（https://…）回答你的问题时连接失败" 才有用，
 // 光一句"连接失败"没法排障。
@@ -1024,7 +1173,7 @@ type ChatError struct {
 
 func (x *ChatError) Reset() {
 	*x = ChatError{}
-	mi := &file_core_v1_ai_proto_msgTypes[14]
+	mi := &file_core_v1_ai_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1036,7 +1185,7 @@ func (x *ChatError) String() string {
 func (*ChatError) ProtoMessage() {}
 
 func (x *ChatError) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[14]
+	mi := &file_core_v1_ai_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1049,7 +1198,7 @@ func (x *ChatError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatError.ProtoReflect.Descriptor instead.
 func (*ChatError) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{14}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ChatError) GetCode() string {
@@ -1086,14 +1235,16 @@ type ChatDone struct {
 	// 核对头部标签都以它为准；核心不解析它。
 	Model string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
 	// 本轮从提问到答完的墙钟时长（毫秒，核心编排实测）。0 = 没量到（如实显示）。
-	ElapsedMs     int64 `protobuf:"varint,7,opt,name=elapsed_ms,json=elapsedMs,proto3" json:"elapsed_ms,omitempty"`
+	ElapsedMs int64 `protobuf:"varint,7,opt,name=elapsed_ms,json=elapsedMs,proto3" json:"elapsed_ms,omitempty"`
+	// P4：本轮回答生成时记录的精确知识引用。
+	Citations     []*KnowledgeCitation `protobuf:"bytes,8,rep,name=citations,proto3" json:"citations,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatDone) Reset() {
 	*x = ChatDone{}
-	mi := &file_core_v1_ai_proto_msgTypes[15]
+	mi := &file_core_v1_ai_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1105,7 +1256,7 @@ func (x *ChatDone) String() string {
 func (*ChatDone) ProtoMessage() {}
 
 func (x *ChatDone) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[15]
+	mi := &file_core_v1_ai_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1118,7 +1269,7 @@ func (x *ChatDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatDone.ProtoReflect.Descriptor instead.
 func (*ChatDone) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{15}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ChatDone) GetFinishReason() string {
@@ -1170,6 +1321,13 @@ func (x *ChatDone) GetElapsedMs() int64 {
 	return 0
 }
 
+func (x *ChatDone) GetCitations() []*KnowledgeCitation {
+	if x != nil {
+		return x.Citations
+	}
+	return nil
+}
+
 type ChatEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 对话事件归属的那条 AI 消息（账本里的 assistant 消息 id）；
@@ -1190,7 +1348,7 @@ type ChatEvent struct {
 
 func (x *ChatEvent) Reset() {
 	*x = ChatEvent{}
-	mi := &file_core_v1_ai_proto_msgTypes[16]
+	mi := &file_core_v1_ai_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1202,7 +1360,7 @@ func (x *ChatEvent) String() string {
 func (*ChatEvent) ProtoMessage() {}
 
 func (x *ChatEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_ai_proto_msgTypes[16]
+	mi := &file_core_v1_ai_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1215,7 +1373,7 @@ func (x *ChatEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatEvent.ProtoReflect.Descriptor instead.
 func (*ChatEvent) Descriptor() ([]byte, []int) {
-	return file_core_v1_ai_proto_rawDescGZIP(), []int{16}
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ChatEvent) GetMessageId() string {
@@ -1326,6 +1484,352 @@ func (*ChatEvent_Error) isChatEvent_Payload() {}
 
 func (*ChatEvent_Done) isChatEvent_Payload() {}
 
+// AICapability 是当前会话真实可见的一项能力。
+//
+// 这份清单由核心按会话、项目状态与 AI 就绪状态生成；界面只展示，不自行
+// 复制“未绑定项目 / 已归档 / AI 不可用”等判断。
+type AICapability struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	CapabilityId    string                 `protobuf:"bytes,1,opt,name=capability_id,json=capabilityId,proto3" json:"capability_id,omitempty"`
+	ToolName        string                 `protobuf:"bytes,2,opt,name=tool_name,json=toolName,proto3" json:"tool_name,omitempty"`
+	DisplayName     string                 `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	Description     string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	Kind            string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
+	RequiresProject bool                   `protobuf:"varint,6,opt,name=requires_project,json=requiresProject,proto3" json:"requires_project,omitempty"`
+	RequiresAi      bool                   `protobuf:"varint,7,opt,name=requires_ai,json=requiresAi,proto3" json:"requires_ai,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *AICapability) Reset() {
+	*x = AICapability{}
+	mi := &file_core_v1_ai_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AICapability) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AICapability) ProtoMessage() {}
+
+func (x *AICapability) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_ai_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AICapability.ProtoReflect.Descriptor instead.
+func (*AICapability) Descriptor() ([]byte, []int) {
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *AICapability) GetCapabilityId() string {
+	if x != nil {
+		return x.CapabilityId
+	}
+	return ""
+}
+
+func (x *AICapability) GetToolName() string {
+	if x != nil {
+		return x.ToolName
+	}
+	return ""
+}
+
+func (x *AICapability) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *AICapability) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *AICapability) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *AICapability) GetRequiresProject() bool {
+	if x != nil {
+		return x.RequiresProject
+	}
+	return false
+}
+
+func (x *AICapability) GetRequiresAi() bool {
+	if x != nil {
+		return x.RequiresAi
+	}
+	return false
+}
+
+// AICapabilityContext 是 AI 助手右栏的只读上下文快照。
+type AICapabilityContext struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	SessionId   string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ProjectId   string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	ProjectName string                 `protobuf:"bytes,3,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
+	// 后台稳定状态代号（preparing / active / paused / completed / archived）。
+	ProjectStatus   string `protobuf:"bytes,4,opt,name=project_status,json=projectStatus,proto3" json:"project_status,omitempty"`
+	ProjectFound    bool   `protobuf:"varint,5,opt,name=project_found,json=projectFound,proto3" json:"project_found,omitempty"`
+	ProjectArchived bool   `protobuf:"varint,6,opt,name=project_archived,json=projectArchived,proto3" json:"project_archived,omitempty"`
+	AiAvailable     bool   `protobuf:"varint,7,opt,name=ai_available,json=aiAvailable,proto3" json:"ai_available,omitempty"`
+	// AI 专线监督者的真实状态（ready / starting / restarting / unavailable 等）。
+	AiState      string          `protobuf:"bytes,8,opt,name=ai_state,json=aiState,proto3" json:"ai_state,omitempty"`
+	Capabilities []*AICapability `protobuf:"bytes,9,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// 智能体配置的真实可启动性（与当前权限无关，界面据 capabilities 判断
+	// 本会话是否开放“启动智能体”）。
+	AgentTotal                int32 `protobuf:"varint,10,opt,name=agent_total,json=agentTotal,proto3" json:"agent_total,omitempty"`
+	AgentDirectRunnable       int32 `protobuf:"varint,11,opt,name=agent_direct_runnable,json=agentDirectRunnable,proto3" json:"agent_direct_runnable,omitempty"`
+	AgentRequiresConfirmation int32 `protobuf:"varint,12,opt,name=agent_requires_confirmation,json=agentRequiresConfirmation,proto3" json:"agent_requires_confirmation,omitempty"`
+	AgentUnavailable          int32 `protobuf:"varint,13,opt,name=agent_unavailable,json=agentUnavailable,proto3" json:"agent_unavailable,omitempty"`
+	// 人话限制说明，直接来自核心的同一套判定。
+	Notes         []string `protobuf:"bytes,14,rep,name=notes,proto3" json:"notes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AICapabilityContext) Reset() {
+	*x = AICapabilityContext{}
+	mi := &file_core_v1_ai_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AICapabilityContext) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AICapabilityContext) ProtoMessage() {}
+
+func (x *AICapabilityContext) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_ai_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AICapabilityContext.ProtoReflect.Descriptor instead.
+func (*AICapabilityContext) Descriptor() ([]byte, []int) {
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *AICapabilityContext) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *AICapabilityContext) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *AICapabilityContext) GetProjectName() string {
+	if x != nil {
+		return x.ProjectName
+	}
+	return ""
+}
+
+func (x *AICapabilityContext) GetProjectStatus() string {
+	if x != nil {
+		return x.ProjectStatus
+	}
+	return ""
+}
+
+func (x *AICapabilityContext) GetProjectFound() bool {
+	if x != nil {
+		return x.ProjectFound
+	}
+	return false
+}
+
+func (x *AICapabilityContext) GetProjectArchived() bool {
+	if x != nil {
+		return x.ProjectArchived
+	}
+	return false
+}
+
+func (x *AICapabilityContext) GetAiAvailable() bool {
+	if x != nil {
+		return x.AiAvailable
+	}
+	return false
+}
+
+func (x *AICapabilityContext) GetAiState() string {
+	if x != nil {
+		return x.AiState
+	}
+	return ""
+}
+
+func (x *AICapabilityContext) GetCapabilities() []*AICapability {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *AICapabilityContext) GetAgentTotal() int32 {
+	if x != nil {
+		return x.AgentTotal
+	}
+	return 0
+}
+
+func (x *AICapabilityContext) GetAgentDirectRunnable() int32 {
+	if x != nil {
+		return x.AgentDirectRunnable
+	}
+	return 0
+}
+
+func (x *AICapabilityContext) GetAgentRequiresConfirmation() int32 {
+	if x != nil {
+		return x.AgentRequiresConfirmation
+	}
+	return 0
+}
+
+func (x *AICapabilityContext) GetAgentUnavailable() int32 {
+	if x != nil {
+		return x.AgentUnavailable
+	}
+	return 0
+}
+
+func (x *AICapabilityContext) GetNotes() []string {
+	if x != nil {
+		return x.Notes
+	}
+	return nil
+}
+
+type GetAICapabilityContextRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAICapabilityContextRequest) Reset() {
+	*x = GetAICapabilityContextRequest{}
+	mi := &file_core_v1_ai_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAICapabilityContextRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAICapabilityContextRequest) ProtoMessage() {}
+
+func (x *GetAICapabilityContextRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_ai_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAICapabilityContextRequest.ProtoReflect.Descriptor instead.
+func (*GetAICapabilityContextRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *GetAICapabilityContextRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type GetAICapabilityContextResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Context       *AICapabilityContext   `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAICapabilityContextResponse) Reset() {
+	*x = GetAICapabilityContextResponse{}
+	mi := &file_core_v1_ai_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAICapabilityContextResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAICapabilityContextResponse) ProtoMessage() {}
+
+func (x *GetAICapabilityContextResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_ai_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAICapabilityContextResponse.ProtoReflect.Descriptor instead.
+func (*GetAICapabilityContextResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_ai_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *GetAICapabilityContextResponse) GetContext() *AICapabilityContext {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
+func (x *GetAICapabilityContextResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
 var File_core_v1_ai_proto protoreflect.FileDescriptor
 
 const file_core_v1_ai_proto_rawDesc = "" +
@@ -1342,7 +1846,7 @@ const file_core_v1_ai_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x06 \x01(\tR\tcreatedAt\x12\x1d\n" +
 	"\n" +
-	"updated_at\x18\a \x01(\tR\tupdatedAt\"\x93\x03\n" +
+	"updated_at\x18\a \x01(\tR\tupdatedAt\"\xf4\x03\n" +
 	"\tAIMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -1363,17 +1867,32 @@ const file_core_v1_ai_proto_rawDesc = "" +
 	"created_at\x18\v \x01(\tR\tcreatedAt\x12\x14\n" +
 	"\x05model\x18\f \x01(\tR\x05model\x12\x1a\n" +
 	"\bthinking\x18\r \x01(\tR\bthinking\x12#\n" +
-	"\rprompt_tokens\x18\x0e \x01(\x03R\fpromptTokens\"M\n" +
-	"\x16CreateAISessionRequest\x12\x14\n" +
-	"\x05title\x18\x01 \x01(\tR\x05title\x12\x1d\n" +
+	"\rprompt_tokens\x18\x0e \x01(\x03R\fpromptTokens\x128\n" +
+	"\tcitations\x18\x0f \x03(\v2\x1a.core.v1.KnowledgeCitationR\tcitations\x12%\n" +
+	"\x0elegacy_history\x18\x10 \x01(\bR\rlegacyHistory\"\xdd\x02\n" +
+	"\x11KnowledgeCitation\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x15\n" +
+	"\x06doc_id\x18\x02 \x01(\tR\x05docId\x12\x19\n" +
+	"\bchunk_id\x18\x03 \x01(\tR\achunkId\x12\x1f\n" +
+	"\vchunk_index\x18\x04 \x01(\tR\n" +
+	"chunkIndex\x12\x14\n" +
+	"\x05title\x18\x05 \x01(\tR\x05title\x12\x1d\n" +
 	"\n" +
-	"project_id\x18\x02 \x01(\tR\tprojectId\"p\n" +
+	"logical_id\x18\x06 \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\a \x01(\x03R\tversionNo\x12%\n" +
+	"\x0esystem_version\x18\b \x01(\tR\rsystemVersion\x12!\n" +
+	"\fcontent_hash\x18\t \x01(\tR\vcontentHash\x12\"\n" +
+	"\favailability\x18\n" +
+	" \x01(\tR\favailability\x12\x1f\n" +
+	"\vsource_note\x18\v \x01(\tR\n" +
+	"sourceNote\".\n" +
+	"\x16CreateAISessionRequest\x12\x14\n" +
+	"\x05title\x18\x01 \x01(\tR\x05title\"p\n" +
 	"\x17CreateAISessionResponse\x12,\n" +
 	"\asession\x18\x01 \x01(\v2\x12.core.v1.AISessionR\asession\x12'\n" +
-	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"z\n" +
-	"\x15ListAISessionsRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x18\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"[\n" +
+	"\x15ListAISessionsRequest\x12\x18\n" +
 	"\akeyword\x18\x02 \x01(\tR\akeyword\x12(\n" +
 	"\x04page\x18\x03 \x01(\v2\x14.core.v1.PageRequestR\x04page\"\x9c\x01\n" +
 	"\x16ListAISessionsResponse\x12.\n" +
@@ -1404,18 +1923,20 @@ const file_core_v1_ai_proto_rawDesc = "" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\tR\acontent\x12\x1d\n" +
 	"\n" +
-	"channel_id\x18\x03 \x01(\tR\tchannelId\"\x9b\x01\n" +
+	"channel_id\x18\x03 \x01(\tR\tchannelId\"\xdd\x01\n" +
 	"\fChatToolCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
 	"\targuments\x18\x03 \x01(\tR\targuments\x12\x17\n" +
 	"\atask_id\x18\x04 \x01(\tR\x06taskId\x12\x16\n" +
 	"\x06status\x18\x05 \x01(\tR\x06status\x12\x18\n" +
-	"\asummary\x18\x06 \x01(\tR\asummary\"b\n" +
+	"\asummary\x18\x06 \x01(\tR\asummary\x12\x1b\n" +
+	"\tdata_json\x18\a \x01(\tR\bdataJson\x12#\n" +
+	"\rcapability_id\x18\b \x01(\tR\fcapabilityId\"b\n" +
 	"\tChatError\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12'\n" +
-	"\x10what_i_was_doing\x18\x03 \x01(\tR\rwhatIWasDoing\"\x8a\x02\n" +
+	"\x10what_i_was_doing\x18\x03 \x01(\tR\rwhatIWasDoing\"\xc4\x02\n" +
 	"\bChatDone\x12#\n" +
 	"\rfinish_reason\x18\x01 \x01(\tR\ffinishReason\x12#\n" +
 	"\rprompt_tokens\x18\x02 \x01(\x03R\fpromptTokens\x12+\n" +
@@ -1425,7 +1946,8 @@ const file_core_v1_ai_proto_rawDesc = "" +
 	"tool_calls\x18\x05 \x03(\v2\x15.core.v1.ChatToolCallR\ttoolCalls\x12\x14\n" +
 	"\x05model\x18\x06 \x01(\tR\x05model\x12\x1d\n" +
 	"\n" +
-	"elapsed_ms\x18\a \x01(\x03R\telapsedMs\"\xbb\x02\n" +
+	"elapsed_ms\x18\a \x01(\x03R\telapsedMs\x128\n" +
+	"\tcitations\x18\b \x03(\v2\x1a.core.v1.KnowledgeCitationR\tcitations\"\xbb\x02\n" +
 	"\tChatEvent\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x01 \x01(\tR\tmessageId\x12\x16\n" +
@@ -1436,13 +1958,48 @@ const file_core_v1_ai_proto_rawDesc = "" +
 	"toolResult\x12*\n" +
 	"\x05error\x18\x05 \x01(\v2\x12.core.v1.ChatErrorH\x00R\x05error\x12'\n" +
 	"\x04done\x18\x06 \x01(\v2\x11.core.v1.ChatDoneH\x00R\x04doneB\t\n" +
-	"\apayload2\xe7\x03\n" +
+	"\apayload\"\xf5\x01\n" +
+	"\fAICapability\x12#\n" +
+	"\rcapability_id\x18\x01 \x01(\tR\fcapabilityId\x12\x1b\n" +
+	"\ttool_name\x18\x02 \x01(\tR\btoolName\x12!\n" +
+	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x12\n" +
+	"\x04kind\x18\x05 \x01(\tR\x04kind\x12)\n" +
+	"\x10requires_project\x18\x06 \x01(\bR\x0frequiresProject\x12\x1f\n" +
+	"\vrequires_ai\x18\a \x01(\bR\n" +
+	"requiresAi\"\xbe\x04\n" +
+	"\x13AICapabilityContext\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12!\n" +
+	"\fproject_name\x18\x03 \x01(\tR\vprojectName\x12%\n" +
+	"\x0eproject_status\x18\x04 \x01(\tR\rprojectStatus\x12#\n" +
+	"\rproject_found\x18\x05 \x01(\bR\fprojectFound\x12)\n" +
+	"\x10project_archived\x18\x06 \x01(\bR\x0fprojectArchived\x12!\n" +
+	"\fai_available\x18\a \x01(\bR\vaiAvailable\x12\x19\n" +
+	"\bai_state\x18\b \x01(\tR\aaiState\x129\n" +
+	"\fcapabilities\x18\t \x03(\v2\x15.core.v1.AICapabilityR\fcapabilities\x12\x1f\n" +
+	"\vagent_total\x18\n" +
+	" \x01(\x05R\n" +
+	"agentTotal\x122\n" +
+	"\x15agent_direct_runnable\x18\v \x01(\x05R\x13agentDirectRunnable\x12>\n" +
+	"\x1bagent_requires_confirmation\x18\f \x01(\x05R\x19agentRequiresConfirmation\x12+\n" +
+	"\x11agent_unavailable\x18\r \x01(\x05R\x10agentUnavailable\x12\x14\n" +
+	"\x05notes\x18\x0e \x03(\tR\x05notes\">\n" +
+	"\x1dGetAICapabilityContextRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\"\x81\x01\n" +
+	"\x1eGetAICapabilityContextResponse\x126\n" +
+	"\acontext\x18\x01 \x01(\v2\x1c.core.v1.AICapabilityContextR\acontext\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status2\xd2\x04\n" +
 	"\tAIService\x12T\n" +
 	"\x0fCreateAISession\x12\x1f.core.v1.CreateAISessionRequest\x1a .core.v1.CreateAISessionResponse\x12Q\n" +
 	"\x0eListAISessions\x12\x1e.core.v1.ListAISessionsRequest\x1a\x1f.core.v1.ListAISessionsResponse\x12T\n" +
 	"\x0fRenameAISession\x12\x1f.core.v1.RenameAISessionRequest\x1a .core.v1.RenameAISessionResponse\x12T\n" +
 	"\x0fDeleteAISession\x12\x1f.core.v1.DeleteAISessionRequest\x1a .core.v1.DeleteAISessionResponse\x12Q\n" +
-	"\x0eListAIMessages\x12\x1e.core.v1.ListAIMessagesRequest\x1a\x1f.core.v1.ListAIMessagesResponse\x122\n" +
+	"\x0eListAIMessages\x12\x1e.core.v1.ListAIMessagesRequest\x1a\x1f.core.v1.ListAIMessagesResponse\x12i\n" +
+	"\x16GetAICapabilityContext\x12&.core.v1.GetAICapabilityContextRequest\x1a'.core.v1.GetAICapabilityContextResponse\x122\n" +
 	"\x04Chat\x12\x14.core.v1.ChatRequest\x1a\x12.core.v1.ChatEvent0\x01B8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
 
 var (
@@ -1457,65 +2014,77 @@ func file_core_v1_ai_proto_rawDescGZIP() []byte {
 	return file_core_v1_ai_proto_rawDescData
 }
 
-var file_core_v1_ai_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_core_v1_ai_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_core_v1_ai_proto_goTypes = []any{
-	(*AISession)(nil),               // 0: core.v1.AISession
-	(*AIMessage)(nil),               // 1: core.v1.AIMessage
-	(*CreateAISessionRequest)(nil),  // 2: core.v1.CreateAISessionRequest
-	(*CreateAISessionResponse)(nil), // 3: core.v1.CreateAISessionResponse
-	(*ListAISessionsRequest)(nil),   // 4: core.v1.ListAISessionsRequest
-	(*ListAISessionsResponse)(nil),  // 5: core.v1.ListAISessionsResponse
-	(*RenameAISessionRequest)(nil),  // 6: core.v1.RenameAISessionRequest
-	(*RenameAISessionResponse)(nil), // 7: core.v1.RenameAISessionResponse
-	(*DeleteAISessionRequest)(nil),  // 8: core.v1.DeleteAISessionRequest
-	(*DeleteAISessionResponse)(nil), // 9: core.v1.DeleteAISessionResponse
-	(*ListAIMessagesRequest)(nil),   // 10: core.v1.ListAIMessagesRequest
-	(*ListAIMessagesResponse)(nil),  // 11: core.v1.ListAIMessagesResponse
-	(*ChatRequest)(nil),             // 12: core.v1.ChatRequest
-	(*ChatToolCall)(nil),            // 13: core.v1.ChatToolCall
-	(*ChatError)(nil),               // 14: core.v1.ChatError
-	(*ChatDone)(nil),                // 15: core.v1.ChatDone
-	(*ChatEvent)(nil),               // 16: core.v1.ChatEvent
-	(*Status)(nil),                  // 17: core.v1.Status
-	(*PageRequest)(nil),             // 18: core.v1.PageRequest
-	(*PageResponse)(nil),            // 19: core.v1.PageResponse
+	(*AISession)(nil),                      // 0: core.v1.AISession
+	(*AIMessage)(nil),                      // 1: core.v1.AIMessage
+	(*KnowledgeCitation)(nil),              // 2: core.v1.KnowledgeCitation
+	(*CreateAISessionRequest)(nil),         // 3: core.v1.CreateAISessionRequest
+	(*CreateAISessionResponse)(nil),        // 4: core.v1.CreateAISessionResponse
+	(*ListAISessionsRequest)(nil),          // 5: core.v1.ListAISessionsRequest
+	(*ListAISessionsResponse)(nil),         // 6: core.v1.ListAISessionsResponse
+	(*RenameAISessionRequest)(nil),         // 7: core.v1.RenameAISessionRequest
+	(*RenameAISessionResponse)(nil),        // 8: core.v1.RenameAISessionResponse
+	(*DeleteAISessionRequest)(nil),         // 9: core.v1.DeleteAISessionRequest
+	(*DeleteAISessionResponse)(nil),        // 10: core.v1.DeleteAISessionResponse
+	(*ListAIMessagesRequest)(nil),          // 11: core.v1.ListAIMessagesRequest
+	(*ListAIMessagesResponse)(nil),         // 12: core.v1.ListAIMessagesResponse
+	(*ChatRequest)(nil),                    // 13: core.v1.ChatRequest
+	(*ChatToolCall)(nil),                   // 14: core.v1.ChatToolCall
+	(*ChatError)(nil),                      // 15: core.v1.ChatError
+	(*ChatDone)(nil),                       // 16: core.v1.ChatDone
+	(*ChatEvent)(nil),                      // 17: core.v1.ChatEvent
+	(*AICapability)(nil),                   // 18: core.v1.AICapability
+	(*AICapabilityContext)(nil),            // 19: core.v1.AICapabilityContext
+	(*GetAICapabilityContextRequest)(nil),  // 20: core.v1.GetAICapabilityContextRequest
+	(*GetAICapabilityContextResponse)(nil), // 21: core.v1.GetAICapabilityContextResponse
+	(*Status)(nil),                         // 22: core.v1.Status
+	(*PageRequest)(nil),                    // 23: core.v1.PageRequest
+	(*PageResponse)(nil),                   // 24: core.v1.PageResponse
 }
 var file_core_v1_ai_proto_depIdxs = []int32{
-	0,  // 0: core.v1.CreateAISessionResponse.session:type_name -> core.v1.AISession
-	17, // 1: core.v1.CreateAISessionResponse.status:type_name -> core.v1.Status
-	18, // 2: core.v1.ListAISessionsRequest.page:type_name -> core.v1.PageRequest
-	0,  // 3: core.v1.ListAISessionsResponse.sessions:type_name -> core.v1.AISession
-	19, // 4: core.v1.ListAISessionsResponse.page:type_name -> core.v1.PageResponse
-	17, // 5: core.v1.ListAISessionsResponse.status:type_name -> core.v1.Status
-	0,  // 6: core.v1.RenameAISessionResponse.session:type_name -> core.v1.AISession
-	17, // 7: core.v1.RenameAISessionResponse.status:type_name -> core.v1.Status
-	17, // 8: core.v1.DeleteAISessionResponse.status:type_name -> core.v1.Status
-	18, // 9: core.v1.ListAIMessagesRequest.page:type_name -> core.v1.PageRequest
-	1,  // 10: core.v1.ListAIMessagesResponse.messages:type_name -> core.v1.AIMessage
-	19, // 11: core.v1.ListAIMessagesResponse.page:type_name -> core.v1.PageResponse
-	17, // 12: core.v1.ListAIMessagesResponse.status:type_name -> core.v1.Status
-	13, // 13: core.v1.ChatDone.tool_calls:type_name -> core.v1.ChatToolCall
-	13, // 14: core.v1.ChatEvent.tool_call:type_name -> core.v1.ChatToolCall
-	13, // 15: core.v1.ChatEvent.tool_result:type_name -> core.v1.ChatToolCall
-	14, // 16: core.v1.ChatEvent.error:type_name -> core.v1.ChatError
-	15, // 17: core.v1.ChatEvent.done:type_name -> core.v1.ChatDone
-	2,  // 18: core.v1.AIService.CreateAISession:input_type -> core.v1.CreateAISessionRequest
-	4,  // 19: core.v1.AIService.ListAISessions:input_type -> core.v1.ListAISessionsRequest
-	6,  // 20: core.v1.AIService.RenameAISession:input_type -> core.v1.RenameAISessionRequest
-	8,  // 21: core.v1.AIService.DeleteAISession:input_type -> core.v1.DeleteAISessionRequest
-	10, // 22: core.v1.AIService.ListAIMessages:input_type -> core.v1.ListAIMessagesRequest
-	12, // 23: core.v1.AIService.Chat:input_type -> core.v1.ChatRequest
-	3,  // 24: core.v1.AIService.CreateAISession:output_type -> core.v1.CreateAISessionResponse
-	5,  // 25: core.v1.AIService.ListAISessions:output_type -> core.v1.ListAISessionsResponse
-	7,  // 26: core.v1.AIService.RenameAISession:output_type -> core.v1.RenameAISessionResponse
-	9,  // 27: core.v1.AIService.DeleteAISession:output_type -> core.v1.DeleteAISessionResponse
-	11, // 28: core.v1.AIService.ListAIMessages:output_type -> core.v1.ListAIMessagesResponse
-	16, // 29: core.v1.AIService.Chat:output_type -> core.v1.ChatEvent
-	24, // [24:30] is the sub-list for method output_type
-	18, // [18:24] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	2,  // 0: core.v1.AIMessage.citations:type_name -> core.v1.KnowledgeCitation
+	0,  // 1: core.v1.CreateAISessionResponse.session:type_name -> core.v1.AISession
+	22, // 2: core.v1.CreateAISessionResponse.status:type_name -> core.v1.Status
+	23, // 3: core.v1.ListAISessionsRequest.page:type_name -> core.v1.PageRequest
+	0,  // 4: core.v1.ListAISessionsResponse.sessions:type_name -> core.v1.AISession
+	24, // 5: core.v1.ListAISessionsResponse.page:type_name -> core.v1.PageResponse
+	22, // 6: core.v1.ListAISessionsResponse.status:type_name -> core.v1.Status
+	0,  // 7: core.v1.RenameAISessionResponse.session:type_name -> core.v1.AISession
+	22, // 8: core.v1.RenameAISessionResponse.status:type_name -> core.v1.Status
+	22, // 9: core.v1.DeleteAISessionResponse.status:type_name -> core.v1.Status
+	23, // 10: core.v1.ListAIMessagesRequest.page:type_name -> core.v1.PageRequest
+	1,  // 11: core.v1.ListAIMessagesResponse.messages:type_name -> core.v1.AIMessage
+	24, // 12: core.v1.ListAIMessagesResponse.page:type_name -> core.v1.PageResponse
+	22, // 13: core.v1.ListAIMessagesResponse.status:type_name -> core.v1.Status
+	14, // 14: core.v1.ChatDone.tool_calls:type_name -> core.v1.ChatToolCall
+	2,  // 15: core.v1.ChatDone.citations:type_name -> core.v1.KnowledgeCitation
+	14, // 16: core.v1.ChatEvent.tool_call:type_name -> core.v1.ChatToolCall
+	14, // 17: core.v1.ChatEvent.tool_result:type_name -> core.v1.ChatToolCall
+	15, // 18: core.v1.ChatEvent.error:type_name -> core.v1.ChatError
+	16, // 19: core.v1.ChatEvent.done:type_name -> core.v1.ChatDone
+	18, // 20: core.v1.AICapabilityContext.capabilities:type_name -> core.v1.AICapability
+	19, // 21: core.v1.GetAICapabilityContextResponse.context:type_name -> core.v1.AICapabilityContext
+	22, // 22: core.v1.GetAICapabilityContextResponse.status:type_name -> core.v1.Status
+	3,  // 23: core.v1.AIService.CreateAISession:input_type -> core.v1.CreateAISessionRequest
+	5,  // 24: core.v1.AIService.ListAISessions:input_type -> core.v1.ListAISessionsRequest
+	7,  // 25: core.v1.AIService.RenameAISession:input_type -> core.v1.RenameAISessionRequest
+	9,  // 26: core.v1.AIService.DeleteAISession:input_type -> core.v1.DeleteAISessionRequest
+	11, // 27: core.v1.AIService.ListAIMessages:input_type -> core.v1.ListAIMessagesRequest
+	20, // 28: core.v1.AIService.GetAICapabilityContext:input_type -> core.v1.GetAICapabilityContextRequest
+	13, // 29: core.v1.AIService.Chat:input_type -> core.v1.ChatRequest
+	4,  // 30: core.v1.AIService.CreateAISession:output_type -> core.v1.CreateAISessionResponse
+	6,  // 31: core.v1.AIService.ListAISessions:output_type -> core.v1.ListAISessionsResponse
+	8,  // 32: core.v1.AIService.RenameAISession:output_type -> core.v1.RenameAISessionResponse
+	10, // 33: core.v1.AIService.DeleteAISession:output_type -> core.v1.DeleteAISessionResponse
+	12, // 34: core.v1.AIService.ListAIMessages:output_type -> core.v1.ListAIMessagesResponse
+	21, // 35: core.v1.AIService.GetAICapabilityContext:output_type -> core.v1.GetAICapabilityContextResponse
+	17, // 36: core.v1.AIService.Chat:output_type -> core.v1.ChatEvent
+	30, // [30:37] is the sub-list for method output_type
+	23, // [23:30] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_core_v1_ai_proto_init() }
@@ -1524,7 +2093,7 @@ func file_core_v1_ai_proto_init() {
 		return
 	}
 	file_core_v1_common_proto_init()
-	file_core_v1_ai_proto_msgTypes[16].OneofWrappers = []any{
+	file_core_v1_ai_proto_msgTypes[17].OneofWrappers = []any{
 		(*ChatEvent_Delta)(nil),
 		(*ChatEvent_ThinkingDelta)(nil),
 		(*ChatEvent_ToolCall)(nil),
@@ -1538,7 +2107,7 @@ func file_core_v1_ai_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_core_v1_ai_proto_rawDesc), len(file_core_v1_ai_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

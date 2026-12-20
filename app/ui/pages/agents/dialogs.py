@@ -30,6 +30,11 @@ from typing import Any, Callable
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
+from ....infrastructure.rpc.scope import current_scope
+from ....infrastructure.runtime_context import (
+    bind_runtime,
+    current_runtime,
+)
 from ...components.dialog import ConfirmDialog, ModalDialog
 from ...components.descriptions import Descriptions
 from ...components.forms import FormField
@@ -43,6 +48,7 @@ from ....infrastructure.providers.specs.agents import (
     AGENT_RUN_STATUS_TONE,
 )
 from ....infrastructure.rpc import mapping
+from ...project_context import active_project, current_project_label
 
 
 def _format_note(note: dict[str, Any]) -> str:
@@ -94,32 +100,60 @@ class AgentRunDialog(ModalDialog):
         resume_callable: Callable[..., dict[str, Any]],
         abort_callable: Callable[[str], dict[str, Any]],
         projects: list[str],
+        existing_run: dict[str, Any] | None = None,
     ):
+        preflight = bool(
+            existing_run and existing_run.get("finish_reason") == "preflight_confirmation")
+        title = (f"确认启动 · {agent['name']}" if preflight
+                 else f"继续运行 · {agent['name']}" if existing_run
+                 else f"运行 · {agent['name']}")
         super().__init__(
-            f"运行 · {agent['name']}",
-            subtitle="给一个目标，它自己规划步骤、调用技能、直到完成或需要你确认",
+            title,
+            subtitle=("该智能体包含高危或破坏性技能；确认前不会执行"
+                      if preflight else
+                      "等待确认的运行会从上次停下的位置继续"
+                      if existing_run else
+                      "给一个目标，它自己规划步骤、调用技能、直到完成或需要你确认"),
             width=640, max_height=680, parent=parent, submit_text="开始运行",
         )
         self._agent = agent
         self._run = run_callable
         self._resume = resume_callable
         self._abort = abort_callable
-        self._run_id = ""
+        self._run_id = str((existing_run or {}).get("id", "") or "")
+        self._preflight = preflight
         self._phase = "configure"  # configure / running / waiting / done
         self._thinking_seen = False
+        self._scope_current = None
 
         self._chunk.connect(self._on_chunk)
         self._thinking.connect(self._on_thinking)
         self._note.connect(self._on_note)
         self._finished.connect(self._on_finished)
 
-        self.project_select = Select(projects or ["（还没有可选项目）"])
+        del projects
+        self._project = active_project(parent)
+        self.project_label = current_project_label(parent)
         self.goal_input = QPlainTextEdit()
         self.goal_input.setObjectName("AgentGoalInput")
         self.goal_input.setPlaceholderText(
             "例如：对 example.com 做一轮子域名发现与存活探测，把发现汇总成清单")
         self.goal_input.setFixedHeight(96)
-        self._render_configure()
+        if existing_run:
+            self._render_running()
+            self._phase = "waiting"
+            if preflight:
+                self._append(
+                    "这次运行包含高危或破坏性技能，目前尚未执行。\n"
+                    f"目标：{existing_run.get('goal', '')}\n"
+                    "确认风险后点「确认并启动」；取消则什么都不会跑。\n")
+            else:
+                self._append(
+                    f"这次运行停在「{existing_run.get('status', '等待确认')}」，"
+                    "可继续跑或就地结束。\n")
+            self._render_actions()
+        else:
+            self._render_configure()
 
     # ------------------------------------------------------------------
     # 段 1 · 填目标与项目
@@ -131,9 +165,9 @@ class AgentRunDialog(ModalDialog):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
         lay.addWidget(FormField(
-            "在哪个项目里干活",
-            self.project_select,
-            hint="Agent 要动手建任务，任务必须挂在项目里",
+            "当前项目",
+            self.project_label,
+            hint="Agent 运行产生的任务归属当前窗口打开的项目",
         ))
         lay.addWidget(FormField("这次的目标", self.goal_input))
         _swap_body(self, box)
@@ -151,10 +185,10 @@ class AgentRunDialog(ModalDialog):
         if not goal:
             self.show_error("目标不能为空 —— 告诉它要做什么，它才知道从哪一步开始")
             return
-        project = self.project_select.currentText()
-        if project.startswith("（"):
-            self.show_error("还没有可选项目 —— 先到「安全项目」里建一个")
+        if self._project is None:
+            self.show_error("请先从项目入口打开一个项目")
             return
+        project = self._project.project_name or self._project.project_id
         self._render_running()
         self._start(self._run, self._agent["id"], goal, project)
 
@@ -197,9 +231,11 @@ class AgentRunDialog(ModalDialog):
             abort_btn.clicked.connect(self._on_abort)
             self._actions_row.addWidget(abort_btn)
         elif self._phase == "waiting":
-            stop_btn = SecondaryButton("就地结束", icon="stop")
+            stop_btn = SecondaryButton(
+                "取消启动" if self._preflight else "就地结束", icon="stop")
             stop_btn.clicked.connect(self._on_abort)
-            resume_btn = PrimaryButton("继续跑", icon="play")
+            resume_btn = PrimaryButton(
+                "确认并启动" if self._preflight else "继续跑", icon="play")
             resume_btn.clicked.connect(self._on_resume)
             self._actions_row.addWidget(stop_btn)
             self._actions_row.addWidget(resume_btn)
@@ -207,19 +243,33 @@ class AgentRunDialog(ModalDialog):
     def _start(self, call: Callable[..., dict[str, Any]], *args: Any, **kwargs: Any) -> None:
         meta: dict[str, Any] = {}
         self._meta = meta
+        binding = current_runtime()
+        scope = current_scope()
+        self._scope_current = binding.is_current if binding is not None else None
 
         def work() -> None:
             try:
-                outcome = call(
-                    *args,
-                    on_chunk=self._chunk.emit, on_note=self._note.emit,
-                    on_thinking=self._thinking.emit, meta=meta, **kwargs)
+                if binding is not None:
+                    with bind_runtime(binding, scope):
+                        outcome = call(
+                            *args,
+                            on_chunk=self._chunk.emit, on_note=self._note.emit,
+                            on_thinking=self._thinking.emit, meta=meta, **kwargs)
+                else:
+                    outcome = call(
+                        *args,
+                        on_chunk=self._chunk.emit, on_note=self._note.emit,
+                        on_thinking=self._thinking.emit, meta=meta, **kwargs)
             except Exception as exc:  # noqa: BLE001 —— 后台线程里的一切都如实带回
                 outcome = {"error": {"code": "RUN_FAILED", "message": str(exc)}}
             outcome["_meta"] = meta
             self._finished.emit(outcome)
 
         threading.Thread(target=work, daemon=True, name="agent-run").start()
+
+    def _scope_still_current(self) -> bool:
+        guard = self._scope_current
+        return guard is None or bool(guard())
 
     # ------------------------------------------------------------------
     # 流式渲染
@@ -230,18 +280,24 @@ class AgentRunDialog(ModalDialog):
         self.output.moveCursor(self.output.textCursor().MoveOperation.End)
 
     def _on_thinking(self, delta: str) -> None:
+        if not self._scope_still_current():
+            return
         if not self._thinking_seen:
             self._thinking_seen = True
             self._append("〔思考〕")
         self._append(delta)
 
     def _on_chunk(self, delta: str) -> None:
+        if not self._scope_still_current():
+            return
         if self._thinking_seen:
             self._thinking_seen = False
             self._append("\n\n〔回答〕")
         self._append(delta)
 
     def _on_note(self, note: dict[str, Any]) -> None:
+        if not self._scope_still_current():
+            return
         run_id = note.get("run_id") or ""
         if run_id and not self._run_id:
             self._run_id = run_id
@@ -251,6 +307,8 @@ class AgentRunDialog(ModalDialog):
     # 终态 / 中止 / 续跑
     # ------------------------------------------------------------------
     def _on_finished(self, outcome: dict[str, Any]) -> None:
+        if not self._scope_still_current():
+            return
         self._run_id = self._run_id or (outcome.get("_meta") or {}).get("run_id", "")
         error = outcome.get("error")
         if error:
@@ -311,7 +369,10 @@ class AgentRunDialog(ModalDialog):
         if self._phase == "waiting":
             self._phase = "done"
             self._render_actions()
-            self._append("—— 已就地结束（结论与已发生的步骤见运行轨迹）——\n")
+            if self._preflight:
+                self._append("—— 已取消启动，本次没有执行 ——\n")
+            else:
+                self._append("—— 已就地结束（结论与已发生的步骤见运行轨迹）——\n")
             btn = self.submit_button()
             if btn is not None:
                 btn.setText("关闭")
@@ -326,7 +387,11 @@ class AgentRunDialog(ModalDialog):
             return
         self._render_running()
         self._thinking_seen = False
-        self._append("—— 继续跑（迭代上限已再抬一轮）——\n")
+        if self._preflight:
+            self._preflight = False
+            self._append("—— 已由使用者确认，开始启动 ——\n")
+        else:
+            self._append("—— 继续跑（迭代上限已再抬一轮）——\n")
         self._start(self._resume, self._run_id)
 
     def was_running(self) -> bool:

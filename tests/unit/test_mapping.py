@@ -48,6 +48,16 @@ class TestTaskStatus(unittest.TestCase):
         self.assertEqual(mapping.task_status("cancelled"), "已取消")
 
 
+class TestTaskAuthorizationLabels(unittest.TestCase):
+    def test_short_labels_stay_compact_and_unknown_passes_through(self) -> None:
+        self.assertEqual(mapping.task_authorization_state("unrecorded"), "未记录授权依据")
+        self.assertEqual(mapping.task_authorization_short("unrecorded"), "未记录")
+        self.assertEqual(mapping.task_authorization_short(""), "未记录")
+        self.assertEqual(mapping.task_authorization_short("approved"), "已批准")
+        self.assertEqual(mapping.task_authorization_short("revoked"), "已撤销")
+        self.assertEqual(mapping.task_authorization_short("future_state"), "future_state")
+
+
 class TestSourceAndType(unittest.TestCase):
     def test_source_eight_values(self) -> None:
         # 2026-10-17 所有者裁定：`mcp` 升为独立来源（原 7 值）。
@@ -59,6 +69,14 @@ class TestSourceAndType(unittest.TestCase):
     def test_type_unknown_passes_through(self) -> None:
         self.assertEqual(mapping.task_type("port_scan"), "端口扫描")
         self.assertEqual(mapping.task_type("brand_new_kind"), "brand_new_kind")
+
+    def test_attempt_trigger_kind_labels(self) -> None:
+        self.assertEqual(mapping.task_trigger_kind("initial"), "首次提交")
+        self.assertEqual(mapping.task_trigger_kind("manual_retry"), "人工重试")
+        self.assertEqual(mapping.task_trigger_kind("auto_retry"), "自动重试")
+        self.assertEqual(mapping.task_trigger_kind("re_execute"), "重新执行")
+        self.assertEqual(mapping.task_trigger_kind(""), "历史尝试")
+        self.assertEqual(mapping.task_trigger_kind("future_kind"), "future_kind")
 
 
 class TestTime(unittest.TestCase):

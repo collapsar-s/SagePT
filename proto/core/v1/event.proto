@@ -1,14 +1,13 @@
 // ============================================================================
-// core/v1/event.proto · 全局事件订阅
+// core/v1/event.proto · 项目事件订阅
 //
 // 来源：设计方案 V6.2 §8.1 的 EventService 方法表：
 //   SubscribeEvents（stream）（全局事件订阅，一次订阅后所有状态变化由此推送）
 //   GetRecentEvents（补拉断线期间漏掉的事件）
 // 语义来源：§5.12.2 统一事件模型 + 事件合并规则。
 //
-// 为什么要有全局订阅入口（§8.1 的接口归属缺口说明）：
-//   原有的 WatchTasks / WatchWorkflowRun 只覆盖两类事件，覆盖不了审计降级、
-//   代理异常、AI 降级。故新增全局订阅入口，并保留 GetRecentEvents 用于断线补拉。
+// 订阅与补拉都必须携带当前项目作用域，事件按项目分区发布与过滤；
+// 不再存在“不传项目 = 订阅全部项目事件”的合法形态。
 // ============================================================================
 syntax = "proto3";
 
@@ -34,8 +33,7 @@ message Event {
 }
 
 message SubscribeEventsRequest {
-  repeated string types      = 1;  // 空 = 全部
-  string          project_id = 2;  // 空 = 全部项目
+  repeated string types = 1;  // 空 = 当前项目内全部类型
 }
 
 message GetRecentEventsRequest {

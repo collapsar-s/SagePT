@@ -13,6 +13,9 @@ const (
 	StatusPending = "pending"
 	StatusQueued  = "queued"
 	StatusRunning = "running"
+	// StatusFinalizing：工具已经停止发起工作，但执行结果、证据或终态尚未完成
+	// 可靠提交。它只用于避免把"执行已结束、落库待确认"显示成仍在运行。
+	StatusFinalizing = "finalizing"
 	// StatusPaused 是**历史状态**（★ 2026-10-25「任务调度与控制批」撤掉暂停入口）：
 	// 旧版「暂停」是幽灵动作（状态翻过去、没有执行机制），已整体撤除。
 	// 常量保留只为两件事：启动清扫把历史 paused 行收成 interrupted（InterruptStaleTasks）、
@@ -26,7 +29,7 @@ const (
 
 // AllStatuses 是全部合法状态，用于校验入参。
 var AllStatuses = []string{
-	StatusPending, StatusQueued, StatusRunning, StatusPaused,
+	StatusPending, StatusQueued, StatusRunning, StatusFinalizing, StatusPaused,
 	StatusSucceeded, StatusFailed, StatusCancelled, StatusInterrupted,
 }
 

@@ -99,6 +99,10 @@ const (
 	// 明文列举的三条（task_failed / audit_degraded / mcp_call_rejected），
 	// 加一条就是改设计。已登记待所有者裁定（`待办与未接入.md` §二.27）。
 	WorkflowFailed = "workflow_failed"
+	// WorkflowChanged 工作流的元数据或定义发生变化。
+	// AI 生成并保存草稿后发它，让当前打开的工作流列表立即重取；
+	// 运行进度仍由上面四条专门事件驱动，两者不混用。
+	WorkflowChanged = "workflow_changed"
 )
 
 // 对外 MCP。
@@ -121,6 +125,7 @@ func Vocabulary() []string {
 		PocInstalled, PocDeleted,
 		AuditDegraded, AIUnavailable, AIRestored,
 		WorkflowStarted, WorkflowNodeSettled, WorkflowFinished, WorkflowFailed,
+		WorkflowChanged,
 		MCPCallRejected,
 	}
 }

@@ -1,0 +1,203 @@
+// ============================================================================
+// core/v1/execution_plan.proto · 执行计划版本与步骤声明
+//
+// 注意：本文件是 V8 §6.7 的“已批准执行计划”，与 plan.proto 中的
+// ScheduledPlan（定时计划任务）是两个不同领域，不共用表、状态机或 RPC。
+//
+// 计划审批是高层版本审批：批准计划版本只让该版本生效，不创建任务、不启动
+// 执行，也不能替代绑定到具体 Attempt 的单步执行审批（approval_requests）。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+message ExecutionPlan {
+  string id               = 1;
+  string plan_key         = 2;  // 同一逻辑计划的稳定编号，跨版本不变
+  string project_id       = 3;
+  int32  version          = 4;
+  string status           = 5;  // draft/pending_approval/approved/rejected/
+                                // superseded/revoked/expired（含到期折算）
+  string title            = 6;
+  string goal             = 7;
+  string description      = 8;
+  string baseline_id      = 9;
+  int32  baseline_version = 10;
+  string content_hash     = 11;
+  string budget_json      = 12;
+  string created_by       = 13;
+  string created_at       = 14;
+  string submitted_by     = 15;
+  string submitted_at     = 16;
+  string decided_by       = 17;
+  string decided_at       = 18;
+  string decision_reason  = 19;
+  string expires_at       = 20;
+  string superseded_by    = 21;
+  string revoked_by       = 22;
+  string revoked_at       = 23;
+  string revoke_reason    = 24;
+  int32  step_count       = 25;
+  bool   baseline_current = 26; // 绑定基线仍为项目当前有效基线
+  bool   effective_valid  = 27; // approved + 未过期 + 当前版本 + 基线一致
+  string invalid_reason   = 28;
+}
+
+message ExecutionPlanStep {
+  string id                  = 1;
+  string plan_id             = 2;
+  string step_key            = 3;
+  int32  step_no             = 4;
+  string title               = 5;
+  string action              = 6;  // 执行动作类别（任务类型口径）
+  string tool_id             = 7;
+  string target              = 8;
+  repeated int32 ports       = 9;
+  string params_json         = 10; // 规范化执行参数（不得含密钥/凭据）
+  string spec_hash           = 11;
+  string risk_level          = 12;
+  string expected_outputs    = 13; // JSON 数组字符串
+  string depends_on          = 14; // JSON 数组字符串（step_key 列表）
+  string stop_condition      = 15;
+  string content_hash        = 16;
+  string created_at          = 17;
+}
+
+message ExecutionPlanStepInput {
+  string step_key            = 1;
+  int32  step_no             = 2;
+  string title               = 3;
+  string action              = 4;
+  string tool_id             = 5;
+  string target              = 6;
+  repeated int32 ports       = 7;
+  string params_json         = 8;
+  string risk_level          = 9;
+  string expected_outputs    = 10;
+  string depends_on          = 11;
+  string stop_condition      = 12;
+}
+
+message ExecutionPlanReview {
+  string id         = 1;
+  string plan_id    = 2;
+  string action     = 3; // submitted/approved/rejected/revoked/expired/superseded
+  string actor      = 4;
+  string reason     = 5;
+  string created_at = 6;
+}
+
+message CreateExecutionPlanRequest {
+  string plan_key    = 2; // 空 = 新建逻辑计划；非空 = 追加该计划的新版本
+  string title       = 3;
+  string goal        = 4;
+  string description = 5;
+  string baseline_id = 6; // 空 = 绑定当前有效基线；非空必须等于当前有效基线
+  string budget_json = 7;
+  string expires_at  = 8;
+  repeated ExecutionPlanStepInput steps = 9;
+}
+
+message CreateExecutionPlanResponse {
+  ExecutionPlan       plan   = 1;
+  repeated ExecutionPlanStep steps = 2;
+  Status              status = 3;
+}
+
+message GetExecutionPlanRequest {
+  string id = 1;
+}
+
+message GetExecutionPlanResponse {
+  ExecutionPlan       plan    = 1;
+  repeated ExecutionPlanStep steps = 2;
+  repeated ExecutionPlanReview reviews = 3;
+  Status              status  = 4;
+}
+
+message ListExecutionPlansRequest {
+  string plan_key   = 2;
+  string status     = 3;
+  string keyword    = 4;
+}
+
+message ListExecutionPlansResponse {
+  repeated ExecutionPlan plans = 1;
+  Status status = 2;
+}
+
+message ListExecutionPlanStepsRequest {
+  string plan_id = 1;
+}
+
+message ListExecutionPlanStepsResponse {
+  repeated ExecutionPlanStep steps = 1;
+  Status status = 2;
+}
+
+message SubmitExecutionPlanRequest {
+  string id = 1;
+}
+
+message SubmitExecutionPlanResponse {
+  ExecutionPlan plan = 1;
+  Status status = 2;
+}
+
+message ApproveExecutionPlanRequest {
+  string id     = 1;
+  string reason = 2;
+}
+
+message ApproveExecutionPlanResponse {
+  ExecutionPlan plan = 1;
+  Status status = 2;
+  int32 superseded_versions = 3;
+  int32 stopped_tasks = 4;
+}
+
+message RejectExecutionPlanRequest {
+  string id     = 1;
+  string reason = 2;
+}
+
+message RejectExecutionPlanResponse {
+  ExecutionPlan plan = 1;
+  Status status = 2;
+}
+
+message RevokeExecutionPlanRequest {
+  string id     = 1;
+  string reason = 2;
+}
+
+message RevokeExecutionPlanResponse {
+  ExecutionPlan plan = 1;
+  Status status = 2;
+  int32 stopped_tasks = 3;
+}
+
+message ListExecutionPlanReviewsRequest {
+  string plan_id = 1;
+}
+
+message ListExecutionPlanReviewsResponse {
+  repeated ExecutionPlanReview reviews = 1;
+  Status status = 2;
+}
+
+service ExecutionPlanService {
+  rpc CreateExecutionPlan (CreateExecutionPlanRequest) returns (CreateExecutionPlanResponse);
+  rpc GetExecutionPlan (GetExecutionPlanRequest) returns (GetExecutionPlanResponse);
+  rpc ListExecutionPlans (ListExecutionPlansRequest) returns (ListExecutionPlansResponse);
+  rpc ListExecutionPlanSteps (ListExecutionPlanStepsRequest) returns (ListExecutionPlanStepsResponse);
+  rpc SubmitExecutionPlan (SubmitExecutionPlanRequest) returns (SubmitExecutionPlanResponse);
+  rpc ApproveExecutionPlan (ApproveExecutionPlanRequest) returns (ApproveExecutionPlanResponse);
+  rpc RejectExecutionPlan (RejectExecutionPlanRequest) returns (RejectExecutionPlanResponse);
+  rpc RevokeExecutionPlan (RevokeExecutionPlanRequest) returns (RevokeExecutionPlanResponse);
+  rpc ListExecutionPlanReviews (ListExecutionPlanReviewsRequest) returns (ListExecutionPlanReviewsResponse);
+}

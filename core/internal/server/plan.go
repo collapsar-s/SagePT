@@ -127,7 +127,11 @@ func (s *planServer) UpsertPlan(ctx context.Context, req *pb.UpsertPlanRequest) 
 	}
 	// 新建时编号由核心生成（不在请求里）—— 回读按真实编号。
 	createdID := id
-	proj, gerr := s.deps.Store.GetProject(ctx, req.GetProjectId())
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.UpsertPlanResponse{Status: ToPB(pserr)}, nil
+	}
+	proj, gerr := s.deps.Store.GetProject(ctx, projectID)
 	if gerr != nil {
 		return &pb.UpsertPlanResponse{Status: ToPB(gerr)}, nil
 	}
@@ -157,7 +161,7 @@ func (s *planServer) UpsertPlan(ctx context.Context, req *pb.UpsertPlanRequest) 
 	ports := toInts(req.GetPorts())
 
 	if creating {
-		p := storage.NewPlan(name, req.GetProjectId(), req.GetTool(), req.GetTarget(),
+		p := storage.NewPlan(name, projectID, req.GetTool(), req.GetTarget(),
 			ports, req.GetScheduleKind(), req.GetScheduleValue())
 		nr, nerr := nextRunAfter(p.ScheduleKind, p.ScheduleValue, time.Now())
 		if nerr != nil {
@@ -199,7 +203,7 @@ func (s *planServer) UpsertPlan(ctx context.Context, req *pb.UpsertPlanRequest) 
 		}
 		p := old // 运行记账（last_* / run_count / created_at）原样保留
 		p.Name = name
-		p.ProjectID = req.GetProjectId()
+		p.ProjectID = projectID
 		p.Tool = req.GetTool()
 		p.Target = req.GetTarget()
 		p.Ports = ports

@@ -49,6 +49,11 @@ class TaskServiceStub:
                 request_serializer=core_dot_v1_dot_task__pb2.ListTasksRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_task__pb2.ListTasksResponse.FromString,
                 _registered_method=True)
+        self.ListTaskAttempts = channel.unary_unary(
+                '/core.v1.TaskService/ListTaskAttempts',
+                request_serializer=core_dot_v1_dot_task__pb2.ListTaskAttemptsRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.ListTaskAttemptsResponse.FromString,
+                _registered_method=True)
         self.WatchTasks = channel.unary_stream(
                 '/core.v1.TaskService/WatchTasks',
                 request_serializer=core_dot_v1_dot_task__pb2.WatchTasksRequest.SerializeToString,
@@ -79,6 +84,16 @@ class TaskServiceStub:
                 request_serializer=core_dot_v1_dot_task__pb2.GetTaskLogsRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_task__pb2.GetTaskLogsResponse.FromString,
                 _registered_method=True)
+        self.ListTaskTransitions = channel.unary_unary(
+                '/core.v1.TaskService/ListTaskTransitions',
+                request_serializer=core_dot_v1_dot_task__pb2.ListTaskTransitionsRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.ListTaskTransitionsResponse.FromString,
+                _registered_method=True)
+        self.ListTaskResults = channel.unary_unary(
+                '/core.v1.TaskService/ListTaskResults',
+                request_serializer=core_dot_v1_dot_task__pb2.ListTaskResultsRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.ListTaskResultsResponse.FromString,
+                _registered_method=True)
         self.ListScanResults = channel.unary_unary(
                 '/core.v1.TaskService/ListScanResults',
                 request_serializer=core_dot_v1_dot_task__pb2.ListScanResultsRequest.SerializeToString,
@@ -93,6 +108,36 @@ class TaskServiceStub:
                 '/core.v1.TaskService/ReviewFinding',
                 request_serializer=core_dot_v1_dot_task__pb2.ReviewFindingRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_task__pb2.ReviewFindingResponse.FromString,
+                _registered_method=True)
+        self.GetAuthorizationBaseline = channel.unary_unary(
+                '/core.v1.TaskService/GetAuthorizationBaseline',
+                request_serializer=core_dot_v1_dot_task__pb2.GetAuthorizationBaselineRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.GetAuthorizationBaselineResponse.FromString,
+                _registered_method=True)
+        self.CreateAuthorizationBaseline = channel.unary_unary(
+                '/core.v1.TaskService/CreateAuthorizationBaseline',
+                request_serializer=core_dot_v1_dot_task__pb2.CreateAuthorizationBaselineRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.CreateAuthorizationBaselineResponse.FromString,
+                _registered_method=True)
+        self.RevokeAuthorizationBaseline = channel.unary_unary(
+                '/core.v1.TaskService/RevokeAuthorizationBaseline',
+                request_serializer=core_dot_v1_dot_task__pb2.RevokeAuthorizationBaselineRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.RevokeAuthorizationBaselineResponse.FromString,
+                _registered_method=True)
+        self.GetTaskAuthorization = channel.unary_unary(
+                '/core.v1.TaskService/GetTaskAuthorization',
+                request_serializer=core_dot_v1_dot_task__pb2.GetTaskAuthorizationRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.GetTaskAuthorizationResponse.FromString,
+                _registered_method=True)
+        self.ListApprovalRequests = channel.unary_unary(
+                '/core.v1.TaskService/ListApprovalRequests',
+                request_serializer=core_dot_v1_dot_task__pb2.ListApprovalRequestsRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.ListApprovalRequestsResponse.FromString,
+                _registered_method=True)
+        self.DecideApproval = channel.unary_unary(
+                '/core.v1.TaskService/DecideApproval',
+                request_serializer=core_dot_v1_dot_task__pb2.DecideApprovalRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_task__pb2.DecideApprovalResponse.FromString,
                 _registered_method=True)
 
 
@@ -112,6 +157,12 @@ class TaskServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ListTasks(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListTaskAttempts(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -153,6 +204,18 @@ class TaskServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListTaskTransitions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListTaskResults(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListScanResults(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -166,6 +229,42 @@ class TaskServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ReviewFinding(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetAuthorizationBaseline(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateAuthorizationBaseline(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RevokeAuthorizationBaseline(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetTaskAuthorization(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListApprovalRequests(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DecideApproval(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -188,6 +287,11 @@ def add_TaskServiceServicer_to_server(servicer, server):
                     servicer.ListTasks,
                     request_deserializer=core_dot_v1_dot_task__pb2.ListTasksRequest.FromString,
                     response_serializer=core_dot_v1_dot_task__pb2.ListTasksResponse.SerializeToString,
+            ),
+            'ListTaskAttempts': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTaskAttempts,
+                    request_deserializer=core_dot_v1_dot_task__pb2.ListTaskAttemptsRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.ListTaskAttemptsResponse.SerializeToString,
             ),
             'WatchTasks': grpc.unary_stream_rpc_method_handler(
                     servicer.WatchTasks,
@@ -219,6 +323,16 @@ def add_TaskServiceServicer_to_server(servicer, server):
                     request_deserializer=core_dot_v1_dot_task__pb2.GetTaskLogsRequest.FromString,
                     response_serializer=core_dot_v1_dot_task__pb2.GetTaskLogsResponse.SerializeToString,
             ),
+            'ListTaskTransitions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTaskTransitions,
+                    request_deserializer=core_dot_v1_dot_task__pb2.ListTaskTransitionsRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.ListTaskTransitionsResponse.SerializeToString,
+            ),
+            'ListTaskResults': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTaskResults,
+                    request_deserializer=core_dot_v1_dot_task__pb2.ListTaskResultsRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.ListTaskResultsResponse.SerializeToString,
+            ),
             'ListScanResults': grpc.unary_unary_rpc_method_handler(
                     servicer.ListScanResults,
                     request_deserializer=core_dot_v1_dot_task__pb2.ListScanResultsRequest.FromString,
@@ -233,6 +347,36 @@ def add_TaskServiceServicer_to_server(servicer, server):
                     servicer.ReviewFinding,
                     request_deserializer=core_dot_v1_dot_task__pb2.ReviewFindingRequest.FromString,
                     response_serializer=core_dot_v1_dot_task__pb2.ReviewFindingResponse.SerializeToString,
+            ),
+            'GetAuthorizationBaseline': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetAuthorizationBaseline,
+                    request_deserializer=core_dot_v1_dot_task__pb2.GetAuthorizationBaselineRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.GetAuthorizationBaselineResponse.SerializeToString,
+            ),
+            'CreateAuthorizationBaseline': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateAuthorizationBaseline,
+                    request_deserializer=core_dot_v1_dot_task__pb2.CreateAuthorizationBaselineRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.CreateAuthorizationBaselineResponse.SerializeToString,
+            ),
+            'RevokeAuthorizationBaseline': grpc.unary_unary_rpc_method_handler(
+                    servicer.RevokeAuthorizationBaseline,
+                    request_deserializer=core_dot_v1_dot_task__pb2.RevokeAuthorizationBaselineRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.RevokeAuthorizationBaselineResponse.SerializeToString,
+            ),
+            'GetTaskAuthorization': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTaskAuthorization,
+                    request_deserializer=core_dot_v1_dot_task__pb2.GetTaskAuthorizationRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.GetTaskAuthorizationResponse.SerializeToString,
+            ),
+            'ListApprovalRequests': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListApprovalRequests,
+                    request_deserializer=core_dot_v1_dot_task__pb2.ListApprovalRequestsRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.ListApprovalRequestsResponse.SerializeToString,
+            ),
+            'DecideApproval': grpc.unary_unary_rpc_method_handler(
+                    servicer.DecideApproval,
+                    request_deserializer=core_dot_v1_dot_task__pb2.DecideApprovalRequest.FromString,
+                    response_serializer=core_dot_v1_dot_task__pb2.DecideApprovalResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -316,6 +460,33 @@ class TaskService:
             '/core.v1.TaskService/ListTasks',
             core_dot_v1_dot_task__pb2.ListTasksRequest.SerializeToString,
             core_dot_v1_dot_task__pb2.ListTasksResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTaskAttempts(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/ListTaskAttempts',
+            core_dot_v1_dot_task__pb2.ListTaskAttemptsRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.ListTaskAttemptsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -489,6 +660,60 @@ class TaskService:
             _registered_method=True)
 
     @staticmethod
+    def ListTaskTransitions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/ListTaskTransitions',
+            core_dot_v1_dot_task__pb2.ListTaskTransitionsRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.ListTaskTransitionsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTaskResults(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/ListTaskResults',
+            core_dot_v1_dot_task__pb2.ListTaskResultsRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.ListTaskResultsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def ListScanResults(request,
             target,
             options=(),
@@ -559,6 +784,168 @@ class TaskService:
             '/core.v1.TaskService/ReviewFinding',
             core_dot_v1_dot_task__pb2.ReviewFindingRequest.SerializeToString,
             core_dot_v1_dot_task__pb2.ReviewFindingResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetAuthorizationBaseline(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/GetAuthorizationBaseline',
+            core_dot_v1_dot_task__pb2.GetAuthorizationBaselineRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.GetAuthorizationBaselineResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateAuthorizationBaseline(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/CreateAuthorizationBaseline',
+            core_dot_v1_dot_task__pb2.CreateAuthorizationBaselineRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.CreateAuthorizationBaselineResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RevokeAuthorizationBaseline(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/RevokeAuthorizationBaseline',
+            core_dot_v1_dot_task__pb2.RevokeAuthorizationBaselineRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.RevokeAuthorizationBaselineResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTaskAuthorization(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/GetTaskAuthorization',
+            core_dot_v1_dot_task__pb2.GetTaskAuthorizationRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.GetTaskAuthorizationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListApprovalRequests(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/ListApprovalRequests',
+            core_dot_v1_dot_task__pb2.ListApprovalRequestsRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.ListApprovalRequestsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DecideApproval(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.TaskService/DecideApproval',
+            core_dot_v1_dot_task__pb2.DecideApprovalRequest.SerializeToString,
+            core_dot_v1_dot_task__pb2.DecideApprovalResponse.FromString,
             options,
             channel_credentials,
             insecure,

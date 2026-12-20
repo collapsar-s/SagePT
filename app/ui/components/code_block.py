@@ -32,7 +32,11 @@ from ..widgets.button import GhostButton
 
 
 class CodeBlock(QFrame):
-    """带标题栏与复制按钮的等宽文本块。"""
+    """带标题栏与复制按钮的等宽文本块。
+
+    `variant="chat"` 是 AI 回复里的深色代码围栏样式；默认值保持各详情页
+    现有的浅色代码块不变。
+    """
 
     def __init__(
         self,
@@ -41,10 +45,12 @@ class CodeBlock(QFrame):
         title: str | None = None,
         height: int | None = 180,
         wrap: bool = False,
+        variant: str = "default",
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.setObjectName("CodeBlock")
+        self.setProperty("variant", variant)
         # 垂直方向 Maximum：父布局**不会把这一整块拉高**。
         # 否则父容器一旦多出空间，内层固定高度的正文会被布局垂直居中，
         # 上下各留一片纯空白（这就是"7 行日志悬在一片空白正中"的成因）。
@@ -69,6 +75,8 @@ class CodeBlock(QFrame):
 
             copy_btn = GhostButton("复制", icon="copy")
             copy_btn.setProperty("size", "sm")
+            if variant == "chat":
+                copy_btn.set_icon("copy", tokens.PALETTE["code_panel_muted"])
             copy_btn.clicked.connect(lambda: self._copy())
             head_lay.addWidget(copy_btn, 0, Qt.AlignmentFlag.AlignVCenter)
             lay.addWidget(head)

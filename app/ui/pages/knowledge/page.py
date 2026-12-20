@@ -25,12 +25,13 @@ from ....infrastructure.rpc.client import CoreUnavailable
 from ....infrastructure.rpc import mapping
 from ..base import BasePage
 from . import dialogs
+from .domain_views import PlatformSelectionView
 from .manage_view import KnowledgeManageView
 from .quickref_view import QuickrefView
 from .search_view import KnowledgeSearchView
 from .settings_view import KnowledgeSettingsView
 
-TAB_TITLES = ["知识检索", "知识管理", "Payload 速查", "知识库设置"]
+TAB_TITLES = ["知识检索", "知识管理", "平台共享选择", "Payload 速查", "知识库设置"]
 
 #: 「Payload 速查」页签下标（I-9 深链与刷新判断共用，别散落数字）。
 _TAB_QUICKREF = TAB_TITLES.index("Payload 速查")
@@ -83,16 +84,19 @@ class KnowledgePage(BasePage):
 
         self.search_view = KnowledgeSearchView(window)
         self.manage_view = KnowledgeManageView(window)
+        self.selection_view = PlatformSelectionView(window)
         self.quickref_view = QuickrefView(window)
         self.settings_view = KnowledgeSettingsView(window)
-        for view in (self.search_view, self.manage_view, self.quickref_view,
-                     self.settings_view):
+        for view in (self.search_view, self.manage_view, self.selection_view,
+                     self.quickref_view, self.settings_view):
             self.stack.addWidget(view)
 
         # 台账的删除 / 详情由**页面层**编排：确认弹窗、命令调用、刷新
         # 都在页面层收口（视图只发信号 —— 与技能中心同一套纪律）。
         self.manage_view.deleteRequested.connect(self._on_delete)
         self.manage_view.detailRequested.connect(self._on_detail)
+        self.manage_view.copyPlatformRequested.connect(self._on_copy_platform)
+        self.manage_view.publishProjectRequested.connect(self._on_publish_project)
         self.search_view.viewDocRequested.connect(self._on_detail)
         # I-9 深链：检索命中跳回速查台原条目（页内 set_tab + 定位，不新建机制）。
         self.search_view.quickrefRequested.connect(self._on_jump_quickref)
@@ -219,6 +223,40 @@ class KnowledgePage(BasePage):
                    f"（连带 {result.get('chunk_count', 0)} 个切片）")
         self._refresh_all()
 
+    def _on_copy_platform(self, logical_id: str, version_no: int) -> None:
+        if not logical_id or not version_no:
+            return
+        if not self._require_backend("复制平台知识"):
+            return
+        try:
+            result = services.knowledge.copy_platform(logical_id, version_no)
+        except CoreUnavailable as exc:
+            self.toast(f"复制平台知识失败：{exc}")
+            return
+        doc = result.get("doc", {})
+        self.toast(f"已复制为当前项目独立文档「{doc.get('title', '')}」；不影响平台或其他项目")
+        self._refresh_all()
+
+    def _on_publish_project(self, doc_id: str) -> None:
+        if not doc_id:
+            return
+        if not self._require_backend("发布到平台"):
+            return
+        try:
+            preview = services.knowledge.publish_project(doc_id, preview=True)
+        except CoreUnavailable as exc:
+            self.toast(f"生成脱敏预览失败：{exc}")
+            return
+        if not dialogs.confirm_publish_to_platform(self.window_ref, preview):
+            return
+        try:
+            result = services.knowledge.publish_project(doc_id, preview=False)
+        except CoreUnavailable as exc:
+            self.toast(f"发布到平台失败：{exc}")
+            return
+        self.toast(f"已发布为独立平台版本 {result.get('logical_id', '')} v{result.get('version_no', 0)}")
+        self._refresh_all()
+
     def _on_detail(self, doc_id: str) -> None:
         """检索结果「查看原文」/ 台账「详情」→ 溯源详情（两个入口一个出口）。"""
         if not doc_id:
@@ -284,6 +322,7 @@ class KnowledgePage(BasePage):
     def _refresh_all(self) -> None:
         """三个视图都刷一遍 —— 上传/删除/导入之后，能看到的必须跟着变。"""
         self.manage_view.doc_table.refresh()
+        self.selection_view.refresh()
         self.search_view._run_search()
         if self.tabs.current_index() == _TAB_QUICKREF:
             self.quickref_view.refresh()

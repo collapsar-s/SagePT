@@ -167,6 +167,7 @@ func execLoopNode(
 		}
 		out, err := e.runner.RunTool(ctx, ToolRequest{
 			RunID: st.RunID, NodeID: n.ID, Tool: tool, Target: target, Ports: ports,
+			IterationIndex: i,
 		})
 		if err != nil {
 			werr := AsError(err)

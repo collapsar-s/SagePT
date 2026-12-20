@@ -17,6 +17,7 @@ import (
 func TestAgentAndRunsPersistence(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
+	project := mustProject(t, s, "智能体项目")
 
 	// withTx 把"要事务的 Tx 方法"包成一行调用（照 skills_test.go 的写法）。
 	withTx := func(fn func(tx *sql.Tx) (int64, error)) (int64, error) {
@@ -29,7 +30,7 @@ func TestAgentAndRunsPersistence(t *testing.T) {
 		return m, e
 	}
 
-	ag := NewAgent("资产侦察", "目标：发现资产")
+	ag := NewAgentForProject(project.ID, "资产侦察", "目标：发现资产")
 	if err := s.CreateAgent(ctx, ag); err != nil {
 		t.Fatalf("建智能体失败: %v", err)
 	}
@@ -57,7 +58,7 @@ func TestAgentAndRunsPersistence(t *testing.T) {
 	}
 
 	// 名字唯一约束：重名报 ALREADY_EXISTS（不是静默成功）。
-	dup := NewAgent("资产侦察", "目标")
+	dup := NewAgentForProject(project.ID, "资产侦察", "目标")
 	if status.As(s.CreateAgent(ctx, dup)).Code != status.CodeAlreadyExists {
 		t.Fatalf("重名应 ALREADY_EXISTS")
 	}
@@ -68,7 +69,7 @@ func TestAgentAndRunsPersistence(t *testing.T) {
 		t.Fatalf("缺项目的运行应写不进去")
 	}
 
-	run := NewAgentRun(ag.ID, "扫一遍", "proj-1", 10, 20)
+	run := NewAgentRun(ag.ID, "扫一遍", project.ID, 10, 20)
 	if err := s.CreateRun(ctx, run); err != nil {
 		t.Fatalf("建运行失败: %v", err)
 	}
@@ -117,7 +118,7 @@ func TestAgentAndRunsPersistence(t *testing.T) {
 	}
 
 	// 触顶 → 等待确认（FinishRunTx 允许从 running 进 waiting）→ 续跑抬上限。
-	run2 := NewAgentRun(ag.ID, "目标二", "proj-1", 10, 20)
+	run2 := NewAgentRun(ag.ID, "目标二", project.ID, 10, 20)
 	if err := s.CreateRun(ctx, run2); err != nil {
 		t.Fatalf("建运行二失败: %v", err)
 	}
@@ -135,8 +136,9 @@ func TestAgentAndRunsPersistence(t *testing.T) {
 		t.Fatalf("等待确认的续跑应恰好 1 行: n=%d err=%v", n, err)
 	}
 	resumed, _ := s.GetRun(ctx, run2.ID)
-	if resumed.Status != agent.RunRunning || resumed.MaxIterations != 20 || resumed.MaxToolCalls != 40 {
-		t.Fatalf("续跑后应 running 且两级上限都抬升（迭代 20 / 工具 40）: %+v", resumed)
+	if resumed.Status != agent.RunRunning || resumed.MaxIterations != 20 ||
+		resumed.MaxToolCalls != 40 || resumed.FinishReason != "" {
+		t.Fatalf("续跑后应 running、清掉旧结论且两级上限都抬升（迭代 20 / 工具 40）: %+v", resumed)
 	}
 
 	// untrusted 跨轮判据（L3 的另一半）。
@@ -170,9 +172,10 @@ func presetLikeSchema() string {
 func TestAgentLimitValidationRejectsZero(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
+	project := mustProject(t, s, "校验项目")
 
 	base := func(name string) AgentRow {
-		ag := NewAgent(name, "目标：验证刹车校验")
+		ag := NewAgentForProject(project.ID, name, "目标：验证刹车校验")
 		return ag
 	}
 
@@ -228,6 +231,7 @@ func TestAgentLimitValidationRejectsZero(t *testing.T) {
 func TestDeleteAgentClearsBindingsKeepsRunsAndCountsOpen(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
+	project := mustProject(t, s, "删除项目")
 	withTx := func(fn func(tx *sql.Tx) (int64, error)) (int64, error) {
 		var m int64
 		e := s.WithWriteTx(ctx, func(tx *sql.Tx) error {
@@ -242,18 +246,18 @@ func TestDeleteAgentClearsBindingsKeepsRunsAndCountsOpen(t *testing.T) {
 	if err := s.CreateSkill(ctx, sk); err != nil {
 		t.Fatalf("建技能失败: %v", err)
 	}
-	ag := NewAgent("待删的智能体", "目标：验证删除")
+	ag := NewAgentForProject(project.ID, "待删的智能体", "目标：验证删除")
 	ag.SkillIDs = []string{sk.ID}
 	if err := s.CreateAgent(ctx, ag); err != nil {
 		t.Fatalf("建智能体失败: %v", err)
 	}
 
 	// 两条运行：一条还在跑（running），一条已经跑完（succeeded）。
-	running := NewAgentRun(ag.ID, "还没跑完", "proj-1", 10, 20)
+	running := NewAgentRun(ag.ID, "还没跑完", project.ID, 10, 20)
 	if err := s.CreateRun(ctx, running); err != nil {
 		t.Fatalf("建运行失败: %v", err)
 	}
-	done := NewAgentRun(ag.ID, "已经跑完", "proj-1", 10, 20)
+	done := NewAgentRun(ag.ID, "已经跑完", project.ID, 10, 20)
 	if err := s.CreateRun(ctx, done); err != nil {
 		t.Fatalf("建运行失败: %v", err)
 	}

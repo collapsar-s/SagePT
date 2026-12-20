@@ -25,18 +25,26 @@ from __future__ import annotations
 
 import re
 import threading
+import json
 from typing import Any
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from ....infrastructure.rpc.scope import current_scope
+from ....infrastructure.runtime_context import (
+    bind_runtime,
+    current_runtime,
+)
 from ...components.dialog import ConfirmDialog, ModalDialog
 from ...components.forms import FormField, FormRow, FormSection
 from ...components.page import v_divider
@@ -47,6 +55,7 @@ from ...widgets.button import PrimaryButton
 from ...widgets.inputs import Select, TextInput
 from ....infrastructure.providers.specs.workflows import NODE_STATUS_TONE, node_type_name
 from ....services import services
+from ...project_context import active_project, current_project_label
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +101,53 @@ def _note_rows(notes: str) -> list[str]:
     return rows
 
 
+class WorkflowInputsDialog(ModalDialog):
+    """编辑工作流的输入声明；未勾选显式声明时保留旧流程兼容模式。"""
+
+    def __init__(
+        self, parent: QWidget | None = None, *, declared: bool,
+        inputs: list[dict[str, Any]],
+    ):
+        super().__init__(
+            "流程输入", width=620, submit_text="应用（稍后保存画布）", parent=parent,
+            subtitle="每项包含 name、type（string / number / boolean / string_list）、required、default、description",
+        )
+        self.declared_box = QCheckBox("显式声明输入（允许声明为空数组；不勾选则兼容旧的项目/目标/端口）")
+        self.declared_box.setChecked(bool(declared))
+        self.editor = QPlainTextEdit()
+        self.editor.setPlainText(json.dumps(inputs, ensure_ascii=False, indent=2))
+        section = FormSection("输入声明 JSON")
+        section.add(self.declared_box)
+        section.add(self.editor)
+        self.add(section)
+
+    def _on_submit(self) -> None:
+        try:
+            parsed = json.loads(self.editor.toPlainText() or "[]")
+        except ValueError as exc:
+            self.show_error(f"不是合法 JSON：{exc}")
+            return
+        if not isinstance(parsed, list) or any(not isinstance(i, dict) for i in parsed):
+            self.show_error("输入声明必须是对象数组")
+            return
+        super()._on_submit()
+
+    def values(self) -> dict[str, Any]:
+        return {
+            "declared": self.declared_box.isChecked(),
+            "inputs": json.loads(self.editor.toPlainText() or "[]"),
+        }
+
+
+def ask_input_declarations(
+    parent: QWidget | None, *, declared: bool, inputs: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    dialog = WorkflowInputsDialog(parent, declared=declared, inputs=inputs)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return dialog.values()
+
+
 class RunWorkflowDialog(ModalDialog):
     """跑一次工作流：选项目、填目标与端口。"""
 
@@ -104,6 +160,9 @@ class RunWorkflowDialog(ModalDialog):
         default_project: str = "",
         default_target: str = "",
         default_ports: str = "",
+        input_schema: list[dict[str, Any]] | None = None,
+        inputs_declared: bool = False,
+        requires_project: bool = True,
     ):
         super().__init__(
             "运行工作流",
@@ -115,52 +174,96 @@ class RunWorkflowDialog(ModalDialog):
             submit_text="开始运行",
             parent=parent,
         )
-        self._projects = list(projects or [])
-        self.project_select = Select(self._projects)
-        if default_project and default_project in self._projects:
-            self.project_select.setCurrentText(default_project)
+        del projects, default_project
+        self._project = active_project(parent)
+        self.project_label = current_project_label(parent)
+        self._input_schema = list(input_schema or [])
+        self._inputs_declared = bool(inputs_declared)
+        self._requires_project = bool(requires_project)
+        self._input_widgets: dict[str, TextInput] = {}
         self.target_input = TextInput("example.com / 10.0.0.1（节点自己写了目标可留空）")
         self.target_input.setText(default_target)
         self.ports_input = TextInput("留空 = 用工具的默认端口；节点里写了端口则优先用节点的")
         self.ports_input.setText(default_ports)
 
-        basic = FormSection("运行到哪个项目")
-        basic.add(FormField(
-            "所属项目", self.project_select, required=True,
-            hint="工具节点产生的任务会挂在这个项目下（工作流本身是全局模板，不绑项目）",
-        ))
+        if self._requires_project:
+            basic = FormSection("运行到哪个项目")
+            basic.add(FormField(
+                "当前项目", self.project_label, required=True,
+                hint="工具节点产生的任务自动归属当前窗口打开的项目",
+            ))
+            self.add(basic)
 
-        target = FormSection("这次运行的目标")
-        target.add(FormRow([
-            # 带入了节点值时，提示要说清**来源与生效范围**（与试运行弹窗同一口径）：
-            # 值来自节点配置，运行只对"没写目标的节点"用它。
-            FormField("目标", self.target_input,
-                      hint=("已从节点配置带入（可改）；运行只对没写目标的工具节点用它"
-                            if default_target else
-                            "节点配置里没写目标的工具节点用它")),
-            FormField("端口", self.ports_input,
-                      hint="已从节点配置带入（可改）" if default_ports else "可选"),
-        ]))
-
-        self.add(basic)
-        self.add(target)
+        if self._inputs_declared:
+            declared = FormSection("流程输入")
+            for item in self._input_schema:
+                widget = TextInput(str(item.get("description", "") or item.get("type", "")))
+                default = item.get("default")
+                if default is not None:
+                    if isinstance(default, bool):
+                        widget.setText("true" if default else "false")
+                    elif isinstance(default, list):
+                        widget.setText(",".join(str(v) for v in default))
+                    else:
+                        widget.setText(str(default))
+                self._input_widgets[str(item.get("name", ""))] = widget
+                declared.add(FormField(
+                    str(item.get("name", "")), widget,
+                    required=bool(item.get("required")),
+                    hint=str(item.get("description", "") or item.get("type", "")),
+                ))
+            if self._input_widgets:
+                self.add(declared)
+        else:
+            target = FormSection("这次运行的目标")
+            target.add(FormRow([
+                FormField("目标", self.target_input,
+                          hint=("已从节点配置带入（可改）；运行只对没写目标的工具节点用它"
+                                if default_target else
+                                "节点配置里没写目标的工具节点用它")),
+                FormField("端口", self.ports_input,
+                          hint="已从节点配置带入（可改）" if default_ports else "可选"),
+            ]))
+            self.add(target)
 
     # -----------------------------------------------------------------
     def _on_submit(self) -> None:
-        if not self._projects:
-            self.show_error("还没有项目 —— 先去「项目管理」建一个，工具节点产生的任务需要挂在项目下")
-            return
-        if not self.project_select.currentText().strip():
-            self.show_error("请选择这次运行属于哪个项目")
+        if self._requires_project and self._project is None:
+            self.show_error("请先从项目入口打开一个项目")
             return
         super()._on_submit()
 
     def values(self) -> dict[str, str]:
-        return {
-            "project": self.project_select.currentText().strip(),
+        result: dict[str, Any] = {
+            "project": (
+                self._project.project_name or self._project.project_id
+                if self._project is not None else ""
+            ),
+            "project_id": self._project.project_id if self._project is not None else "",
             "target": self.target_input.text().strip(),
             "ports": self.ports_input.text().strip(),
         }
+        if self._inputs_declared:
+            parsed: dict[str, Any] = {}
+            for item in self._input_schema:
+                name = str(item.get("name", ""))
+                text = self._input_widgets[name].text().strip()
+                if text == "":
+                    continue
+                typ = str(item.get("type", "string"))
+                if typ == "number":
+                    try:
+                        parsed[name] = float(text)
+                    except ValueError:
+                        parsed[name] = text
+                elif typ == "boolean":
+                    parsed[name] = text.lower() in ("true", "1", "是", "yes")
+                elif typ == "string_list":
+                    parsed[name] = [v.strip() for v in text.split(",") if v.strip()]
+                else:
+                    parsed[name] = text
+            result["inputs"] = parsed
+        return result
 
 
 class ValidationReportDialog(ModalDialog):
@@ -322,24 +425,24 @@ def ask_run_options(
     workflow_name: str = "",
     default_target: str = "",
     default_ports: str = "",
+    input_schema: list[dict[str, Any]] | None = None,
+    inputs_declared: bool = False,
+    requires_project: bool = True,
 ) -> dict[str, str] | None:
     """弹「运行工作流」对话框；取消返回 `None`。
 
-    默认项目取**顶栏当前项目**（全软件唯一状态，见 `services.session`）：
-    使用者在哪个项目里工作，十有八九就是要跑在那个项目上。
+    项目继承当前窗口的项目作用域；这里只显示，不允许跨项目选择。
 
     ⚠️ **能被替换**（见模块说明）：端到端脚本会把它换成一个返回值固定的替身。
     """
-    projects = [
-        row["name"] for row in services.project.list() if row["status"] != "已归档"
-    ]
     dialog = RunWorkflowDialog(
         parent,
         workflow_name=workflow_name,
-        projects=projects,
-        default_project=services.session.current_project(),
         default_target=default_target,
         default_ports=default_ports,
+        input_schema=input_schema,
+        inputs_declared=inputs_declared,
+        requires_project=requires_project,
     )
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
@@ -362,6 +465,8 @@ class DryRunWorkflowDialog(ModalDialog):
         workflow_name: str = "",
         default_target: str = "",
         default_ports: str = "",
+        input_schema: list[dict[str, Any]] | None = None,
+        inputs_declared: bool = False,
     ):
         super().__init__(
             "试运行工作流",
@@ -377,9 +482,22 @@ class DryRunWorkflowDialog(ModalDialog):
         self.target_input.setText(default_target)
         self.ports_input = TextInput("留空 = 用工具的默认端口；节点里写了端口则优先用节点的")
         self.ports_input.setText(default_ports)
+        self._input_schema = list(input_schema or [])
+        self._inputs_declared = bool(inputs_declared)
+        self._input_widgets: dict[str, TextInput] = {}
 
-        target = FormSection("这次试运行的目标（可选）")
-        target.add(FormRow([
+        if self._inputs_declared:
+            declared = FormSection("流程输入")
+            for item in self._input_schema:
+                widget = TextInput(str(item.get("description", "") or item.get("type", "")))
+                self._input_widgets[str(item.get("name", ""))] = widget
+                declared.add(FormField(str(item.get("name", "")), widget,
+                                       required=bool(item.get("required")),
+                                       hint=str(item.get("description", ""))))
+            self.add(declared)
+        else:
+            target = FormSection("这次试运行的目标（可选）")
+            target.add(FormRow([
             # 带入了节点值时，提示要说清**来源与生效范围**：值来自节点配置，
             # 且试运行只对"没写目标的节点"用它 —— 不说清，会被当成弹窗在
             # 替节点重新做主。
@@ -389,14 +507,35 @@ class DryRunWorkflowDialog(ModalDialog):
                             "节点配置里没写目标的工具节点用它；填了才能验出「目标传得到不对」")),
             FormField("端口", self.ports_input,
                       hint="已从节点配置带入（可改）" if default_ports else "可选"),
-        ]))
-        self.add(target)
+            ]))
+            self.add(target)
 
-    def values(self) -> dict[str, str]:
-        return {
+    def values(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
             "target": self.target_input.text().strip(),
             "ports": self.ports_input.text().strip(),
         }
+        if self._inputs_declared:
+            parsed: dict[str, Any] = {}
+            for item in self._input_schema:
+                name = str(item.get("name", ""))
+                text = self._input_widgets[name].text().strip()
+                if not text:
+                    continue
+                typ = str(item.get("type", "string"))
+                if typ == "number":
+                    try:
+                        parsed[name] = float(text)
+                    except ValueError:
+                        parsed[name] = text
+                elif typ == "boolean":
+                    parsed[name] = text.lower() in ("true", "1", "是", "yes")
+                elif typ == "string_list":
+                    parsed[name] = [v.strip() for v in text.split(",") if v.strip()]
+                else:
+                    parsed[name] = text
+            out["inputs"] = parsed
+        return out
 
 
 def ask_dry_run_options(
@@ -405,6 +544,8 @@ def ask_dry_run_options(
     workflow_name: str = "",
     default_target: str = "",
     default_ports: str = "",
+    input_schema: list[dict[str, Any]] | None = None,
+    inputs_declared: bool = False,
 ) -> dict[str, str] | None:
     """弹「试运行工作流」对话框；取消返回 `None`。
 
@@ -415,6 +556,8 @@ def ask_dry_run_options(
         workflow_name=workflow_name,
         default_target=default_target,
         default_ports=default_ports,
+        input_schema=input_schema,
+        inputs_declared=inputs_declared,
     )
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
@@ -643,7 +786,8 @@ class RunDetailDialog(ModalDialog):
     """
 
     def __init__(self, parent: QWidget | None = None, *, run: dict[str, Any],
-                 on_continue=None):
+                 on_continue=None, on_stop=None, on_resume=None,
+                 on_rerun=None, on_open_task=None):
         super().__init__(
             "执行记录详情",
             subtitle=f"执行编号 {run.get('id', '')} · {run.get('workflow', '')}",
@@ -658,21 +802,63 @@ class RunDetailDialog(ModalDialog):
         # 视图只发事件不自己编排 —— 与本页其它动作同一条纪律。None = 没人接
         #（比如定义已删的运行），按钮照常不显示，不假装能点。
         self._on_continue = on_continue
+        self._on_stop = on_stop
+        self._on_resume = on_resume
+        self._on_rerun = on_rerun
+        self._on_open_task = on_open_task
 
         summary = FormSection("这次运行")
-        summary.add(FormRow([
+        summary_fields = [
             FormField("状态", _holder(StatusBadge(
                 str(run.get("status", "")),
                 tone_name=str(run.get("status_tone", "neutral")),
             ))),
             FormField("进度", _muted(str(run.get("progress", "—")))),
             FormField("耗时", _muted(str(run.get("cost", "—")))),
-        ]))
+        ]
+        active_count = int(run.get("active_task_count", 0) or 0)
+        if active_count:
+            summary_fields.append(FormField("仍在运行的任务", _muted(str(active_count))))
+        summary.add(FormRow(summary_fields))
         self.add(summary)
 
-        nodes = run.get("nodes") or []
+        actions = run.get("allowed_actions") or []
+        if actions and (on_stop is not None or on_rerun is not None):
+            action_section = FormSection("运行控制")
+            row = QWidget()
+            row_lay = QHBoxLayout(row)
+            row_lay.setContentsMargins(0, 0, 0, 0)
+            row_lay.setSpacing(8)
+            from ...widgets.button import SecondaryButton
+
+            if on_stop is not None and "stop_flow" in actions:
+                stop_btn = SecondaryButton("停止流程")
+                stop_btn.clicked.connect(lambda: (on_stop(False), self.accept()))
+                row_lay.addWidget(stop_btn)
+            if on_stop is not None and "stop_cancel" in actions:
+                cancel_btn = SecondaryButton("停止并取消任务")
+                cancel_btn.clicked.connect(lambda: (on_stop(True), self.accept()))
+                row_lay.addWidget(cancel_btn)
+            if on_rerun is not None and "rerun" in actions:
+                rerun_btn = SecondaryButton("重新运行")
+                rerun_btn.clicked.connect(lambda: (on_rerun(), self.accept()))
+                row_lay.addWidget(rerun_btn)
+            row_lay.addStretch(1)
+            action_section.add(row)
+            self.add(action_section)
+
+        steps = run.get("steps") or []
+        if steps:
+            step_section = FormSection(f"步骤清单（{len(steps)} 个）")
+            for index, step in enumerate(steps, start=1):
+                step_section.add(_step_row(
+                    index, step, self._on_resume, on_open_task))
+            self.add(step_section)
+            nodes = []
+
+        nodes = [] if steps else (run.get("nodes") or [])
         node_section = FormSection(f"逐节点（{len(nodes)} 个）")
-        if not nodes:
+        if not nodes and not steps:
             node_section.add(_muted(
                 "这份运行记录里没有节点明细 —— 多半是它开始跑之前核心就重启过。"))
         for index, node in enumerate(nodes, start=1):
@@ -682,7 +868,8 @@ class RunDetailDialog(ModalDialog):
             cov = _loop_coverage(node)
             if cov is not None:
                 node_section.add(_coverage_block(cov, self._on_continue))
-        self.add(node_section)
+        if nodes:
+            self.add(node_section)
 
         err = run.get("detail_error") or run.get("error") or ""
         if err:
@@ -820,8 +1007,76 @@ def _node_row(index: int, node: dict[str, Any]) -> QWidget:
     return row
 
 
+def _step_row(index: int, step: dict[str, Any], on_resume, on_open_task) -> QWidget:
+    row = QWidget()
+    lay = QVBoxLayout(row)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(4)
+    head = QWidget()
+    head_lay = QHBoxLayout(head)
+    head_lay.setContentsMargins(0, 0, 0, 0)
+    head_lay.setSpacing(8)
+    prefix = "  ↳ " if step.get("parent_step_id") else ""
+    title = QLabel(f"{index}. {prefix}{step.get('title', '')}")
+    title.setObjectName("InspectorNodeName")
+    head_lay.addWidget(title)
+    head_lay.addWidget(_muted(str(step.get("type_name", ""))))
+    if step.get("result_origin") == "reused":
+        head_lay.addWidget(StatusBadge("沿用结果", tone_name="neutral"))
+    head_lay.addWidget(stretch_spacer())
+    status = str(step.get("status", ""))
+    head_lay.addWidget(StatusBadge(
+        status, tone_name=str(NODE_STATUS_TONE.get(status, "neutral"))))
+    lay.addWidget(head)
+
+    parts = [f"开始 {step.get('started', '—')}"]
+    if step.get("duration_ms"):
+        parts.append(f"耗时 {int(step['duration_ms'])} 毫秒")
+    if step.get("origin_run_id"):
+        parts.append(f"来自运行 {step['origin_run_id']} · {step.get('origin_time', '—')}")
+    if step.get("error"):
+        parts.append(f"错误：{step['error']}")
+    if step.get("reason"):
+        parts.append(f"原因：{step['reason']}")
+    lay.addWidget(_muted(" · ".join(parts)))
+    if step.get("result_summary"):
+        lay.addWidget(_muted("结果：" + str(step["result_summary"])))
+    if _has_output(step.get("output")):
+        lay.addWidget(_muted("产出：" + _format_output(step.get("output"))))
+    if step.get("input_sources"):
+        lay.addWidget(_muted("输入来源：" + str(step["input_sources"])))
+
+    for link in step.get("tasks") or []:
+        task_row = QWidget()
+        task_lay = QHBoxLayout(task_row)
+        task_lay.setContentsMargins(0, 0, 0, 0)
+        relation = "沿用任务" if link.get("relation") == "reused" else "任务"
+        task_lay.addWidget(_muted(f"{relation}：{link.get('task_id', '')}"))
+        if on_open_task is not None and link.get("task_id"):
+            from ...widgets.button import SecondaryButton
+
+            btn = SecondaryButton("查看任务")
+            btn.clicked.connect(
+                lambda _=False, tid=str(link.get("task_id", "")): on_open_task(tid))
+            task_lay.addWidget(btn)
+        task_lay.addStretch(1)
+        lay.addWidget(task_row)
+
+    if (on_resume is not None and step.get("status_code") == "failed"
+            and not step.get("parent_step_id")
+            and int(step.get("iteration_index", -1)) < 0):
+        from ...widgets.button import SecondaryButton
+
+        resume_btn = SecondaryButton("从这一步继续")
+        resume_btn.clicked.connect(
+            lambda _=False, sid=str(step.get("id", "")): on_resume(sid))
+        lay.addWidget(resume_btn)
+    return row
+
+
 def show_run_detail(parent: QWidget | None, run: dict[str, Any] | None,
-                    on_continue=None) -> None:
+                    on_continue=None, on_stop=None, on_resume=None,
+                    on_rerun=None, on_open_task=None) -> None:
     """打开「执行记录详情」。
 
     ⚠️ **能被替换**（见模块说明）：端到端脚本会把它换成记录调用参数的替身。
@@ -829,7 +1084,9 @@ def show_run_detail(parent: QWidget | None, run: dict[str, Any] | None,
     """
     if not run:
         return
-    RunDetailDialog(parent, run=run, on_continue=on_continue).exec()
+    RunDetailDialog(
+        parent, run=run, on_continue=on_continue, on_stop=on_stop,
+        on_resume=on_resume, on_rerun=on_rerun, on_open_task=on_open_task).exec()
 
 
 # ---------------------------------------------------------------------------
@@ -869,6 +1126,7 @@ class DraftWorkflowDialog(ModalDialog):
         )
         self._canvas = canvas
         self._result: dict[str, Any] | None = None
+        self._scope_current = None
 
         input_row = QWidget()
         row = QHBoxLayout(input_row)
@@ -932,10 +1190,17 @@ class DraftWorkflowDialog(ModalDialog):
         self._go_btn.setEnabled(False)
         self._result_box.setVisible(False)
         self._status.setText("正在生成…（要走一次模型服务，可能要等几十秒）")
+        binding = current_runtime()
+        scope = current_scope()
+        self._scope_current = binding.is_current if binding is not None else None
 
         def work() -> None:
             try:
-                outcome = services.workflow.draft(description)
+                if binding is not None:
+                    with bind_runtime(binding, scope):
+                        outcome = services.workflow.draft(description)
+                else:
+                    outcome = services.workflow.draft(description)
             except Exception as exc:  # noqa: BLE001 —— 后台线程里的一切如实带回
                 outcome = {"ok": False, "message": str(exc)}
             self._finished.emit(outcome)
@@ -943,6 +1208,9 @@ class DraftWorkflowDialog(ModalDialog):
         threading.Thread(target=work, daemon=True, name="workflow-draft").start()
 
     def _on_finished(self, result: dict[str, Any]) -> None:
+        guard = self._scope_current
+        if guard is not None and not guard():
+            return
         self._go_btn.setEnabled(True)
         self._result = result
         if not result.get("ok"):

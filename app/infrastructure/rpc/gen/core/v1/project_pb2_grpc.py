@@ -64,6 +64,21 @@ class ProjectServiceStub:
                 request_serializer=core_dot_v1_dot_project__pb2.ImportProjectRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_project__pb2.ImportProjectResponse.FromString,
                 _registered_method=True)
+        self.OpenProjectScope = channel.unary_unary(
+                '/core.v1.ProjectService/OpenProjectScope',
+                request_serializer=core_dot_v1_dot_project__pb2.OpenProjectScopeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_project__pb2.OpenProjectScopeResponse.FromString,
+                _registered_method=True)
+        self.RenewProjectScope = channel.unary_unary(
+                '/core.v1.ProjectService/RenewProjectScope',
+                request_serializer=core_dot_v1_dot_project__pb2.RenewProjectScopeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_project__pb2.RenewProjectScopeResponse.FromString,
+                _registered_method=True)
+        self.CloseProjectScope = channel.unary_unary(
+                '/core.v1.ProjectService/CloseProjectScope',
+                request_serializer=core_dot_v1_dot_project__pb2.CloseProjectScopeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_project__pb2.CloseProjectScopeResponse.FromString,
+                _registered_method=True)
 
 
 class ProjectServiceServicer:
@@ -105,6 +120,24 @@ class ProjectServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def OpenProjectScope(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RenewProjectScope(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CloseProjectScope(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ProjectServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -137,6 +170,21 @@ def add_ProjectServiceServicer_to_server(servicer, server):
                     servicer.ImportProject,
                     request_deserializer=core_dot_v1_dot_project__pb2.ImportProjectRequest.FromString,
                     response_serializer=core_dot_v1_dot_project__pb2.ImportProjectResponse.SerializeToString,
+            ),
+            'OpenProjectScope': grpc.unary_unary_rpc_method_handler(
+                    servicer.OpenProjectScope,
+                    request_deserializer=core_dot_v1_dot_project__pb2.OpenProjectScopeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_project__pb2.OpenProjectScopeResponse.SerializeToString,
+            ),
+            'RenewProjectScope': grpc.unary_unary_rpc_method_handler(
+                    servicer.RenewProjectScope,
+                    request_deserializer=core_dot_v1_dot_project__pb2.RenewProjectScopeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_project__pb2.RenewProjectScopeResponse.SerializeToString,
+            ),
+            'CloseProjectScope': grpc.unary_unary_rpc_method_handler(
+                    servicer.CloseProjectScope,
+                    request_deserializer=core_dot_v1_dot_project__pb2.CloseProjectScopeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_project__pb2.CloseProjectScopeResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -301,6 +349,87 @@ class ProjectService:
             '/core.v1.ProjectService/ImportProject',
             core_dot_v1_dot_project__pb2.ImportProjectRequest.SerializeToString,
             core_dot_v1_dot_project__pb2.ImportProjectResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def OpenProjectScope(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.ProjectService/OpenProjectScope',
+            core_dot_v1_dot_project__pb2.OpenProjectScopeRequest.SerializeToString,
+            core_dot_v1_dot_project__pb2.OpenProjectScopeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RenewProjectScope(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.ProjectService/RenewProjectScope',
+            core_dot_v1_dot_project__pb2.RenewProjectScopeRequest.SerializeToString,
+            core_dot_v1_dot_project__pb2.RenewProjectScopeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CloseProjectScope(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.ProjectService/CloseProjectScope',
+            core_dot_v1_dot_project__pb2.CloseProjectScopeRequest.SerializeToString,
+            core_dot_v1_dot_project__pb2.CloseProjectScopeResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -33,18 +33,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TaskService_CreateTask_FullMethodName      = "/core.v1.TaskService/CreateTask"
-	TaskService_GetTask_FullMethodName         = "/core.v1.TaskService/GetTask"
-	TaskService_ListTasks_FullMethodName       = "/core.v1.TaskService/ListTasks"
-	TaskService_WatchTasks_FullMethodName      = "/core.v1.TaskService/WatchTasks"
-	TaskService_CancelTask_FullMethodName      = "/core.v1.TaskService/CancelTask"
-	TaskService_RetryTask_FullMethodName       = "/core.v1.TaskService/RetryTask"
-	TaskService_StartTask_FullMethodName       = "/core.v1.TaskService/StartTask"
-	TaskService_GetTaskOutput_FullMethodName   = "/core.v1.TaskService/GetTaskOutput"
-	TaskService_GetTaskLogs_FullMethodName     = "/core.v1.TaskService/GetTaskLogs"
-	TaskService_ListScanResults_FullMethodName = "/core.v1.TaskService/ListScanResults"
-	TaskService_ListFindings_FullMethodName    = "/core.v1.TaskService/ListFindings"
-	TaskService_ReviewFinding_FullMethodName   = "/core.v1.TaskService/ReviewFinding"
+	TaskService_CreateTask_FullMethodName                  = "/core.v1.TaskService/CreateTask"
+	TaskService_GetTask_FullMethodName                     = "/core.v1.TaskService/GetTask"
+	TaskService_ListTasks_FullMethodName                   = "/core.v1.TaskService/ListTasks"
+	TaskService_ListTaskAttempts_FullMethodName            = "/core.v1.TaskService/ListTaskAttempts"
+	TaskService_WatchTasks_FullMethodName                  = "/core.v1.TaskService/WatchTasks"
+	TaskService_CancelTask_FullMethodName                  = "/core.v1.TaskService/CancelTask"
+	TaskService_RetryTask_FullMethodName                   = "/core.v1.TaskService/RetryTask"
+	TaskService_StartTask_FullMethodName                   = "/core.v1.TaskService/StartTask"
+	TaskService_GetTaskOutput_FullMethodName               = "/core.v1.TaskService/GetTaskOutput"
+	TaskService_GetTaskLogs_FullMethodName                 = "/core.v1.TaskService/GetTaskLogs"
+	TaskService_ListTaskTransitions_FullMethodName         = "/core.v1.TaskService/ListTaskTransitions"
+	TaskService_ListTaskResults_FullMethodName             = "/core.v1.TaskService/ListTaskResults"
+	TaskService_ListScanResults_FullMethodName             = "/core.v1.TaskService/ListScanResults"
+	TaskService_ListFindings_FullMethodName                = "/core.v1.TaskService/ListFindings"
+	TaskService_ReviewFinding_FullMethodName               = "/core.v1.TaskService/ReviewFinding"
+	TaskService_GetAuthorizationBaseline_FullMethodName    = "/core.v1.TaskService/GetAuthorizationBaseline"
+	TaskService_CreateAuthorizationBaseline_FullMethodName = "/core.v1.TaskService/CreateAuthorizationBaseline"
+	TaskService_RevokeAuthorizationBaseline_FullMethodName = "/core.v1.TaskService/RevokeAuthorizationBaseline"
+	TaskService_GetTaskAuthorization_FullMethodName        = "/core.v1.TaskService/GetTaskAuthorization"
+	TaskService_ListApprovalRequests_FullMethodName        = "/core.v1.TaskService/ListApprovalRequests"
+	TaskService_DecideApproval_FullMethodName              = "/core.v1.TaskService/DecideApproval"
 )
 
 // TaskServiceClient is the client API for TaskService service.
@@ -54,15 +63,24 @@ type TaskServiceClient interface {
 	CreateTask(ctx context.Context, in *CreateTaskRequest, opts ...grpc.CallOption) (*CreateTaskResponse, error)
 	GetTask(ctx context.Context, in *GetTaskRequest, opts ...grpc.CallOption) (*GetTaskResponse, error)
 	ListTasks(ctx context.Context, in *ListTasksRequest, opts ...grpc.CallOption) (*ListTasksResponse, error)
+	ListTaskAttempts(ctx context.Context, in *ListTaskAttemptsRequest, opts ...grpc.CallOption) (*ListTaskAttemptsResponse, error)
 	WatchTasks(ctx context.Context, in *WatchTasksRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskEvent], error)
 	CancelTask(ctx context.Context, in *TaskControlRequest, opts ...grpc.CallOption) (*TaskControlResponse, error)
 	RetryTask(ctx context.Context, in *RetryTaskRequest, opts ...grpc.CallOption) (*RetryTaskResponse, error)
 	StartTask(ctx context.Context, in *StartTaskRequest, opts ...grpc.CallOption) (*StartTaskResponse, error)
 	GetTaskOutput(ctx context.Context, in *GetTaskOutputRequest, opts ...grpc.CallOption) (*GetTaskOutputResponse, error)
 	GetTaskLogs(ctx context.Context, in *GetTaskLogsRequest, opts ...grpc.CallOption) (*GetTaskLogsResponse, error)
+	ListTaskTransitions(ctx context.Context, in *ListTaskTransitionsRequest, opts ...grpc.CallOption) (*ListTaskTransitionsResponse, error)
+	ListTaskResults(ctx context.Context, in *ListTaskResultsRequest, opts ...grpc.CallOption) (*ListTaskResultsResponse, error)
 	ListScanResults(ctx context.Context, in *ListScanResultsRequest, opts ...grpc.CallOption) (*ListScanResultsResponse, error)
 	ListFindings(ctx context.Context, in *ListFindingsRequest, opts ...grpc.CallOption) (*ListFindingsResponse, error)
 	ReviewFinding(ctx context.Context, in *ReviewFindingRequest, opts ...grpc.CallOption) (*ReviewFindingResponse, error)
+	GetAuthorizationBaseline(ctx context.Context, in *GetAuthorizationBaselineRequest, opts ...grpc.CallOption) (*GetAuthorizationBaselineResponse, error)
+	CreateAuthorizationBaseline(ctx context.Context, in *CreateAuthorizationBaselineRequest, opts ...grpc.CallOption) (*CreateAuthorizationBaselineResponse, error)
+	RevokeAuthorizationBaseline(ctx context.Context, in *RevokeAuthorizationBaselineRequest, opts ...grpc.CallOption) (*RevokeAuthorizationBaselineResponse, error)
+	GetTaskAuthorization(ctx context.Context, in *GetTaskAuthorizationRequest, opts ...grpc.CallOption) (*GetTaskAuthorizationResponse, error)
+	ListApprovalRequests(ctx context.Context, in *ListApprovalRequestsRequest, opts ...grpc.CallOption) (*ListApprovalRequestsResponse, error)
+	DecideApproval(ctx context.Context, in *DecideApprovalRequest, opts ...grpc.CallOption) (*DecideApprovalResponse, error)
 }
 
 type taskServiceClient struct {
@@ -97,6 +115,16 @@ func (c *taskServiceClient) ListTasks(ctx context.Context, in *ListTasksRequest,
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListTasksResponse)
 	err := c.cc.Invoke(ctx, TaskService_ListTasks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) ListTaskAttempts(ctx context.Context, in *ListTaskAttemptsRequest, opts ...grpc.CallOption) (*ListTaskAttemptsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTaskAttemptsResponse)
+	err := c.cc.Invoke(ctx, TaskService_ListTaskAttempts_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -172,6 +200,26 @@ func (c *taskServiceClient) GetTaskLogs(ctx context.Context, in *GetTaskLogsRequ
 	return out, nil
 }
 
+func (c *taskServiceClient) ListTaskTransitions(ctx context.Context, in *ListTaskTransitionsRequest, opts ...grpc.CallOption) (*ListTaskTransitionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTaskTransitionsResponse)
+	err := c.cc.Invoke(ctx, TaskService_ListTaskTransitions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) ListTaskResults(ctx context.Context, in *ListTaskResultsRequest, opts ...grpc.CallOption) (*ListTaskResultsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTaskResultsResponse)
+	err := c.cc.Invoke(ctx, TaskService_ListTaskResults_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *taskServiceClient) ListScanResults(ctx context.Context, in *ListScanResultsRequest, opts ...grpc.CallOption) (*ListScanResultsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListScanResultsResponse)
@@ -202,6 +250,66 @@ func (c *taskServiceClient) ReviewFinding(ctx context.Context, in *ReviewFinding
 	return out, nil
 }
 
+func (c *taskServiceClient) GetAuthorizationBaseline(ctx context.Context, in *GetAuthorizationBaselineRequest, opts ...grpc.CallOption) (*GetAuthorizationBaselineResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAuthorizationBaselineResponse)
+	err := c.cc.Invoke(ctx, TaskService_GetAuthorizationBaseline_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) CreateAuthorizationBaseline(ctx context.Context, in *CreateAuthorizationBaselineRequest, opts ...grpc.CallOption) (*CreateAuthorizationBaselineResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateAuthorizationBaselineResponse)
+	err := c.cc.Invoke(ctx, TaskService_CreateAuthorizationBaseline_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) RevokeAuthorizationBaseline(ctx context.Context, in *RevokeAuthorizationBaselineRequest, opts ...grpc.CallOption) (*RevokeAuthorizationBaselineResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeAuthorizationBaselineResponse)
+	err := c.cc.Invoke(ctx, TaskService_RevokeAuthorizationBaseline_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) GetTaskAuthorization(ctx context.Context, in *GetTaskAuthorizationRequest, opts ...grpc.CallOption) (*GetTaskAuthorizationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetTaskAuthorizationResponse)
+	err := c.cc.Invoke(ctx, TaskService_GetTaskAuthorization_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) ListApprovalRequests(ctx context.Context, in *ListApprovalRequestsRequest, opts ...grpc.CallOption) (*ListApprovalRequestsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListApprovalRequestsResponse)
+	err := c.cc.Invoke(ctx, TaskService_ListApprovalRequests_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) DecideApproval(ctx context.Context, in *DecideApprovalRequest, opts ...grpc.CallOption) (*DecideApprovalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DecideApprovalResponse)
+	err := c.cc.Invoke(ctx, TaskService_DecideApproval_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TaskServiceServer is the server API for TaskService service.
 // All implementations must embed UnimplementedTaskServiceServer
 // for forward compatibility.
@@ -209,15 +317,24 @@ type TaskServiceServer interface {
 	CreateTask(context.Context, *CreateTaskRequest) (*CreateTaskResponse, error)
 	GetTask(context.Context, *GetTaskRequest) (*GetTaskResponse, error)
 	ListTasks(context.Context, *ListTasksRequest) (*ListTasksResponse, error)
+	ListTaskAttempts(context.Context, *ListTaskAttemptsRequest) (*ListTaskAttemptsResponse, error)
 	WatchTasks(*WatchTasksRequest, grpc.ServerStreamingServer[TaskEvent]) error
 	CancelTask(context.Context, *TaskControlRequest) (*TaskControlResponse, error)
 	RetryTask(context.Context, *RetryTaskRequest) (*RetryTaskResponse, error)
 	StartTask(context.Context, *StartTaskRequest) (*StartTaskResponse, error)
 	GetTaskOutput(context.Context, *GetTaskOutputRequest) (*GetTaskOutputResponse, error)
 	GetTaskLogs(context.Context, *GetTaskLogsRequest) (*GetTaskLogsResponse, error)
+	ListTaskTransitions(context.Context, *ListTaskTransitionsRequest) (*ListTaskTransitionsResponse, error)
+	ListTaskResults(context.Context, *ListTaskResultsRequest) (*ListTaskResultsResponse, error)
 	ListScanResults(context.Context, *ListScanResultsRequest) (*ListScanResultsResponse, error)
 	ListFindings(context.Context, *ListFindingsRequest) (*ListFindingsResponse, error)
 	ReviewFinding(context.Context, *ReviewFindingRequest) (*ReviewFindingResponse, error)
+	GetAuthorizationBaseline(context.Context, *GetAuthorizationBaselineRequest) (*GetAuthorizationBaselineResponse, error)
+	CreateAuthorizationBaseline(context.Context, *CreateAuthorizationBaselineRequest) (*CreateAuthorizationBaselineResponse, error)
+	RevokeAuthorizationBaseline(context.Context, *RevokeAuthorizationBaselineRequest) (*RevokeAuthorizationBaselineResponse, error)
+	GetTaskAuthorization(context.Context, *GetTaskAuthorizationRequest) (*GetTaskAuthorizationResponse, error)
+	ListApprovalRequests(context.Context, *ListApprovalRequestsRequest) (*ListApprovalRequestsResponse, error)
+	DecideApproval(context.Context, *DecideApprovalRequest) (*DecideApprovalResponse, error)
 	mustEmbedUnimplementedTaskServiceServer()
 }
 
@@ -237,6 +354,9 @@ func (UnimplementedTaskServiceServer) GetTask(context.Context, *GetTaskRequest) 
 func (UnimplementedTaskServiceServer) ListTasks(context.Context, *ListTasksRequest) (*ListTasksResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListTasks not implemented")
 }
+func (UnimplementedTaskServiceServer) ListTaskAttempts(context.Context, *ListTaskAttemptsRequest) (*ListTaskAttemptsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTaskAttempts not implemented")
+}
 func (UnimplementedTaskServiceServer) WatchTasks(*WatchTasksRequest, grpc.ServerStreamingServer[TaskEvent]) error {
 	return status.Error(codes.Unimplemented, "method WatchTasks not implemented")
 }
@@ -255,6 +375,12 @@ func (UnimplementedTaskServiceServer) GetTaskOutput(context.Context, *GetTaskOut
 func (UnimplementedTaskServiceServer) GetTaskLogs(context.Context, *GetTaskLogsRequest) (*GetTaskLogsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetTaskLogs not implemented")
 }
+func (UnimplementedTaskServiceServer) ListTaskTransitions(context.Context, *ListTaskTransitionsRequest) (*ListTaskTransitionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTaskTransitions not implemented")
+}
+func (UnimplementedTaskServiceServer) ListTaskResults(context.Context, *ListTaskResultsRequest) (*ListTaskResultsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTaskResults not implemented")
+}
 func (UnimplementedTaskServiceServer) ListScanResults(context.Context, *ListScanResultsRequest) (*ListScanResultsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListScanResults not implemented")
 }
@@ -263,6 +389,24 @@ func (UnimplementedTaskServiceServer) ListFindings(context.Context, *ListFinding
 }
 func (UnimplementedTaskServiceServer) ReviewFinding(context.Context, *ReviewFindingRequest) (*ReviewFindingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReviewFinding not implemented")
+}
+func (UnimplementedTaskServiceServer) GetAuthorizationBaseline(context.Context, *GetAuthorizationBaselineRequest) (*GetAuthorizationBaselineResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAuthorizationBaseline not implemented")
+}
+func (UnimplementedTaskServiceServer) CreateAuthorizationBaseline(context.Context, *CreateAuthorizationBaselineRequest) (*CreateAuthorizationBaselineResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateAuthorizationBaseline not implemented")
+}
+func (UnimplementedTaskServiceServer) RevokeAuthorizationBaseline(context.Context, *RevokeAuthorizationBaselineRequest) (*RevokeAuthorizationBaselineResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeAuthorizationBaseline not implemented")
+}
+func (UnimplementedTaskServiceServer) GetTaskAuthorization(context.Context, *GetTaskAuthorizationRequest) (*GetTaskAuthorizationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetTaskAuthorization not implemented")
+}
+func (UnimplementedTaskServiceServer) ListApprovalRequests(context.Context, *ListApprovalRequestsRequest) (*ListApprovalRequestsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListApprovalRequests not implemented")
+}
+func (UnimplementedTaskServiceServer) DecideApproval(context.Context, *DecideApprovalRequest) (*DecideApprovalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DecideApproval not implemented")
 }
 func (UnimplementedTaskServiceServer) mustEmbedUnimplementedTaskServiceServer() {}
 func (UnimplementedTaskServiceServer) testEmbeddedByValue()                     {}
@@ -335,6 +479,24 @@ func _TaskService_ListTasks_Handler(srv interface{}, ctx context.Context, dec fu
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(TaskServiceServer).ListTasks(ctx, req.(*ListTasksRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_ListTaskAttempts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTaskAttemptsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ListTaskAttempts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ListTaskAttempts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ListTaskAttempts(ctx, req.(*ListTaskAttemptsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -440,6 +602,42 @@ func _TaskService_GetTaskLogs_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_ListTaskTransitions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTaskTransitionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ListTaskTransitions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ListTaskTransitions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ListTaskTransitions(ctx, req.(*ListTaskTransitionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_ListTaskResults_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTaskResultsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ListTaskResults(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ListTaskResults_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ListTaskResults(ctx, req.(*ListTaskResultsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TaskService_ListScanResults_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListScanResultsRequest)
 	if err := dec(in); err != nil {
@@ -494,6 +692,114 @@ func _TaskService_ReviewFinding_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_GetAuthorizationBaseline_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAuthorizationBaselineRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).GetAuthorizationBaseline(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_GetAuthorizationBaseline_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).GetAuthorizationBaseline(ctx, req.(*GetAuthorizationBaselineRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_CreateAuthorizationBaseline_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAuthorizationBaselineRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).CreateAuthorizationBaseline(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_CreateAuthorizationBaseline_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).CreateAuthorizationBaseline(ctx, req.(*CreateAuthorizationBaselineRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_RevokeAuthorizationBaseline_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeAuthorizationBaselineRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).RevokeAuthorizationBaseline(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_RevokeAuthorizationBaseline_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).RevokeAuthorizationBaseline(ctx, req.(*RevokeAuthorizationBaselineRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_GetTaskAuthorization_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetTaskAuthorizationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).GetTaskAuthorization(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_GetTaskAuthorization_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).GetTaskAuthorization(ctx, req.(*GetTaskAuthorizationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_ListApprovalRequests_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListApprovalRequestsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ListApprovalRequests(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ListApprovalRequests_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ListApprovalRequests(ctx, req.(*ListApprovalRequestsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_DecideApproval_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DecideApprovalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).DecideApproval(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_DecideApproval_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).DecideApproval(ctx, req.(*DecideApprovalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TaskService_ServiceDesc is the grpc.ServiceDesc for TaskService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -512,6 +818,10 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListTasks",
 			Handler:    _TaskService_ListTasks_Handler,
+		},
+		{
+			MethodName: "ListTaskAttempts",
+			Handler:    _TaskService_ListTaskAttempts_Handler,
 		},
 		{
 			MethodName: "CancelTask",
@@ -534,6 +844,14 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _TaskService_GetTaskLogs_Handler,
 		},
 		{
+			MethodName: "ListTaskTransitions",
+			Handler:    _TaskService_ListTaskTransitions_Handler,
+		},
+		{
+			MethodName: "ListTaskResults",
+			Handler:    _TaskService_ListTaskResults_Handler,
+		},
+		{
 			MethodName: "ListScanResults",
 			Handler:    _TaskService_ListScanResults_Handler,
 		},
@@ -544,6 +862,30 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReviewFinding",
 			Handler:    _TaskService_ReviewFinding_Handler,
+		},
+		{
+			MethodName: "GetAuthorizationBaseline",
+			Handler:    _TaskService_GetAuthorizationBaseline_Handler,
+		},
+		{
+			MethodName: "CreateAuthorizationBaseline",
+			Handler:    _TaskService_CreateAuthorizationBaseline_Handler,
+		},
+		{
+			MethodName: "RevokeAuthorizationBaseline",
+			Handler:    _TaskService_RevokeAuthorizationBaseline_Handler,
+		},
+		{
+			MethodName: "GetTaskAuthorization",
+			Handler:    _TaskService_GetTaskAuthorization_Handler,
+		},
+		{
+			MethodName: "ListApprovalRequests",
+			Handler:    _TaskService_ListApprovalRequests_Handler,
+		},
+		{
+			MethodName: "DecideApproval",
+			Handler:    _TaskService_DecideApproval_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

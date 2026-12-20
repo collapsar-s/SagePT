@@ -27,6 +27,7 @@ func TestReportRoundTrip(t *testing.T) {
 
 	row := NewReport(p.ID, "渗透测试报告", ReportFormatPDF,
 		"/tmp/报告.pdf", "aa11", "bb22", 42)
+	row.Origin = ReportOriginAI
 	createReport(t, s, row)
 
 	got, err := s.GetReport(ctx, row.ID)
@@ -34,7 +35,8 @@ func TestReportRoundTrip(t *testing.T) {
 		t.Fatalf("读报告台账失败: %v", err)
 	}
 	if got.ID != row.ID || got.ProjectID != p.ID || got.Title != row.Title ||
-		got.Format != ReportFormatPDF || got.FilePath != row.FilePath ||
+		got.Format != ReportFormatPDF || got.Origin != ReportOriginAI ||
+		got.FilePath != row.FilePath ||
 		got.FileSHA256 != row.FileSHA256 || got.FileHMAC != row.FileHMAC ||
 		got.ChainSeq != 42 || got.CreatedAt != row.CreatedAt {
 		t.Fatalf("报告台账回读不一致：\n got=%+v\nwant=%+v", got, row)

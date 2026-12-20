@@ -15,7 +15,6 @@
 
 | 抽屉 | 对应页面 / 职责 | 状态 |
 |---|---|---|
-| `session` | 全局：当前项目 / 项目名单 / 通知 | ✅ 已落地 |
 | `dashboard` | 仪表盘 | ✅ 已落地 |
 | `chat` | AI 助手 | ✅ 已落地 |
 | `task` | 任务中心 | ✅ 已落地 |
@@ -45,7 +44,7 @@
     from ....services import services
 
     rows = services.project.list(status="进行中")
-    services.session.set_current_project("内网渗透测试")
+    # 项目上下文由每个窗口的 WorkspaceController 独立持有。
 """
 
 from __future__ import annotations
@@ -59,7 +58,6 @@ from .dashboard import DashboardService
 from .knowledge import KnowledgeService
 from .project import ProjectService
 from .recon import ReconService
-from .session import SessionService
 from .setting import SettingService
 from .skill import SkillService
 from .task import TaskService
@@ -78,7 +76,6 @@ __all__ = [
     "ReconService",
     "Service",
     "Services",
-    "SessionService",
     "SettingService",
     "Signal",
     "SkillService",
@@ -100,8 +97,6 @@ class Services:
 
     def __init__(self) -> None:
         # ---------------- 14/14 全部落地 ----------------
-        # 全局
-        self.session = SessionService()
         # 工作台
         self.dashboard = DashboardService()
         self.chat = ChatService()

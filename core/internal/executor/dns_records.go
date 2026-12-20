@@ -48,6 +48,11 @@ func (e *Executor) runDnsRecords(ctx context.Context, t storage.TaskRow, spec to
 
 	// DNS 记录解析只对域名有意义：IP 目标没有"这条域名的记录"可言，
 	// 按失败收尾并写明原因，而不是拼出一个不存在的域名去查。
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行", nil, nil,
+			[]string{"授权状态已失效，DNS 查询未发起"})
+		return
+	}
 	if net.ParseIP(t.Target) != nil {
 		e.finalize(t, false, "目标不是域名",
 			nil, nil, []string{

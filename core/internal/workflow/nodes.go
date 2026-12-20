@@ -57,6 +57,8 @@ type ToolRequest struct {
 	// 记进任务的 config（"这条任务是工作流哪个技能节点产生的"可回溯）。
 	// 普通工具节点为空。
 	SkillID string
+	// IterationIndex 属于循环节点时为从 0 起的项序号；普通节点为 -1。
+	IterationIndex int
 }
 
 // ToolOutcome 是工具节点跑完的结果。
@@ -288,13 +290,14 @@ func execToolChannel(
 	}
 
 	out, err := e.runner.RunTool(ctx, ToolRequest{
-		RunID:   st.RunID,
-		NodeID:  n.ID,
-		Tool:    tool,
-		Target:  target,
-		Ports:   ports,
-		SkillID: call.skillID,
-		ToolArg: call.args,
+		RunID:          st.RunID,
+		NodeID:         n.ID,
+		Tool:           tool,
+		Target:         target,
+		Ports:          ports,
+		SkillID:        call.skillID,
+		ToolArg:        call.args,
+		IterationIndex: -1,
 	})
 	if err != nil {
 		werr := AsError(err)

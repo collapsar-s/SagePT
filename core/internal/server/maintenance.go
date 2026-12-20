@@ -93,12 +93,8 @@ func runMaintenanceOnce(ctx context.Context, deps Deps, reason string) {
 	srv := &systemServer{deps: deps}
 	maintenanceAutoBackup(ctx, srv, reason)
 	maintenanceCleanupRuntime(ctx, deps, reason)
-	// 态势快照（★ 2026-10-26，0033）：每天一行、当天覆盖 —— 没有开关：
-	// 它不是出网/破坏性动作，是一行统计记账（与备份/清理的"可关"不同性质）。
-	// 失败只记日志：缺一天会在下次 GetDashboardTrend 的自愈里补上。
-	if err := deps.Store.RecordDashboardTrend(ctx); err != nil {
-		logging.Warn("[maintenance] ⚠️ 态势快照没记上：%v\n", err)
-	}
+	// P1 起不再生成跨项目业务态势快照：该表曾经每天聚合所有项目的资产/漏洞/
+	// 任务数，是无法按项目解释的派生业务数据。旧表保留用于升级清理。
 }
 
 // maintenanceAutoBackup 自动定时备份：开关开 + 距上次 ≥24h 才跑。

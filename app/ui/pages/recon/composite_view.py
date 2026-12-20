@@ -26,10 +26,10 @@ from ...components.table_page import TablePage
 from ...widgets.inputs import TextInput
 from ....infrastructure.providers import backend as backend_state
 from ....services import services
-from ....services.session import ALL_PROJECTS
 from ....infrastructure.providers.specs.composite import PRESET_NAME
 from ....infrastructure.providers.specs.workflows import RUN_STATUS_TONE
 from ...theme import tokens
+from ...project_context import active_project
 
 
 class _PresetRunsView(TablePage):
@@ -209,20 +209,18 @@ class CompositeView(QWidget):
     def _update_project_hint(self) -> None:
         """把"本次运行属于哪个项目"说清楚（顶栏当前项目的如实转述）。
 
-        「全部项目」或未选择时**如实说不能开始**：综合探测是写入类操作，
+        未打开项目时**如实说不能开始**：综合探测是写入类操作，
         要落到一个具体项目上（核心侧也是这么强制的）——先拦在界面上，
         免得点下去才收到一条底层报错。
         """
-        project_now = services.session.current_project()
-        if project_now and project_now != ALL_PROJECTS:
-            self._project_hint.setText(f"本次运行属于项目「{project_now}」")
-        elif project_now == ALL_PROJECTS:
+        snapshot = active_project(self)
+        if snapshot is not None:
             self._project_hint.setText(
-                "当前是「全部项目」视角 —— 综合探测要落到一个具体项目上，"
-                "请先在顶栏选择具体项目，否则无法开始")
+                f"本次运行属于项目「{snapshot.project_name or snapshot.project_id}」"
+            )
         else:
             self._project_hint.setText(
-                "本次运行还未选定项目 —— 请先在顶栏选择项目，否则无法开始")
+                "当前窗口未打开项目 —— 请先从项目入口打开项目，否则无法开始")
 
     def refresh(self) -> None:
         """页签进入 / 核心事件时刷新。⚠️ 只**查**预置流程在不在，不**建**：
@@ -243,17 +241,14 @@ class CompositeView(QWidget):
         if not target:
             self._notify("请先填写这次探测的目标")
             return
-        project_now = services.session.current_project()
-        if not project_now or project_now == ALL_PROJECTS:
+        snapshot = active_project(self)
+        if snapshot is None:
             # 写入类操作要落到具体项目：核心侧同样会拒（单点强制在核心），
             # 界面这层是"提前少走一趟"+把原因说人话。
-            self._notify(
-                "请先在顶栏选择一个具体项目"
-                + ("（当前是「全部项目」视角）" if project_now == ALL_PROJECTS else "")
-            )
+            self._notify("请先从项目入口打开一个项目")
             return
         result = services.workflow.run_preset(
-            project_name=project_now,
+            project_name=snapshot.project_name or snapshot.project_id,
             target=target,
             ports_text=self._ports.text().strip(),
         )

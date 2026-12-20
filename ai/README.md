@@ -13,8 +13,8 @@
 |---|---|
 | `ai/core/` | 配置加载（`config.py`，**多通道**：`channels` + `default_channel` + 单价 / 思考开关）、密钥存取（`credentials.py`，按通道集中存 `data/runtime/ai.keys.json`，0600）、错误模型（`errors.py`） |
 | `ai/llm/` | 多 Provider 统一接口（`base.py`）+ OpenAI 兼容实现（`openai_compat.py`）+ Anthropic 实现（`anthropic.py`）+ **对话出网唯一出口**（`transport.py`，出网口选项②）+ **通道探测器**（`probe.py`，界面「测试」与 `--live` 共用） |
-| `ai/embedding/` | **知识库向量批（2026-10-03 起，已全部落地）**：模型下载唯一出口（`download.py` —— 手动下载（2026-10-04 改自动为手动：启动绝不自动出网，界面弹窗/按钮人点了才下）+ sha256 逐文件校验 + 手动放置同套安检 + 出网台账 + 下载幂等）+ **向量编码器**（`encoder.py`，onnxruntime 懒加载，CLS + L2，批量 bs=16）+ **向量库包装**（`store.py`，ChromaDB 遥测显式关闭，upsert 幂等 / 查询 / 模型指纹登记）+ **建索引状态机**（`indexer.py`，逐文档推进 + 单飞锁 + 孤儿向量对账） |
-| `ai/rag/` | **RRF 融合检索（2026-10-03）**：`fuse.py`（动态权重 + RRF_K=60，按 `chunk_id` 对齐去重）+ `search.py`（`hybrid_search` —— 先验模型再碰向量库、指纹与维度双校验、**绝不抛错**、任何失败降级并带人话原因） |
+| `ai/embedding/` | **知识库向量批（2026-10-03 起，已全部落地；P5 收口）**：模型下载唯一出口（`download.py` —— 手动下载 + sha256 逐文件校验 + 手动放置同套安检 + 出网台账 + 下载幂等）+ **向量编码器**（`encoder.py`，onnxruntime 懒加载，CLS + L2，批量 bs=16）+ **按作用域集合的向量库包装**（`store.py`，ChromaDB 遥测显式关闭，集合名必须显式给出、upsert 幂等 / 查询 / 模型指纹登记）+ **索引运行进度事实**（`indexer.py`，只记录本轮进度，向量写入只在 `ai/rag/search.py`） |
+| `ai/rag/` | **作用域向量检索与索引（P4/P5）**：`search.py` 的 `scoped_semantic_candidates`（只按核心给出的作用域集合查询，缺集合/允许集合 fail-closed，只返回 chunk_id/doc_id/distance）与 `index_scoped_documents`（按核心推送的文档与集合名建索引）；旧全局 `hybrid_search` / 全库索引 / 全局 `kb_chunks` 回退已整体删除 |
 | 界面 | 「工具与集成 → 模型配置」页已接真（客户端配置，不经过数据源接口；见 `app/infrastructure/ai_channels.py` 缝合层） |
 
 **现在能做什么**：在界面上添加 / 编辑 / 删除多个模型服务（OpenAI 兼容 + Anthropic 两种格式）、

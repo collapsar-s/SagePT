@@ -41,47 +41,16 @@ const (
 
 // StartScheduler 拉起计划任务调度循环，返回停止函数（照 StartMaintenance 同一形态）。
 func StartScheduler(ctx context.Context, deps Deps) func() {
-	done := make(chan struct{})
-	// seen 是"上一轮见过的 next_run"（plan id → 那时看到的槽位）。
-	// 进程重启即清空 —— 重启后第一次看到已到期的计划，按"离线错过"跳过，这就是口径。
-	seen := map[string]string{}
-	run := func(reason string) {
-		schedulerTick(ctx, deps, seen, time.Now(), reason)
-	}
-	go func() {
-		select {
-		case <-time.After(schedulerFirstWait):
-			run("启动首轮")
-		case <-done:
-			return
-		}
-	}()
-	go func() {
-		ticker := time.NewTicker(schedulerTickInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				run("每分钟")
-			case <-done:
-				return
-			}
-		}
-	}()
-	return func() { close(done) }
+	// 定时计划保持休眠。P1 不启动任何无人值守触发；未来恢复必须先设计独立、
+	// 有明确撤销与到期语义的执行授权，不能复用曾经打开过的项目。
+	return func() {}
 }
 
 // schedulerTick 跑一轮：读启用计划 → 逐条判到期 → 触发或跳过。
 // 任何一条失败都不影响其余计划（一条卡死不该停摆别人的钟）。
 func schedulerTick(ctx context.Context, deps Deps, seen map[string]string, now time.Time, reason string) {
-	plans, err := deps.Store.ListEnabledPlans(ctx)
-	if err != nil {
-		log.Printf("[scheduler] 读到期清单失败（%s）：%v", reason, err)
-		return
-	}
-	for _, p := range plans {
-		schedulerTickOne(ctx, deps, seen, p, now)
-	}
+	// P1 fail-closed: there is no valid unattended project execution context.
+	return
 }
 
 // schedulerTickOne 处理一条计划的到期判定。
@@ -137,7 +106,8 @@ func firePlan(ctx context.Context, deps Deps, p storage.PlanRow, due, now time.T
 		"plan_id":   p.ID,
 		"plan_name": p.Name,
 	})
-	t, serr := createTaskCore(ctx, deps, createTaskArgs{
+	lifecycle := newTaskLifecycle(deps)
+	t, serr := lifecycle.submit(ctx, createTaskArgs{
 		ProjectID: p.ProjectID,
 		Type:      taskTypeForTool(p.Tool),
 		Tool:      p.Tool,
@@ -147,7 +117,13 @@ func firePlan(ctx context.Context, deps Deps, p storage.PlanRow, due, now time.T
 		Actor:     audit.ActorSystem,
 		IdemKey:   idemKey,
 		Config:    string(cfg),
-		Purpose:   "计划任务到期触发",
+		Origin: storage.TaskOriginRow{
+			Channel: "scheduler",
+			RootRef: p.ID,
+			Label: fmt.Sprintf("计划任务「%s」· %s",
+				clipText(p.Name, 80), due.UTC().Format(time.RFC3339)),
+		},
+		Purpose: "计划任务到期触发",
 		// 归档项目那句用动作名：计划这条路上使用者看到的动作是"到期自动发任务"。
 		ArchivePurpose: "到期自动发任务",
 	})
@@ -164,7 +140,7 @@ func firePlan(ctx context.Context, deps Deps, p storage.PlanRow, due, now time.T
 	}
 	publishTaskEvent(deps, t.ProjectID, t.ID, t.Status, t.Progress, "")
 
-	started, serr2 := deps.Executor.Start(ctx, t.ID)
+	started, serr2 := lifecycle.start(ctx, t.ID)
 	if serr2 != nil {
 		publishTaskEvent(deps, t.ProjectID, t.ID, t.Status, t.Progress, "")
 		// 任务已建（审计在 createTaskCore 里），起跑失败如实记在计划上 —— 不回滚不假装没发过。

@@ -106,6 +106,14 @@ class AIAssistantPage(BasePage):
     def _on_session_selected(self, session_id: str) -> None:
         self.chat_view.load(session_id)
 
+    def open_session(self, session_id: str) -> None:
+        """跨页跳转：选中并打开一条已存在的 AI 会话。"""
+        if services.chat.session(session_id) is None:
+            return
+        self.session_list.reload()
+        self.session_list.set_active(session_id)
+        self.chat_view.load(session_id)
+
     def _on_create_session(self) -> None:
         try:
             created = services.chat.create_session()
@@ -278,4 +286,17 @@ class AIAssistantPage(BasePage):
         """AI 助手没有页面级 Tab，忽略侧边栏三级导航的 Tab 参数。"""
 
     def on_enter(self) -> None:
+        # 对话页实例会被路由缓存；模型配置可能刚在「工具与集成 → 模型配置」
+        # 改过，进入本页时重读一次，新加的模型才会出现在下拉框里。
+        self.chat_view.refresh_model_options()
+        # 项目归档、AI 专线重启等都可能在别的页面发生；右栏权限必须回到
+        # 核心重新读一次，不能沿用上次进入时的能力快照。
+        self.context_panel.refresh()
+        invalidate_mentions = getattr(
+            self.chat_view, "invalidate_mention_catalog", None)
+        if callable(invalidate_mentions):
+            invalidate_mentions()
+        dismiss_mentions = getattr(self.chat_view.input, "dismiss_mentions", None)
+        if callable(dismiss_mentions):
+            dismiss_mentions()
         self.chat_view.input.focus()

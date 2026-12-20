@@ -15,19 +15,9 @@ from typing import Any, Protocol
 class DataProvider(Protocol):
     """数据源协议。真实后端实现必须满足同一套签名。"""
 
-    # 全局
-    # ⚠️ `project_id` 非空 = 「安全数据概览 / 任务概览 / 漏洞风险分布」三块按**该项目**
-    #    口径统计；空串 = 全平台（与核心 `GetGlobalStats` 同口径）。
-    #    「项目概览 / 最近项目」**始终**是全平台口径 —— "平台上一共有几个项目"
-    #    按项目过滤没有意义（工作台设计 Q-2 的划分：全局统计走 `GetGlobalStats`，
-    #    安全数据与任务状态走 `GetProjectStats`）。
-    def dashboard(self, *, project_id: str = "") -> dict[str, Any]: ...
-
-    def project_names(self) -> list[str]: ...
-
-    # 「当前项目」上下文用：按项目名反查 id（界面各处用的是名字，取数筛的是 id）。
-    # 空名 / 查不到 → 空串，不抛错（"没有当前项目"是正常状态，不是异常）。
-    def project_id_by_name(self, name: str) -> str: ...
+    # 工作台只聚合当前窗口作用域内的项目数据；跨项目全局统计和趋势不再
+    # 出现在普通工作空间路径。平台项目目录走 projects()/project_stats()。
+    def dashboard(self) -> dict[str, Any]: ...
 
     # ⚠️ 界面**不用这个**取通知（★ 2026-10-21）：顶栏铃铛读的是客户端的
     #    `NotificationCenter`（`app/ui/notifications.py`）—— 通知是**本次运行的
@@ -44,7 +34,6 @@ class DataProvider(Protocol):
         *,
         keyword: str = "",
         status: str = "",
-        risk: str = "",
         sort: str = "",
     ) -> list[dict[str, Any]]: ...
 
@@ -59,12 +48,11 @@ class DataProvider(Protocol):
     #    核心侧新增的只有"渲染 PDF / 写文件 / 签名 / 记台账"这四件必须单点的事。
     # ⚠️ 写路径（report_generate）同一纪律：界面必须先用
     #    `backend_state.BACKEND_READY` 守卫 —— 空形状会把"没生成"显示成"生成完了"。
-    def reports(self, project_id: str) -> list[dict[str, Any]]: ...
+    def reports(self) -> list[dict[str, Any]]: ...
 
     def report_generate(
         self,
         *,
-        project_id: str,
         title: str,
         fmt: str,
         file_path: str,
@@ -78,11 +66,11 @@ class DataProvider(Protocol):
     def audit_log(
         self,
         *,
-        project_id: str = "",
         actor: str = "",
         event_type: str = "",
         page: int = 1,
         page_size: int = 20,
+        cursor: str = "",
     ) -> dict[str, Any]: ...
 
     def audit_actor_options(self) -> list[dict[str, str]]: ...
@@ -90,18 +78,15 @@ class DataProvider(Protocol):
     def audit_event_options(self) -> list[dict[str, str]]: ...
 
     # 信息探测
-    def recon_stats(self, *, project: str = "") -> list[dict[str, Any]]: ...
+    def recon_stats(self) -> list[dict[str, Any]]: ...
 
     def recon_tasks(
         self,
         *,
         keyword: str = "",
         status: str = "",
-        project: str = "",
         type: str = "",
     ) -> list[dict[str, Any]]: ...
-
-    def recon_projects(self) -> list[str]: ...
 
     def recon_results(
         self,
@@ -118,25 +103,22 @@ class DataProvider(Protocol):
     def recon_result_rules(self) -> list[dict[str, Any]]: ...
 
     # 资产中心
-    def asset_stats(self, *, project: str = "") -> list[dict[str, Any]]: ...
+    def asset_stats(self) -> list[dict[str, Any]]: ...
 
     def assets(
         self,
         *,
         keyword: str = "",
         type: str = "",
-        project: str = "",
         status: str = "",
         risk: str = "",
     ) -> list[dict[str, Any]]: ...
-
-    def asset_projects(self) -> list[str]: ...
 
     def asset(self, asset_id: str) -> dict[str, Any] | None: ...
 
     def asset_detail(self, asset_id: str) -> dict[str, Any] | None: ...
 
-    def asset_relations(self, *, project: str = "") -> dict[str, Any]:
+    def asset_relations(self) -> dict[str, Any]:
         """资产关系链（2026-10-08 关系链批起为真数据）。
 
         ⚠️ 这个声明**曾经被删掉过**（2026-09-21）：当时 `ApiProvider` 从没实现它，
@@ -157,7 +139,7 @@ class DataProvider(Protocol):
     ) -> list[dict[str, Any]]: ...
 
     # 漏洞中心
-    def vuln_stats(self, *, project: str = "") -> list[dict[str, Any]]: ...
+    def vuln_stats(self) -> list[dict[str, Any]]: ...
 
     def vulns(
         self,
@@ -165,11 +147,8 @@ class DataProvider(Protocol):
         keyword: str = "",
         severity: str = "",
         status: str = "",
-        project: str = "",
         type: str = "",
     ) -> list[dict[str, Any]]: ...
-
-    def vuln_projects(self) -> list[str]: ...
 
     def vuln(self, vuln_id: str) -> dict[str, Any] | None: ...
 
@@ -196,6 +175,8 @@ class DataProvider(Protocol):
     def chat_sessions(self, group: str = "") -> list[dict[str, Any]]: ...
 
     def chat_session(self, session_id: str) -> dict[str, Any] | None: ...
+
+    def chat_capability_context(self, session_id: str) -> dict[str, Any]: ...
 
     def chat_messages(self, session_id: str) -> list[dict[str, Any]]: ...
 
@@ -242,7 +223,7 @@ class DataProvider(Protocol):
 
     def workflow_runs(
         self, *, keyword: str = "", status: str = "", trigger: str = "",
-        project_id: str = "", workflow_id: str = "",
+        workflow_id: str = "",
     ) -> list[dict[str, Any]]: ...
 
     def workflow_run_detail(self, run_id: str) -> dict[str, Any] | None: ...
@@ -250,7 +231,7 @@ class DataProvider(Protocol):
     def workflow_draft(self, description: str) -> dict[str, Any]: ...
 
     # 任务中心
-    def task_stats(self, *, project: str = "") -> list[dict[str, Any]]: ...
+    def task_stats(self) -> list[dict[str, Any]]: ...
 
     def tasks(
         self,
@@ -259,14 +240,42 @@ class DataProvider(Protocol):
         status: str = "",
         source: str = "",
         type: str = "",
-        project: str = "",
     ) -> list[dict[str, Any]]: ...
 
-    def task_projects(self) -> list[str]: ...
+    def tasks_page(
+        self,
+        *,
+        keyword: str = "",
+        status: str = "",
+        source: str = "",
+        type: str = "",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]: ...
 
     def task(self, task_id: str) -> dict[str, Any] | None: ...
 
     def task_detail(self, task_id: str) -> dict[str, Any] | None: ...
+
+    def task_attempts(self, task_id: str) -> list[dict[str, Any]] | None: ...
+
+    def authorization_baseline(self) -> dict[str, Any] | None: ...
+
+    def execution_plans(
+        self,
+        *,
+        status: str = "",
+        plan_key: str = "",
+        keyword: str = "",
+    ) -> dict[str, Any]: ...
+
+    def execution_plan(self, plan_id: str) -> dict[str, Any]: ...
+
+    def task_transitions(self, task_id: str) -> list[dict[str, Any]]: ...
+
+    def task_results(
+        self, task_id: str, *, page: int = 1, page_size: int = 200
+    ) -> dict[str, Any] | None: ...
 
     def task_logs(
         self, task_id: str, *, after_seq: int = 0, limit: int = 0
@@ -300,10 +309,53 @@ class DataProvider(Protocol):
     # 知识库写路径（第一批）。⚠️ 界面**必须**用 `backend_state.BACKEND_READY`
     # 守卫后再调 —— 核心没连上时这两个方法抛"连不上"，不冒充"上传/删除成功"。
     def knowledge_doc_upload(
-        self, *, title: str, file_type: str, content: str, project_id: str = ""
+        self, *, title: str, file_type: str, content: str
     ) -> dict[str, Any]: ...
 
     def knowledge_doc_delete(self, doc_id: str) -> dict[str, Any]: ...
+
+    # ---------------- P4 知识域（项目选择/复制/发布/索引）----------------
+    def knowledge_selectable_platform(self) -> list[dict[str, Any]]: ...
+
+    def knowledge_selections(self) -> list[dict[str, Any]]: ...
+
+    def knowledge_set_selection(
+        self, logical_id: str, version_no: int, action: str
+    ) -> dict[str, Any]: ...
+
+    def knowledge_copy_platform(
+        self, logical_id: str, version_no: int, *,
+        title: str = "", idem_key: str = ""
+    ) -> dict[str, Any]: ...
+
+    def knowledge_publish_project(
+        self, doc_id: str, *, preview: bool = True, title: str = "",
+        collection: str = "", idem_key: str = ""
+    ) -> dict[str, Any]: ...
+
+    def knowledge_scope(self) -> dict[str, Any]: ...
+
+    # 平台知识管理（平台上下文）
+    def platform_knowledge_entries(self, *, keyword: str = "") -> dict[str, Any]: ...
+
+    def save_platform_knowledge_draft(
+        self, *, logical_id: str = "", collection: str = "", title: str = "",
+        content: str = "", meta: str = ""
+    ) -> dict[str, Any]: ...
+
+    def publish_platform_knowledge(self, logical_id: str, *, idem_key: str = "") -> dict[str, Any]: ...
+
+    def withdraw_platform_knowledge_version(
+        self, logical_id: str, version_no: int, *, reason: str = ""
+    ) -> dict[str, Any]: ...
+
+    def delete_platform_knowledge_version(self, logical_id: str, version_no: int) -> dict[str, Any]: ...
+
+    def get_platform_knowledge_version(
+        self, logical_id: str, version_no: int
+    ) -> dict[str, Any] | None: ...
+
+    def rebuild_platform_knowledge_index(self, *, fresh: bool = False) -> dict[str, Any]: ...
 
     # ---------------- Payload 速查（B2）----------------
     # 速查台是"主"（payload_items / tool_commands），只读三读一写；
@@ -408,7 +460,7 @@ class DataProvider(Protocol):
 
     def agent_trace(self, run_id: str) -> dict[str, Any] | None: ...
 
-    def agent_run(self, agent_id: str, goal: str, project_id: str, *, channel_id: str = "",
+    def agent_run(self, agent_id: str, goal: str, *, channel_id: str = "",
                   on_chunk: Any, on_note: Any,
                   on_thinking: Any = ...) -> dict[str, Any]: ...
 
@@ -447,6 +499,8 @@ class DataProvider(Protocol):
     def mcp_doc(self) -> dict[str, Any]: ...
 
     def mcp_recent(self) -> dict[str, Any]: ...
+    def mcp_bind_project(self) -> dict[str, Any]: ...
+    def mcp_unbind_project(self) -> dict[str, Any]: ...
 
     def api_keys(
         self, *, keyword: str = "", scope: str = "", status: str = ""

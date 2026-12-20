@@ -49,12 +49,14 @@ class WorkflowRunView(TablePage):
         specs = [
             {"label": "执行总数", "value": str(len(runs)), "icon": "play-circle",
              "tone": "primary"},
-            {"label": "运行中", "value": str(counts.get("运行中", 0)), "icon": "refresh",
+            {"label": "进行中", "value": str(counts.get("运行中", 0) + counts.get("正在取消", 0)),
+             "icon": "refresh",
              "tone": "info"},
             {"label": "已完成", "value": str(counts.get("已完成", 0)), "icon": "check-circle",
              "tone": "success"},
-            {"label": "失败 / 取消", "value": str(
-                counts.get("失败", 0) + counts.get("已取消", 0)), "icon": "x-circle",
+            {"label": "失败 / 停止", "value": str(
+                counts.get("失败", 0) + counts.get("已取消", 0) + counts.get("已停止", 0)),
+             "icon": "x-circle",
              "tone": "danger"},
         ]
 
@@ -68,7 +70,7 @@ class WorkflowRunView(TablePage):
             placeholder="搜索工作流名称、执行编号...",
             search_width=250,
             filters=[
-                ("status", ["全部状态", "运行中", "已完成", "失败", "已取消", "等待中"]),
+                ("status", ["全部状态", "运行中", "正在取消", "已停止", "已完成", "失败", "已取消", "等待中"]),
                 # ⚠️ 触发方式**从这里取，不再本文件硬编码**：此前这里是第三份
                 # 清单（4 项、且写着「任务触发」），与设计 4 值、规格 5 值三处
                 # 各不相同 —— 正是 B0.5 审计的 A-5。现在唯一出处是
@@ -145,8 +147,10 @@ class WorkflowRunView(TablePage):
             menu.addAction("查看节点日志")
             menu.addAction("重跑此流程")
             menu.addSeparator()
-            cancel_action = menu.addAction("取消执行")
-            cancel_action.setEnabled(bool(row.get("_cancelable")))
+            stop_action = menu.addAction("停止流程")
+            stop_cancel_action = menu.addAction("停止并取消任务")
+            stop_action.setEnabled(bool(row.get("_cancelable")))
+            stop_cancel_action.setEnabled(bool(row.get("_cancelable")))
             chosen = menu.exec(self.table.action_menu_pos(index, action))
             if chosen is None:
                 return

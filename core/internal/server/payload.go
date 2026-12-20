@@ -25,7 +25,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -35,7 +34,6 @@ import (
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/event"
-	"github.com/sagept/sagept/core/internal/logging"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 )
@@ -488,14 +486,6 @@ func (s *knowledgeServer) ImportPayloadData(ctx context.Context, req *pb.ImportP
 		return &pb.ImportPayloadDataResponse{Status: ToPB(status.As(werr))}, nil
 	}
 
-	// 导入成功 → 立刻叫 AI 建索引（2026-10-05 所有者裁定：导入后不再干等巡检）。
-	// 只在**真的写入了新条目**时触发 —— 写入 0（全是已存在 / 坏条目）没有新数据
-	// 要建，触发也是空转。⚠️ 落点取"写入成功（werr==nil）"而不是"审计 Commit
-	// 成功"：Commit 失败仍算导入成功（数据已落库），等它会让新数据不触发。
-	if resp.PayloadsWritten+resp.ToolsWritten > 0 {
-		s.triggerIndexAfterImport(ctx)
-	}
-
 	if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, sessionID); err != nil {
 		s.deps.Bus.Publish(event.Event{
 			Type: event.AuditDegraded, Source: "core", Actor: audit.ActorSystem,
@@ -503,30 +493,6 @@ func (s *knowledgeServer) ImportPayloadData(ctx context.Context, req *pb.ImportP
 		})
 	}
 	return resp, nil
-}
-
-// triggerIndexAfterImport 导入成功后的自动建索引触发（**异步、不阻塞导入返回**）。
-//
-// 与设置页「重建索引」共用唯一出口 `vectorRebuildRequest` —— 本仓库红线：
-// 同一件事只留一个入口。此处**不重置状态、不记审计**：它不是"人在界面上要求
-// 重算"，只是把刚落库的新数据交给 AI 补算（fresh=false，只补没算完的）。
-//
-// 失败**不影响导入结果**（导入本身已经成功）：只记一行日志；AI 不在时由每
-// 600 秒的巡检兜底，界面文案如实说明（"若 AI 未连接，等它就绪后自动补跑"）。
-func (s *knowledgeServer) triggerIndexAfterImport(ctx context.Context) {
-	go func() {
-		// 脱离请求生命周期：导入 RPC 马上返回，不能让它把触发掐掉。
-		started, detail, err := vectorRebuildRequest(
-			contextWithoutCancel(ctx), s.deps.AIBridge, false)
-		if err != nil {
-			// 「没接线」是预期状态（AI 没起），不打日志；真·失败才留痕。
-			if !errors.Is(err, errVectorAIBridgeAbsent) {
-				logging.Warn("[core] ⚠️ 导入后自动建索引未触发：%v\n", err)
-			}
-			return
-		}
-		logging.Info("[core] 导入后自动建索引：started=%t %s\n", started, detail)
-	}()
 }
 
 // ---------------------------------------------------------------------------

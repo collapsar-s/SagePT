@@ -70,3 +70,79 @@ class PlaceholderPage(BasePage):
             1,
         )
         self.add(card, 1)
+
+
+class UnavailableCapabilityPage(BasePage):
+    """Explicit P1-disabled capability state inside an opened workspace."""
+
+    def __init__(self, page_key: str, window: QWidget | None = None):
+        super().__init__(window)
+        self.page_key = page_key
+        group, item = breadcrumb(page_key)
+        icon = _MODULE_ICONS.get(page_key, "box")
+        descriptions = {
+            "ai_assistant": (
+                "AI 对话与能力上下文在 P1 已关闭；跨进程执行授权与迟到结果"
+                "收口属于 P3。本页不重新接线旧对话入口。"
+            ),
+            "workflow": (
+                "工作流与智能体编排在 P1 已关闭；其逐节点项目作用域校验"
+                "属于 P3。本页保留入口并明确不可用。"
+            ),
+            "agents": (
+                "智能体运行与工具派发在 P1 已关闭；执行授权收口属于 P3。"
+                "本页不开放旧全局运行入口。"
+            ),
+            "skills": (
+                "项目技能写读在 P1 已关闭；技能归属与执行授权属于 P3。"
+                "平台预置导入仍可由平台维护流程处理。"
+            ),
+            "knowledge": (
+                "知识检索、导入与向量索引在 P1 已关闭；系统知识、平台共享"
+                "知识与项目知识域属于 P4。本页不接入旧全局检索。"
+            ),
+        }
+        self.add_header(
+            item,
+            description=f"{group} / {item} · 当前项目能力尚未开放",
+        )
+        card = Card()
+        card.add(
+            EmptyState(
+                icon=icon,
+                title=f"{item} · 当前不可用",
+                description=descriptions.get(
+                    page_key,
+                    "该能力在 P1 项目隔离改造中已关闭，P2 不重新接线。",
+                ),
+            ),
+            1,
+        )
+        self.add(card, 1)
+
+
+class CapabilityUnavailablePanel(QWidget):
+    """Embeddable explicit-unavailable state for a tab or submodule."""
+
+    def __init__(
+        self,
+        title: str,
+        description: str,
+        *,
+        icon: str = "lock",
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        from PyQt6.QtWidgets import QVBoxLayout
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        card = Card()
+        card.add(
+            EmptyState(icon=icon, title=title, description=description),
+            1,
+        )
+        lay.addWidget(card, 1)
+
+    def refresh(self) -> None:
+        pass

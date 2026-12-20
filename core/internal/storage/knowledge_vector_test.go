@@ -2,17 +2,20 @@ package storage
 
 // 向量状态（2026-10-03 向量批批次③）的存储层口径：
 // 状态推进是唯一写入口、崩溃遗留要被接手、模型指纹是登记的咽喉项。
+// P5：全部入口都按项目作用域集合工作，旧全局集合 kb_chunks 已从存储层退出。
 
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 )
 
 func TestSetKnowledgeDocVectorStatusTransitions(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	doc := seedKnowledgeDoc(t, s, "向量状态推进")
+	project := mustProject(t, s, "向量状态项目")
+	doc := seedProjectKnowledgeDoc(t, s, project.ID, "向量状态推进")
 
 	// pending → in_progress → done（带模型指纹）
 	if err := s.SetKnowledgeDocVectorStatus(ctx, doc.ID, VectorStatusInProgress, "", 0, ""); err != nil {
@@ -62,12 +65,15 @@ func TestSetKnowledgeDocVectorStatusTransitions(t *testing.T) {
 	}
 }
 
-func TestListKnowledgeDocsPendingVectorIncludesCrashLeftovers(t *testing.T) {
+func TestListProjectDocsPendingVectorIncludesCrashLeftovers(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	pendingDoc := seedKnowledgeDoc(t, s, "排队中")
-	leftoverDoc := seedKnowledgeDoc(t, s, "崩溃遗留")
-	doneDoc := seedKnowledgeDoc(t, s, "已完成")
+	project := mustProject(t, s, "待向量化项目")
+	other := mustProject(t, s, "别的项目")
+	pendingDoc := seedProjectKnowledgeDoc(t, s, project.ID, "排队中")
+	leftoverDoc := seedProjectKnowledgeDoc(t, s, project.ID, "崩溃遗留")
+	doneDoc := seedProjectKnowledgeDoc(t, s, project.ID, "已完成")
+	foreignDoc := seedProjectKnowledgeDoc(t, s, other.ID, "别项目排队中")
 
 	if err := s.SetKnowledgeDocVectorStatus(ctx, leftoverDoc.ID, VectorStatusInProgress, "", 0, ""); err != nil {
 		t.Fatal(err)
@@ -79,7 +85,7 @@ func TestListKnowledgeDocsPendingVectorIncludesCrashLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	docs, err := s.ListKnowledgeDocsPendingVector(ctx)
+	docs, err := s.ListProjectDocsPendingVector(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("列待处理失败: %v", err)
 	}
@@ -93,51 +99,73 @@ func TestListKnowledgeDocsPendingVectorIncludesCrashLeftovers(t *testing.T) {
 	if got[doneDoc.ID] {
 		t.Fatalf("done 的不该回来")
 	}
+	if got[foreignDoc.ID] {
+		t.Fatalf("别的项目的待向量化文档不得混入当前项目: %v", docs)
+	}
 }
 
-func TestUpsertVectorCollectionInfoGuardsModelSwitch(t *testing.T) {
+func TestUpsertScopedVectorCollectionInfoGuardsModelSwitch(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
+	project := mustProject(t, s, "向量登记项目")
+	collection := "kb_project_" + project.ID
 
 	// 首行登记（向量批要写的"第一行"）
-	if err := s.UpsertVectorCollectionInfo(ctx, KnowledgeVectorCollection, "bge-m3-int8", 1024, 42, 342); err != nil {
+	if err := s.UpsertScopedVectorCollectionInfo(ctx, collection, "project", project.ID, "", 0,
+		"bge-m3-int8", 1024, 42, 342); err != nil {
 		t.Fatalf("首行登记失败: %v", err)
 	}
 	// 同模型重报（幂等收工上报）：允许，计数刷新
-	if err := s.UpsertVectorCollectionInfo(ctx, KnowledgeVectorCollection, "bge-m3-int8", 1024, 43, 350); err != nil {
+	if err := s.UpsertScopedVectorCollectionInfo(ctx, collection, "project", project.ID, "", 0,
+		"bge-m3-int8", 1024, 43, 350); err != nil {
 		t.Fatalf("同模型重报失败: %v", err)
 	}
 	// ⚠️ D-27 第①道：换模型 = 换坐标系 —— 必须拒绝，绝不静默覆盖
-	if err := s.UpsertVectorCollectionInfo(ctx, KnowledgeVectorCollection, "other-model", 768, 1, 1); err == nil {
+	if err := s.UpsertScopedVectorCollectionInfo(ctx, collection, "project", project.ID, "", 0,
+		"other-model", 768, 1, 1); err == nil {
 		t.Fatalf("换模型直接切换必须被拒绝（强制全量重建那条路还没接）")
 	}
 	// 参数缺指纹：显式拒绝
-	if err := s.UpsertVectorCollectionInfo(ctx, KnowledgeVectorCollection, "", 1024, 1, 1); err == nil {
+	if err := s.UpsertScopedVectorCollectionInfo(ctx, collection, "project", project.ID, "", 0,
+		"", 1024, 1, 1); err == nil {
 		t.Fatalf("缺 model_id 必须被拒绝")
+	}
+	// 集合名必须显式给出作用域集合，旧全局名不再被登记入口接受。
+	if !strings.HasPrefix(collection, "kb_project_") || collection == "kb_chunks" {
+		t.Fatalf("项目集合名必须按作用域命名: %s", collection)
 	}
 }
 
-func TestResetVectorStatesAndCollectionInfo(t *testing.T) {
-	// D-17「换模型强制全量重建」的重置半边：全库打回 pending + 撤指纹登记。
+func TestResetProjectVectorStatesAndCollectionInfo(t *testing.T) {
+	// D-17「换模型强制全量重建」的重置半边：本项目打回 pending + 撤指纹登记。
 	// 顺序契约：先重置，再重跑 —— 旧指纹留着会被 D-27 第①道拒绝（这正是闸的作用）。
 	s := openTestStore(t)
 	ctx := context.Background()
-	doc := seedKnowledgeDoc(t, s, "要重置的文档")
+	project := mustProject(t, s, "向量重置项目")
+	other := mustProject(t, s, "向量重置别的项目")
+	doc := seedProjectKnowledgeDoc(t, s, project.ID, "要重置的文档")
+	foreign := seedProjectKnowledgeDoc(t, s, other.ID, "别的项目文档")
+	collection := "kb_project_" + project.ID
 
 	if err := s.SetKnowledgeDocVectorStatus(ctx, doc.ID, VectorStatusDone, "old-model", 768, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpsertVectorCollectionInfo(ctx, KnowledgeVectorCollection, "old-model", 768, 1, 1); err != nil {
+	if err := s.SetKnowledgeDocVectorStatus(ctx, foreign.ID, VectorStatusDone, "old-model", 768, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertScopedVectorCollectionInfo(ctx, collection, "project", project.ID, "", 0,
+		"old-model", 768, 1, 1); err != nil {
 		t.Fatal(err)
 	}
 
 	// 换模型直接登记：被 D-27 第①道拒绝
-	if err := s.UpsertVectorCollectionInfo(ctx, KnowledgeVectorCollection, "new-model", 1024, 0, 0); err == nil {
+	if err := s.UpsertScopedVectorCollectionInfo(ctx, collection, "project", project.ID, "", 0,
+		"new-model", 1024, 0, 0); err == nil {
 		t.Fatalf("旧登记还在时换模型必须被拒绝")
 	}
 
-	// 重置：文档状态归 pending（清指纹），登记行撤销
-	n, err := s.ResetVectorStates(ctx)
+	// 重置：只影响本项目文档与登记行。
+	n, err := s.ResetProjectVectorStates(ctx, project.ID)
 	if err != nil || n != 1 {
 		t.Fatalf("重置应影响 1 行: %d %v", n, err)
 	}
@@ -145,21 +173,28 @@ func TestResetVectorStatesAndCollectionInfo(t *testing.T) {
 	if got.VectorStatus != VectorStatusPending || got.EmbedModel != "" || got.EmbedDim != 0 {
 		t.Fatalf("重置后应回到 pending 且无指纹: %+v", got)
 	}
-	if err := s.DeleteVectorCollectionInfo(ctx, KnowledgeVectorCollection); err != nil {
-		t.Fatal(err)
+	untouched, _ := s.GetKnowledgeDoc(ctx, foreign.ID)
+	if untouched.VectorStatus != VectorStatusDone || untouched.EmbedModel != "old-model" {
+		t.Fatalf("重置不得影响别的项目: %+v", untouched)
 	}
 	// 之后再登记新模型：畅通（重建流程成立）
-	if err := s.UpsertVectorCollectionInfo(ctx, KnowledgeVectorCollection, "new-model", 1024, 0, 0); err != nil {
+	if err := s.UpsertScopedVectorCollectionInfo(ctx, collection, "project", project.ID, "", 0,
+		"new-model", 1024, 0, 0); err != nil {
 		t.Fatalf("重置后应允许登记新模型: %v", err)
+	}
+	if removed, err := s.DeleteVectorCollectionRowsForScope(ctx, "project", project.ID); err != nil || removed != 1 {
+		t.Fatalf("按作用域删除登记行失败: %d %v", removed, err)
 	}
 }
 
-func TestListKnowledgeDocIDs(t *testing.T) {
+func TestListKnowledgeDocIDsScopedExcludesOtherProjects(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	a := seedKnowledgeDoc(t, s, "甲")
-	b := seedKnowledgeDoc(t, s, "乙")
-	ids, err := s.ListKnowledgeDocIDs(ctx)
+	projectA := mustProject(t, s, "文档 id 项目甲")
+	projectB := mustProject(t, s, "文档 id 项目乙")
+	a := seedProjectKnowledgeDoc(t, s, projectA.ID, "甲")
+	b := seedProjectKnowledgeDoc(t, s, projectB.ID, "乙")
+	ids, err := s.ListKnowledgeDocIDsScoped(ctx, projectA.ID)
 	if err != nil {
 		t.Fatalf("列 id 失败: %v", err)
 	}
@@ -167,16 +202,21 @@ func TestListKnowledgeDocIDs(t *testing.T) {
 	for _, id := range ids {
 		got[id] = true
 	}
-	if !got[a.ID] || !got[b.ID] {
-		t.Fatalf("全量 id 应包含两份文档，实际 %v", ids)
+	if !got[a.ID] {
+		t.Fatalf("应包含本项目文档，实际 %v", ids)
+	}
+	if got[b.ID] {
+		t.Fatalf("不得返回其他项目文档 id: %v", ids)
 	}
 }
 
-// seedKnowledgeDoc 造一份已入库的测试文档（切片数 ≥1，走真实切片器）。
-func seedKnowledgeDoc(t *testing.T, s *Store, title string) KnowledgeDocRow {
+// seedProjectKnowledgeDoc 造一份归属项目的已入库文档（切片数 ≥1，走真实切片器）。
+func seedProjectKnowledgeDoc(t *testing.T, s *Store, projectID, title string) KnowledgeDocRow {
 	t.Helper()
 	ctx := context.Background()
 	doc := NewKnowledgeDoc(KnowledgeCollectionUserNotes, KnowledgeSourceFile, "", title)
+	doc.OwnerKind = "project"
+	doc.ProjectID = projectID
 	doc.ContentHash = "hash-" + title
 	text := "# " + title + "\n\n第一段内容，用于生成至少一个切片。\n\n```bash\nnmap -sT 127.0.0.1\n```\n"
 	chunks := ChunkContent(text)

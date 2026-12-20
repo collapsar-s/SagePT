@@ -8,9 +8,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sagept/sagept/core/internal/agent"
 	"github.com/sagept/sagept/core/internal/aibridge"
 	"github.com/sagept/sagept/core/internal/aichat"
 	"github.com/sagept/sagept/core/internal/audit"
+	"github.com/sagept/sagept/core/internal/executionauth"
+	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 	"github.com/sagept/sagept/core/internal/task"
 	"github.com/sagept/sagept/core/internal/tools"
@@ -31,25 +34,33 @@ import (
 // 单会话累计 20 次）：核心进程活着就管得住每一次 tool.invoke，超过即拒。
 // 计数在内存里 —— 核心重启归零，这是如实的行为（重启后审计链还在，账不丢）。
 func AIDispatcher(deps Deps) func(string, json.RawMessage) (any, *aibridge.RPCError) {
+	dispatch := AIDispatcherContext(deps)
+	return func(method string, params json.RawMessage) (any, *aibridge.RPCError) {
+		return dispatch(context.Background(), method, params)
+	}
+}
+
+// AIDispatcherContext 与 AIDispatcher 同一条白名单/预算/路由链，额外接收
+// 本次 Python 请求的生命周期。只有 capability.invoke 使用它；旧调用方仍可
+// 通过 AIDispatcher 走同一实现，行为不变。
+func AIDispatcherContext(deps Deps) func(context.Context, string, json.RawMessage) (any, *aibridge.RPCError) {
 	// 预算表由 main.go 装填进 Deps（与智能体服务共享同一张 —— SetSessionLimit
 	// 的登记才对分发器生效）；Deps 没带（部分单测直调）就自造一张，行为不变。
 	budget := deps.ToolBudget
 	if budget == nil {
 		budget = NewAIToolBudget()
 	}
-	return func(method string, params json.RawMessage) (any, *aibridge.RPCError) {
+	return func(ctx context.Context, method string, params json.RawMessage) (any, *aibridge.RPCError) {
 		if !aibridge.PeerMethodAllowed(method) {
 			return nil, aibridge.RejectPeerMethod(method)
 		}
 		switch method {
+		case "execution.check":
+			return aiExecutionCheck(ctx, deps, params)
 		case "tool.invoke":
-			return aiToolInvoke(deps, budget, params)
-		case "knowledge.search":
-			return aiKnowledgeSearch(deps, params)
-		case "knowledge.chunks":
-			return aiKnowledgeChunks(deps, params)
-		case "knowledge.vector_report":
-			return aiKnowledgeVectorReport(deps, params)
+			return aiToolInvoke(ctx, deps, budget, params)
+		case "capability.invoke":
+			return aiCapabilityInvoke(ctx, deps, budget, params)
 		default:
 			// 白名单说有、分发说没有 = 白名单与实现脱节，这不该发生（见白名单注释）
 			return nil, &aibridge.RPCError{Code: aibridge.CodeMethodNotFound,
@@ -109,15 +120,37 @@ func (b *AIToolBudget) take(sessionID string, max int) (bool, int) {
 // 返回里如实带上当前状态与任务编号。
 const aiToolWaitTimeout = 10 * time.Minute
 
+type aiExecutionCheckParams struct {
+	ExecutionAuth string `json:"execution_auth"`
+	Stage         string `json:"stage"`
+}
+
+func aiExecutionCheck(
+	ctx context.Context, deps Deps, raw json.RawMessage,
+) (any, *aibridge.RPCError) {
+	var p aiExecutionCheckParams
+	if err := decodeStrictJSON(raw, &p); err != nil {
+		return nil, &aibridge.RPCError{
+			Code:    aibridge.CodeInvalidParams,
+			Message: "execution.check 的参数不是约定形状：" + err.Error(),
+		}
+	}
+	if _, _, serr := validateExecutionAuthorization(
+		ctx, deps, p.ExecutionAuth, "", ""); serr != nil {
+		return nil, executionAuthRPCError(serr)
+	}
+	return map[string]any{"ok": true}, nil
+}
+
 // aiToolInvokeParams 是 tool.invoke 的请求参数（merge 方案 §3.5.1 + L3 批扩展）。
 //
 // ⚠️ 没有 `type` 字段：任务类型由核心从工具规格推导（`taskTypeForTool`），
 // 不信 AI 自己说的 —— 与工作流工具节点同一口径。
 type aiToolInvokeParams struct {
-	ProjectID string `json:"project_id"`
-	Tool      string `json:"tool"`
-	Target    string `json:"target"`
-	Ports     []int  `json:"ports"`
+	ExecutionAuth string `json:"execution_auth"`
+	Tool          string `json:"tool"`
+	Target        string `json:"target"`
+	Ports         []int  `json:"ports"`
 	// Args 是**工具声明的其余参数**（★ 2026-10-26 全参数化）：模型按工具参数表
 	// 填的键值（如 httpreq 的 method/headers/body），逐键核对登记表的
 	// `InvokeConfigKeys` 白名单后才合并进任务 config —— 白名单为空的工具
@@ -127,10 +160,8 @@ type aiToolInvokeParams struct {
 	// 归执行器，别在分发器里长出第二个真相源。
 	Args map[string]any `json:"args"`
 	// IdemKey 可选：AI 重试 / 一次推理里重复决定调同一工具时，不重复建任务。
-	IdemKey string `json:"idem_key"`
-	// SessionID 可选：这场对话的编号，落进任务 Config —— 事后能回答
-	// "这条任务是哪场对话让建的"（对话账本 P1-1 的表就在同一张库里）。
-	SessionID string `json:"session_id"`
+	IdemKey    string `json:"idem_key"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
 	// UntrustedContext 是 Python 侧**如实上报**的"本轮上下文是否已含不可信内容"。
 	//
 	// 为什么需要自报（L3 权限降级，设计 §5.10.2）：账本里的 untrusted 列要等
@@ -154,18 +185,25 @@ type aiToolInvokeParams struct {
 //
 // 审计：建任务的三段式里 Actor=ai-agent / Source=ai（P1-3）——
 // AI 建的任务在审计链上与人的动作**分得出来**，但同一件事不记两条。
-func aiToolInvoke(deps Deps, budget *AIToolBudget, raw json.RawMessage) (any, *aibridge.RPCError) {
+func aiToolInvoke(
+	parent context.Context, deps Deps, budget *AIToolBudget, raw json.RawMessage,
+) (any, *aibridge.RPCError) {
 	var p aiToolInvokeParams
-	if err := json.Unmarshal(raw, &p); err != nil {
+	if err := decodeStrictJSON(raw, &p); err != nil {
 		return nil, &aibridge.RPCError{Code: aibridge.CodeInvalidParams,
-			Message: "tool.invoke 的参数不是约定形状（需要 project_id / tool / target，可选 ports / idem_key / session_id）: " + err.Error()}
+			Message: "tool.invoke 的参数不是约定形状（需要 execution_auth / tool / target）: " + err.Error()}
 	}
 	if trimEmpty(p.Target) == "" {
 		return nil, &aibridge.RPCError{Code: aibridge.CodeInvalidParams,
 			Message: "tool.invoke 缺 target —— 不知道对谁执行"}
 	}
+	auth, authCtx, serr := validateExecutionAuthorization(
+		parent, deps, p.ExecutionAuth, executionauth.KindAgentRun, "")
+	if serr != nil {
+		return nil, executionAuthRPCError(serr)
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), aiToolWaitTimeout+30*time.Second)
+	ctx, cancel := context.WithTimeout(authCtx, aiToolWaitTimeout+30*time.Second)
 	defer cancel()
 
 	// 工具规格解析一次，三处共用（L3 判据 / 参数白名单 / 未登记拒绝原话）——
@@ -176,32 +214,34 @@ func aiToolInvoke(deps Deps, budget *AIToolBudget, raw json.RawMessage) (any, *a
 		// 未登记 / 已禁用等拒绝原样放行 —— 与降级时同一句人话
 		return nil, &aibridge.RPCError{Code: aibridge.CodeInvalidParams, Message: specErr.Message}
 	}
+	if !auth.AllowsTool(spec.Name) {
+		return nil, &aibridge.RPCError{Code: aibridge.CodeInvalidParams,
+			Message: "工具「" + spec.DisplayName + "」不在这次执行授权的允许工具集合里"}
+	}
+	run, allowedTools, rerr := aiToolInvokeCaller(ctx, deps, auth)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if !allowedTools[spec.Name] {
+		return nil, &aibridge.RPCError{Code: aibridge.CodeInvalidParams,
+			Message: "工具「" + spec.DisplayName + "」不在这次智能体运行的已启用技能里"}
+	}
 
 	// ── L3 权限降级（设计 §5.10.2：含不可信内容 → 只允许白名单只读工具）──────
 	//
 	// 判据两路取并集，一路查不到就按"降级"处理（fail-closed）：
 	//   ① Python 侧如实上报（覆盖同一轮内的空窗，见字段注释）；
-	//   ② 账本跨轮判据：来源上下文出现过任何 untrusted 标记即成立 ——
-	//     来源是**对话**查 ai_messages，是**智能体运行**查 agent_runs
-	//     （tool.invoke 只可能来自这两条链；先查对话、查无再查运行）。
-	//     且**一旦成立不自动解除**（查库失败同样按降级处理）。
+	//   ② 账本跨轮判据：来源智能体运行出现过任何 untrusted 标记即成立。
+	//     tool.invoke 只可能来自正在执行的智能体运行（AI 对话只下发
+	//     capability.invoke 能力清单、不下发技能工具，且调用者闸门会拒绝
+	//     AI 会话）；运行一旦被污染便**不自动解除**（查库失败同样按降级处理）。
 	// 拦截必须在建任务之前：createTaskCore 一旦成功就是一条真任务（带审计），
 	// "先建任务再拒绝"会留下一条永远不跑的死任务。
 	degraded := p.UntrustedContext
-	if !degraded && trimEmpty(p.SessionID) != "" {
-		has, qerr := deps.Store.SessionHasUntrusted(ctx, p.SessionID)
-		switch {
-		case qerr != nil:
+	if !degraded {
+		hasAgent, aerr := deps.Store.AgentRunHasUntrusted(ctx, auth.RunID)
+		if aerr != nil || hasAgent {
 			degraded = true
-		case has:
-			degraded = true
-		default:
-			// 不是对话账本里的会话 → 是智能体运行（两条链共用 tool.invoke）；
-			// 两边都查不到 = 全新上下文，才不降级。
-			hasAgent, aerr := deps.Store.AgentRunHasUntrusted(ctx, p.SessionID)
-			if aerr != nil || hasAgent {
-				degraded = true
-			}
 		}
 	}
 	if degraded && !aiToolAllowedWhenUntrusted(spec) {
@@ -237,12 +277,10 @@ func aiToolInvoke(deps Deps, budget *AIToolBudget, raw json.RawMessage) (any, *a
 	// 三级刹车的第三级（设计 §5.4：单会话累计 20 次）：核心进程活着就管得住
 	// 每一次调用，超限即拒（专用错误码 —— Python 侧把它当终态，不再重试）。
 	// 会话编号为空（直接 API 调试）不计数。
-	if p.SessionID != "" {
-		limits := aichat.DefaultLimits().Sanitize()
-		if ok, used := budget.take(p.SessionID, limits.MaxToolCallsSession); !ok {
-			return nil, &aibridge.RPCError{Code: aibridge.CodeToolBudget,
-				Message: aibridge.ToolBudgetMessage(p.SessionID, used, limits.MaxToolCallsSession)}
-		}
+	limits := aichat.DefaultLimits().Sanitize()
+	if ok, used := budget.take(auth.RunID, limits.MaxToolCallsSession); !ok {
+		return nil, &aibridge.RPCError{Code: aibridge.CodeToolBudget,
+			Message: aibridge.ToolBudgetMessage(auth.RunID, used, limits.MaxToolCallsSession)}
 	}
 
 	// 任务 config：附加参数先放、会话编号**后放**（后者恒赢 —— AI 伪造不了它，
@@ -251,18 +289,35 @@ func aiToolInvoke(deps Deps, budget *AIToolBudget, raw json.RawMessage) (any, *a
 	for k, v := range p.Args {
 		cfgMap[k] = v
 	}
-	cfgMap["ai_session_id"] = trimEmpty(p.SessionID)
+	cfgMap["ai_session_id"] = auth.RunID
 	cfg, _ := json.Marshal(cfgMap)
-	t, serr := createTaskCore(ctx, deps, createTaskArgs{
-		ProjectID:      p.ProjectID,
-		Type:           taskTypeForTool(p.Tool),
-		Tool:           p.Tool,
-		Target:         p.Target,
-		Source:         audit.SourceAI,
-		Actor:          audit.ActorAIAgent,
-		Ports:          p.Ports,
-		IdemKey:        p.IdemKey,
-		Config:         string(cfg),
+	auth, authCtx, serr = validateExecutionAuthorization(
+		parent, deps, p.ExecutionAuth, executionauth.KindAgentRun, auth.RunID)
+	if serr != nil {
+		return nil, executionAuthRPCError(serr)
+	}
+	if !auth.AllowsTool(spec.Name) {
+		return nil, &aibridge.RPCError{Code: aibridge.CodeInvalidParams,
+			Message: "执行授权不再允许该工具"}
+	}
+	lifecycle := newTaskLifecycle(deps)
+	t, serr := lifecycle.submit(ctx, createTaskArgs{
+		ProjectID: auth.ProjectID,
+		Type:      taskTypeForTool(p.Tool),
+		Tool:      p.Tool,
+		Target:    p.Target,
+		Source:    audit.SourceAI,
+		Actor:     audit.ActorAIAgent,
+		Ports:     p.Ports,
+		IdemKey:   p.IdemKey,
+		Config:    string(cfg),
+		Origin: storage.TaskOriginRow{
+			Channel:   audit.SourceAI,
+			RootRef:   run.ID,
+			ParentRef: auth.UserMessageID,
+			ItemRef:   p.ToolCallID,
+			Label:     "AI 智能体运行",
+		},
 		Purpose:        "为 AI 创建任务（对话或智能体）",
 		ArchivePurpose: "通过 AI 创建任务",
 	})
@@ -275,9 +330,18 @@ func aiToolInvoke(deps Deps, budget *AIToolBudget, raw json.RawMessage) (any, *a
 
 	// 起任务。执行器内部会**再校验一次**工具（纵深防御），并做自己的审计三段式 ——
 	// 这里不重复审计（同一件事不记两条）。与工作流工具节点同一手法。
-	started, serr := deps.Executor.Start(ctx, t.ID)
+	started, serr := lifecycle.start(ctx, t.ID)
 	if serr != nil {
-		return nil, &aibridge.RPCError{Code: aibridge.CodeInternalError, Message: serr.Message}
+		code := aibridge.CodeInternalError
+		if serr.Code == status.CodeApprovalRequired || serr.Code == status.CodeApprovalInvalid ||
+			serr.Code == status.CodeAuthorizationDenied || serr.Code == status.CodeAuthorizationStale {
+			code = aibridge.CodeInvalidParams
+		}
+		message := serr.Message
+		if serr.Code == status.CodeApprovalRequired {
+			message += "（任务已创建，任务编号 " + t.ID + "，请在任务中心完成审批后再执行）"
+		}
+		return nil, &aibridge.RPCError{Code: code, Message: message}
 	}
 	publishTaskEvent(deps, started.ProjectID, started.ID, started.Status, started.Progress, "")
 
@@ -291,6 +355,61 @@ func aiToolInvoke(deps Deps, budget *AIToolBudget, raw json.RawMessage) (any, *a
 		"timeout": timeout,
 	}
 	return out, nil
+}
+
+// aiToolInvokeCaller 证明一次 tool.invoke 确实来自"正在执行的智能体运行"，
+// 并返回该运行及其**已启用技能**真正允许的工具集合。
+//
+// AI 对话自 2026-12-11 起不再直接持有攻击/扫描工具：它只能分析、生成草稿与
+// 调用智能体。执行权留在智能体自己的技能绑定里，核心在执行前按运行反查，
+// 不信 Python 或模型自报的"我是谁"。
+func aiToolInvokeCaller(
+	ctx context.Context, deps Deps, auth executionauth.Authorization,
+) (storage.AgentRunRow, map[string]bool, *aibridge.RPCError) {
+	run, rerr := deps.Store.GetRun(ctx, auth.RunID)
+	if rerr != nil {
+		return storage.AgentRunRow{}, nil, &aibridge.RPCError{
+			Code:    aibridge.CodeInvalidParams,
+			Message: "执行授权对应的智能体运行不存在或不可用：" + rerr.Message,
+		}
+	}
+	if run.ProjectID != auth.ProjectID {
+		return storage.AgentRunRow{}, nil, &aibridge.RPCError{
+			Code:    aibridge.CodeInvalidParams,
+			Message: "当前项目内不存在",
+		}
+	}
+	if run.Status != agent.RunRunning {
+		return storage.AgentRunRow{}, nil, &aibridge.RPCError{
+			Code: aibridge.CodeInvalidParams,
+			Message: "这次智能体运行当前不在执行中（状态 " + run.Status +
+				"），不能再发起工具调用",
+		}
+	}
+	ag, aerr := deps.Store.GetAgent(ctx, run.AgentID)
+	if aerr != nil {
+		return storage.AgentRunRow{}, nil, &aibridge.RPCError{
+			Code:    aibridge.CodeInvalidParams,
+			Message: "这次运行绑定的智能体不存在，不能继续调用工具：" + aerr.Message,
+		}
+	}
+	bindings, berr := loadAgentToolBindings(ctx, deps.Store, ag)
+	if berr != nil {
+		return storage.AgentRunRow{}, nil, &aibridge.RPCError{
+			Code: aibridge.CodeInternalError, Message: berr.Message,
+		}
+	}
+	raw := deps.Store.GetSettingWithDefault(ctx, tools.ExternalSettingKey, "")
+	aiBindings := make([]tools.AISkillBinding, 0, len(bindings))
+	for _, b := range bindings {
+		aiBindings = append(aiBindings, tools.AISkillBinding{Tool: b.tool, Schema: b.schema})
+	}
+	offered := tools.AITools(raw, aiBindings)
+	allowed := make(map[string]bool, len(offered))
+	for _, spec := range offered {
+		allowed[spec.Name] = true
+	}
+	return run, allowed, nil
 }
 
 // aiWaitTerminal 轮询任务终态（与工作流的 waitTask 同一手法、同一间隔）。
@@ -366,78 +485,4 @@ func keysJoined(args map[string]any) string {
 	}
 	sort.Strings(ks)
 	return strings.Join(ks, " / ")
-}
-
-// aiKnowledgeSearchTimeout 是单次检索的上限。检索是本地 SQLite 读，
-// 正常在毫秒级（千条内切片）；给足余量只为防"库被别处长时间占着"。
-const aiKnowledgeSearchTimeout = 10 * time.Second
-
-// aiKnowledgeSearchParams 是 knowledge.search 的请求参数。
-//
-// 形状照 `knowledge.proto` 的 `SearchKnowledgeRequest` 来（keyword + top_k，
-// 2026-10-04 加 offset），**不另造一套** —— 界面「知识检索」页签走的就是那个契约。
-// ⚠️ 上限口径与界面不同：AI 取的是**融合候选池**（RRF 要在两路全量上排序），
-// 走 `storage.SearchKnowledgePaged` 的 500 上限；界面的 gRPC 检索仍是 50。
-type aiKnowledgeSearchParams struct {
-	Keyword string `json:"keyword"`
-	TopK    int    `json:"top_k"`
-	Offset  int    `json:"offset"`
-}
-
-// aiKnowledgeSearch 实现 knowledge.search：AI 查本机知识库（**只读**）。
-//
-// 为什么要有它：设计 §5.10.2 的 L3 工具白名单里本来就列着 `kb_search` 这个占位，
-// 而报告里的「修复建议 / 漏洞原理 / 引用来源」三个章节也一直在等知识库 ——
-// 「AI 的回答带得出处」是这条链的第一段，且它**不需要向量**（现有关键字检索就够）。
-//
-// 与 tool.invoke 的三条区别（都是刻意的）：
-//   - **不建任务、不起执行**：检索是同步读，没有"任务"这个中间态；
-//   - **不进审计三段式**：只读操作不记账（与界面检索同一口径）；
-//   - **不占会话工具预算**：它不产生副作用、不落库，模型多查几次无害。
-//
-// topK/offset 的默认（0 → 5 / 第一页）与池上限（>500 → 500）由
-// `storage.SearchKnowledgePaged` 统一管，这里**不再判一遍** —— 判两遍就是两个真相源。
-func aiKnowledgeSearch(deps Deps, raw json.RawMessage) (any, *aibridge.RPCError) {
-	var p aiKnowledgeSearchParams
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, &aibridge.RPCError{Code: aibridge.CodeInvalidParams,
-			Message: "knowledge.search 的参数不是约定形状（需要 keyword，可选 top_k/offset）: " + err.Error()}
-	}
-	kw := trimEmpty(p.Keyword)
-	if kw == "" {
-		return nil, &aibridge.RPCError{Code: aibridge.CodeInvalidParams,
-			Message: "knowledge.search 缺 keyword —— 不知道要查什么"}
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), aiKnowledgeSearchTimeout)
-	defer cancel()
-	hits, _, err := deps.Store.SearchKnowledgePaged(ctx, kw, p.TopK, p.Offset)
-	if err != nil {
-		// 原文带回去：让 AI 能把真实原因说给使用者听（"没查到" ≠ "查不了"）
-		return nil, &aibridge.RPCError{Code: aibridge.CodeInternalError,
-			Message: "查知识库时出错：" + err.Error()}
-	}
-
-	out := make([]map[string]any, 0, len(hits))
-	for _, h := range hits {
-		out = append(out, map[string]any{
-			// 出处三件套（模型要在回答里标注它们）：文档名 / 第几段 / 正文
-			"doc_title":   h.DocTitle,
-			"chunk_index": h.ChunkIndex,
-			"text":        h.Text,
-			// 溯源面（将来界面点回原文时用；模型看不看见都不影响它存在）
-			"doc_id":      h.DocID,
-			"collection":  h.Collection,
-			"source_type": h.SourceType,
-			// chunk_id 是 RRF 融合的同一性键（2026-10-03 向量批批次④）：
-			// 语义路（ChromaDB）的向量 id 与它是同一个，融合按它去重对齐。
-			// source_id / meta 补全溯源面（rag 融合结果经界面展示时要跳速查台）。
-			"chunk_id":  h.ChunkID,
-			"source_id": h.SourceID,
-			"meta":      h.Meta,
-		})
-	}
-	// count 一并给：**0 条是合法结果**（知识库里确实没有），模型要靠它区分
-	// "没查到"与"查不了"（后者走错误码，不会走到这里）。
-	return map[string]any{"hits": out, "count": len(out)}, nil
 }

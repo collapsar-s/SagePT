@@ -16,6 +16,12 @@ func tsOffset(d time.Duration) string {
 	return time.Now().UTC().Add(d).Format(time.RFC3339)
 }
 
+func newBoundTestSession(t *testing.T, s *Store, title string) AISessionRow {
+	t.Helper()
+	project := mustProject(t, s, "会话项目-"+title)
+	return NewSession(title, project.ID)
+}
+
 // AI 对话账本的竖切最短路（存储层）：建会话 → 追加消息 → 读回来逐字段一致。
 //
 // 顺带验会话侧的**累计**：token_used 是各条消息之和、updated_at 随追加前移 ——
@@ -25,7 +31,7 @@ func TestAISessionMessageRoundTrip(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	sess := NewSession("外网资产分析", "")
+	sess := newBoundTestSession(t, s, "外网资产分析")
 	if err := s.CreateSession(ctx, sess); err != nil {
 		t.Fatalf("建会话失败: %v", err)
 	}
@@ -74,12 +80,107 @@ func TestAISessionMessageRoundTrip(t *testing.T) {
 	}
 }
 
+func TestGetMessageReturnsRealLedgerRow(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	sess := newBoundTestSession(t, s, "消息关联")
+	if err := s.CreateSession(ctx, sess); err != nil {
+		t.Fatalf("建会话失败: %v", err)
+	}
+	msg := NewMessage(sess.ID, AIMessageRoleUser, "查看当前项目资产")
+	if err := s.AppendMessage(ctx, msg); err != nil {
+		t.Fatalf("追加消息失败: %v", err)
+	}
+	got, err := s.GetMessage(ctx, msg.ID)
+	if err != nil {
+		t.Fatalf("读取消息失败: %v", err)
+	}
+	if got.ID != msg.ID || got.SessionID != sess.ID ||
+		got.Role != AIMessageRoleUser || got.Content != msg.Content {
+		t.Fatalf("消息回读不一致: %+v", got)
+	}
+	if _, err := s.GetMessage(ctx, "msg-missing"); err == nil ||
+		err.Code != "NOT_FOUND" {
+		t.Fatalf("不存在的消息应返回 NOT_FOUND，实际 %+v", err)
+	}
+}
+
+// 长会话取历史必须从尾部取，再按时间升序交还；否则超过 200 条后模型永远
+// 看到最早的消息，最新上下文反而丢了。
+func TestListRecentMessagesReturnsTailInChronologicalOrder(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	sess := newBoundTestSession(t, s, "长会话")
+	if err := s.CreateSession(ctx, sess); err != nil {
+		t.Fatalf("建会话失败: %v", err)
+	}
+	for i, content := range []string{"m0", "m1", "m2", "m3", "m4"} {
+		m := NewMessage(sess.ID, AIMessageRoleUser, content)
+		m.CreatedAt = tsOffset(time.Duration(i) * time.Second)
+		if err := s.AppendMessage(ctx, m); err != nil {
+			t.Fatalf("追加消息失败: %v", err)
+		}
+	}
+
+	rows, total, err := s.ListRecentMessages(ctx, sess.ID, 2)
+	if err != nil {
+		t.Fatalf("读最近消息失败: %v", err)
+	}
+	if total != 5 || len(rows) != 2 {
+		t.Fatalf("应回读 total=5 / rows=2，实际 total=%d rows=%d", total, len(rows))
+	}
+	if rows[0].Content != "m3" || rows[1].Content != "m4" {
+		t.Fatalf("最近窗口应按时间升序返回 m3,m4，实际 %q,%q",
+			rows[0].Content, rows[1].Content)
+	}
+}
+
+// 同一秒内写入的消息必须按**真实插入顺序**读回。
+// 旧实现用随机 UUID 作为 created_at 的次级排序键，重新打开会话时 AI 回复
+// 会偶发跑到用户提问上方。这里故意让 assistant 的 UUID 字典序更小。
+func TestAIMessagesSameSecondKeepInsertionOrder(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	sess := newBoundTestSession(t, s, "同秒消息顺序")
+	if err := s.CreateSession(ctx, sess); err != nil {
+		t.Fatalf("建会话失败: %v", err)
+	}
+	at := time.Now().UTC().Format(time.RFC3339)
+	user := NewMessage(sess.ID, AIMessageRoleUser, "我的提问")
+	user.ID = "zz-user"
+	user.CreatedAt = at
+	assistant := NewMessage(sess.ID, AIMessageRoleAssistant, "AI 回复")
+	assistant.ID = "aa-assistant"
+	assistant.CreatedAt = at
+
+	for _, msg := range []AIMessageRow{user, assistant} {
+		if err := s.AppendMessage(ctx, msg); err != nil {
+			t.Fatalf("追加消息失败: %v", err)
+		}
+	}
+
+	rows, _, err := s.ListMessages(ctx, sess.ID, 0, 0)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("读取消息失败: len=%d err=%v", len(rows), err)
+	}
+	if rows[0].ID != user.ID || rows[1].ID != assistant.ID {
+		t.Fatalf("同秒消息必须按插入顺序返回，实际 %s, %s",
+			rows[0].ID, rows[1].ID)
+	}
+	recent, _, rerr := s.ListRecentMessages(ctx, sess.ID, 2)
+	if rerr != nil || len(recent) != 2 ||
+		recent[0].ID != user.ID || recent[1].ID != assistant.ID {
+		t.Fatalf("最近窗口也必须按插入顺序返回: %+v err=%v", recent, rerr)
+	}
+}
+
 // 角色白名单在**存储层**也拦：写消息的调用方传什么不算数（单点强制在核心）。
 func TestAppendMessageRejectsUnknownRole(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	sess := NewSession("角色校验", "")
+	sess := newBoundTestSession(t, s, "角色校验")
 	if err := s.CreateSession(ctx, sess); err != nil {
 		t.Fatalf("建会话失败: %v", err)
 	}
@@ -106,7 +207,7 @@ func TestAppendMessageRejectsInvalidJSON(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	sess := NewSession("JSON 校验", "")
+	sess := newBoundTestSession(t, s, "JSON 校验")
 	if err := s.CreateSession(ctx, sess); err != nil {
 		t.Fatalf("建会话失败: %v", err)
 	}
@@ -137,7 +238,7 @@ func TestAISessionRenameAndDeleteCascade(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	sess := NewSession("旧标题", "")
+	sess := newBoundTestSession(t, s, "旧标题")
 	sess.UpdatedAt = tsOffset(-4 * time.Hour)
 	if err := s.CreateSession(ctx, sess); err != nil {
 		t.Fatalf("建会话失败: %v", err)
@@ -207,10 +308,10 @@ func TestListSessionsOrderByUpdatedAt(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	old := NewSession("先建的", "")
+	old := newBoundTestSession(t, s, "先建的")
 	old.CreatedAt = tsOffset(-8 * time.Hour)
 	old.UpdatedAt = old.CreatedAt
-	recent := NewSession("后建的", "")
+	recent := newBoundTestSession(t, s, "后建的")
 	recent.CreatedAt = tsOffset(-4 * time.Hour)
 	recent.UpdatedAt = recent.CreatedAt
 	for _, sess := range []AISessionRow{old, recent} {
@@ -257,7 +358,7 @@ func TestUpdateSessionModelLatestWriteWins(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	sess := NewSession("模型回填", "")
+	sess := newBoundTestSession(t, s, "模型回填")
 	if err := s.CreateSession(ctx, sess); err != nil {
 		t.Fatalf("建会话失败: %v", err)
 	}
@@ -295,7 +396,7 @@ func TestAppendMessageKeepsPerMessageModel(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	sess := NewSession("逐条模型", "")
+	sess := newBoundTestSession(t, s, "逐条模型")
 	if err := s.CreateSession(ctx, sess); err != nil {
 		t.Fatalf("建会话失败: %v", err)
 	}
@@ -341,7 +442,7 @@ func TestAppendMessageKeepsThinking(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	sess := NewSession("思考落账", "")
+	sess := newBoundTestSession(t, s, "思考落账")
 	if err := s.CreateSession(ctx, sess); err != nil {
 		t.Fatalf("建会话失败: %v", err)
 	}

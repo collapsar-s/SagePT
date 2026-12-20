@@ -45,9 +45,15 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 import app.infrastructure.providers as providers  # noqa: E402
 from app.core import config  # noqa: E402
 from app.core import prefs  # noqa: E402
-from app.ui.navigation import default_page, page_keys  # noqa: E402
+from app.ui.navigation import page_keys  # noqa: E402
+from app.ui.pages.registry import PLATFORM_PAGES  # noqa: E402
 from app.ui.shell import MainWindow  # noqa: E402
 from app.ui.theme import apply_theme, theme  # noqa: E402
+from app.services.workspace import (  # noqa: E402
+    WorkspaceState,
+    _WindowGeneration,
+)
+from app.infrastructure.rpc.scope import RpcScope  # noqa: E402
 
 
 #: 界面偏好文件（`.config/preferences.json`）的原文 —— 见 `_backup_prefs()`。
@@ -135,6 +141,36 @@ def _image_diff(a, b) -> float:
     return diff / max(1, total)
 
 
+def _activate_test_workspace(window: MainWindow) -> None:
+    """Offline UI-only scope so business page screenshots remain measurable.
+
+    It does not bypass core enforcement: no RPC is sent (the provider remains
+    the offline empty provider) and normal P2 route/scope tests use a real core.
+    """
+
+    class _NoopClient:
+        def close(self):
+            pass
+
+    scope = RpcScope("snapshot-scope", window.workspace.window_id, "snapshot-project", 1)
+    window.workspace._state = WorkspaceState.OPEN  # noqa: SLF001
+    window.workspace._generation = 1  # noqa: SLF001
+    window.workspace._project_id = "snapshot-project"  # noqa: SLF001
+    window.workspace._project_name = "快照项目"  # noqa: SLF001
+    window.workspace._scope_id = "snapshot-scope"  # noqa: SLF001
+    window.workspace._active = _WindowGeneration(  # noqa: SLF001
+        generation=1,
+        scope=scope,
+        core_client=_NoopClient(),
+        rpc_client=None,
+        provider=None,
+        commands=None,
+        project_name="快照项目",
+        expires_at=None,
+    )
+    window._apply_workspace_chrome()  # noqa: SLF001
+
+
 def measure() -> tuple[dict[str, dict[str, int]], dict[str, object], dict[str, int]]:
     """走一遍全部页面，产出 (调用轨迹, 页面截图, 汇总数字)。
 
@@ -145,6 +181,8 @@ def measure() -> tuple[dict[str, dict[str, int]], dict[str, object], dict[str, i
     新建窗口能保证每一页都是"首次构造"，取数动作必然被记下来。
     """
     app = QApplication.instance() or QApplication([])
+    from app.ui.shell.workspace_context import install_workspace_event_context
+    install_workspace_event_context(app)
     app.setStyle("Fusion")
     apply_theme(app)
 
@@ -163,11 +201,6 @@ def measure() -> tuple[dict[str, dict[str, int]], dict[str, object], dict[str, i
     images: dict[str, object] = {}
 
     for key in ["__startup__", *page_keys()]:
-        # 默认首页在窗口构造期就被建出来了，它的取数发生在 MainWindow() 里。
-        # 对这类页面不能"构造后再 reset"，否则会把它的取数一起抹掉 ——
-        # 首次实现即踩到此坑（仪表盘轨迹恒为 0 项）。
-        built_at_startup = key in ("__startup__", default_page())
-
         proxy.reset()
         window = MainWindow()
         window.resize(*WINDOW_SIZE)
@@ -175,10 +208,13 @@ def measure() -> tuple[dict[str, dict[str, int]], dict[str, object], dict[str, i
         for _ in range(SETTLE):
             app.processEvents()
 
-        # 启动轨迹 = 窗口构造期发生的一切（侧边栏 + 顶部栏 + 首屏页面）。
-        # 这几处取数不属于"进入某个页面"触发，混在页面轨迹里会看不出来。
-        if not built_at_startup:
+        # 启动轨迹 = 窗口构造期发生的一切（P2 改为项目入口 + 平台目录）。
+        # 业务页在离线夹具中获得窗口级测试作用域后构造并导航；平台页保持
+        # 未打开项目状态，截图同时覆盖项目入口与平台边界。
+        if key != "__startup__":
             proxy.reset()
+            if key not in PLATFORM_PAGES:
+                _activate_test_workspace(window)
             window.navigate(key)
             for _ in range(SETTLE):
                 app.processEvents()
@@ -232,7 +268,7 @@ def do_record() -> int:
     print(f"调用轨迹总条目 {sum(len(v) for v in traces.values())} 项")
     print(f"上一版基线已移到 {previous}（整份可退回，不是删除）")
     print()
-    print("【启动轨迹】（侧边栏 / 顶部栏 / 仪表盘首屏）")
+    print("【启动轨迹】（侧边栏 / 顶部栏 / P2 项目入口首屏）")
     for name, count in traces["__startup__"].items():
         print(f"    {name:<28} ×{count}")
     print()

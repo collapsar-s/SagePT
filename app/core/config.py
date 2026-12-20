@@ -10,7 +10,7 @@ from pathlib import Path
 
 # ---------------------------------------------------------------- 应用信息
 APP_NAME = "SagePT"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 ORG_NAME = "SagePT"
 ORG_DOMAIN = "sagept.local"
 

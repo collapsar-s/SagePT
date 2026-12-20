@@ -24,7 +24,7 @@ class McpTool(_message.Message):
     def __init__(self, name: _Optional[str] = ..., alias: _Optional[str] = ..., display_name: _Optional[str] = ..., risk_level: _Optional[str] = ..., tier: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
 
 class McpStatus(_message.Message):
-    __slots__ = ("enabled", "listening", "state", "port", "endpoint", "protocol_version", "token", "token_masked", "error", "notice", "high_risk_allowed", "tools", "last_seen_utc", "last_seen_client", "last_reject_utc", "last_reject_reason", "reject_count", "last_denied_utc", "last_denied_tool", "last_denied_reason")
+    __slots__ = ("enabled", "listening", "state", "port", "endpoint", "protocol_version", "token", "token_masked", "error", "notice", "high_risk_allowed", "tools", "last_seen_utc", "last_seen_client", "last_reject_utc", "last_reject_reason", "reject_count", "last_denied_utc", "last_denied_tool", "last_denied_reason", "project_bound", "bound_project_id")
     ENABLED_FIELD_NUMBER: _ClassVar[int]
     LISTENING_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
@@ -45,6 +45,8 @@ class McpStatus(_message.Message):
     LAST_DENIED_UTC_FIELD_NUMBER: _ClassVar[int]
     LAST_DENIED_TOOL_FIELD_NUMBER: _ClassVar[int]
     LAST_DENIED_REASON_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_BOUND_FIELD_NUMBER: _ClassVar[int]
+    BOUND_PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     enabled: bool
     listening: bool
     state: str
@@ -65,7 +67,25 @@ class McpStatus(_message.Message):
     last_denied_utc: str
     last_denied_tool: str
     last_denied_reason: str
-    def __init__(self, enabled: _Optional[bool] = ..., listening: _Optional[bool] = ..., state: _Optional[str] = ..., port: _Optional[int] = ..., endpoint: _Optional[str] = ..., protocol_version: _Optional[str] = ..., token: _Optional[str] = ..., token_masked: _Optional[str] = ..., error: _Optional[str] = ..., notice: _Optional[str] = ..., high_risk_allowed: _Optional[bool] = ..., tools: _Optional[_Iterable[_Union[McpTool, _Mapping]]] = ..., last_seen_utc: _Optional[str] = ..., last_seen_client: _Optional[str] = ..., last_reject_utc: _Optional[str] = ..., last_reject_reason: _Optional[str] = ..., reject_count: _Optional[int] = ..., last_denied_utc: _Optional[str] = ..., last_denied_tool: _Optional[str] = ..., last_denied_reason: _Optional[str] = ...) -> None: ...
+    project_bound: bool
+    bound_project_id: str
+    def __init__(self, enabled: _Optional[bool] = ..., listening: _Optional[bool] = ..., state: _Optional[str] = ..., port: _Optional[int] = ..., endpoint: _Optional[str] = ..., protocol_version: _Optional[str] = ..., token: _Optional[str] = ..., token_masked: _Optional[str] = ..., error: _Optional[str] = ..., notice: _Optional[str] = ..., high_risk_allowed: _Optional[bool] = ..., tools: _Optional[_Iterable[_Union[McpTool, _Mapping]]] = ..., last_seen_utc: _Optional[str] = ..., last_seen_client: _Optional[str] = ..., last_reject_utc: _Optional[str] = ..., last_reject_reason: _Optional[str] = ..., reject_count: _Optional[int] = ..., last_denied_utc: _Optional[str] = ..., last_denied_tool: _Optional[str] = ..., last_denied_reason: _Optional[str] = ..., project_bound: _Optional[bool] = ..., bound_project_id: _Optional[str] = ...) -> None: ...
+
+class McpProjectBinding(_message.Message):
+    __slots__ = ("binding_id", "project_id", "scope_id", "window_id", "service", "created_at")
+    BINDING_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_ID_FIELD_NUMBER: _ClassVar[int]
+    WINDOW_ID_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    binding_id: str
+    project_id: str
+    scope_id: str
+    window_id: str
+    service: str
+    created_at: str
+    def __init__(self, binding_id: _Optional[str] = ..., project_id: _Optional[str] = ..., scope_id: _Optional[str] = ..., window_id: _Optional[str] = ..., service: _Optional[str] = ..., created_at: _Optional[str] = ...) -> None: ...
 
 class GetMcpStatusRequest(_message.Message):
     __slots__ = ()
@@ -126,6 +146,32 @@ class RegenerateMcpTokenRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class RegenerateMcpTokenResponse(_message.Message):
+    __slots__ = ("status", "mcp")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    MCP_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    mcp: McpStatus
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., mcp: _Optional[_Union[McpStatus, _Mapping]] = ...) -> None: ...
+
+class BindMcpToCurrentProjectRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class BindMcpToCurrentProjectResponse(_message.Message):
+    __slots__ = ("status", "binding", "mcp")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    BINDING_FIELD_NUMBER: _ClassVar[int]
+    MCP_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    binding: McpProjectBinding
+    mcp: McpStatus
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., binding: _Optional[_Union[McpProjectBinding, _Mapping]] = ..., mcp: _Optional[_Union[McpStatus, _Mapping]] = ...) -> None: ...
+
+class UnbindMcpFromCurrentProjectRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class UnbindMcpFromCurrentProjectResponse(_message.Message):
     __slots__ = ("status", "mcp")
     STATUS_FIELD_NUMBER: _ClassVar[int]
     MCP_FIELD_NUMBER: _ClassVar[int]

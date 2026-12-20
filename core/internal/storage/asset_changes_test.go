@@ -9,6 +9,15 @@ import (
 // upsertAssets 在事务里跑一次沉淀（与执行器收尾同一入口），返回写入行数。
 func upsertAssets(t *testing.T, s *Store, taskID string, results []ScanResultRow) int {
 	t.Helper()
+	if len(results) > 0 {
+		projectID := results[0].ProjectID
+		for _, result := range results {
+			if result.ProjectID != projectID {
+				t.Fatalf("单次 upsert 测试夹具不得混入多个项目")
+			}
+		}
+		ensureTaskID(t, s, taskID, projectID)
+	}
 	touched := 0
 	err := s.WithWriteTx(context.Background(), func(tx *sql.Tx) error {
 		var err error
@@ -19,6 +28,28 @@ func upsertAssets(t *testing.T, s *Store, taskID string, results []ScanResultRow
 		t.Fatalf("沉淀资产失败: %v", err)
 	}
 	return touched
+}
+
+func ensureTaskID(t *testing.T, s *Store, taskID, projectID string) {
+	t.Helper()
+	var exists int
+	if err := s.Reader().QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM tasks WHERE id = ? AND project_id = ?`,
+		taskID, projectID).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists > 0 {
+		return
+	}
+	tk, serr := NewTask(projectID, "port_scan", "内置 portscan", "127.0.0.1", "ui", []int{80})
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	tk.ID = taskID
+	tk.AttemptGroupID = taskID
+	if err := s.CreateTask(context.Background(), tk); err != nil {
+		t.Fatalf("准备来源任务 %s 失败: %v", taskID, err)
+	}
 }
 
 func result(projectID, host string, port int, state string) ScanResultRow {
@@ -117,11 +148,9 @@ func TestAssetChangesFilters(t *testing.T) {
 	p := mustProject(t, s, "过滤测试项目")
 	other := mustProject(t, s, "另一个项目")
 
-	upsertAssets(t, s, "task-1", []ScanResultRow{
-		result(p.ID, "10.0.0.1", 80, "open"),
-		result(other.ID, "10.0.0.2", 80, "open"),
-	})
-	upsertAssets(t, s, "task-2", []ScanResultRow{result(p.ID, "10.0.0.1", 80, "closed")})
+	upsertAssets(t, s, "task-p-1", []ScanResultRow{result(p.ID, "10.0.0.1", 80, "open")})
+	upsertAssets(t, s, "task-other", []ScanResultRow{result(other.ID, "10.0.0.2", 80, "open")})
+	upsertAssets(t, s, "task-p-2", []ScanResultRow{result(p.ID, "10.0.0.1", 80, "closed")})
 
 	// ★ 首扫每个项目各得 2 条首次发现（IP 根节点 + 端口），见上一条用例的说明
 	added, n, serr := s.ListAssetChanges(ctx, AssetChangeFilter{ProjectID: p.ID, ChangeType: AssetChangeAdded})

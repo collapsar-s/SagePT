@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
@@ -25,9 +26,13 @@ import (
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
 	"github.com/sagept/sagept/core/internal/aibridge"
 	"github.com/sagept/sagept/core/internal/audit"
+	"github.com/sagept/sagept/core/internal/capability"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/executionauth"
 	"github.com/sagept/sagept/core/internal/executor"
 	"github.com/sagept/sagept/core/internal/mcp"
+	"github.com/sagept/sagept/core/internal/projectscope"
+	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 )
 
@@ -38,6 +43,8 @@ type Config struct {
 	DataRoot   string // data/ 根目录
 	Version    string
 	MaxMsgSize int // 单条消息上限（字节）
+	// ScopeLease 是项目作用域租约。缺省 60 秒；客户端应在到期前续租。
+	ScopeLease time.Duration
 }
 
 func (c Config) maxMsgSize() int {
@@ -54,6 +61,9 @@ type Deps struct {
 	Audit    *audit.Log
 	Bus      *event.Bus
 	Executor *executor.Executor
+	// AutoRetryLimit 是失败后自动重试的档位（0 = 关闭）。与执行器扫描参数
+	// 一样由启动侧读设置后注入；持久化重试 worker 读取它判断策略是否仍允许。
+	AutoRetryLimit int
 	// AuditKey 是审计链密钥的字节（runtime/audit.key）。当前只用于报告的
 	// HMAC 签名（D-31：复用审计链密钥）；不导出、不落日志、不进契约。
 	AuditKey []byte
@@ -63,6 +73,20 @@ type Deps struct {
 	// **可空**：nil 时 AIDispatcher 自造一张（部分单测直调的兼容路径），
 	// 那种情况下智能体的上限登记不生效 —— 生产接线必须装填。
 	ToolBudget *AIToolBudget
+	// AgentRuns 是核心后台智能体运行的取消句柄表。AI 能力启动的运行与
+	// AgentService 的中止必须共用这一张表；生产在 main 中显式构造，
+	// 未提供时 New 会补一张（直调服务的测试兼容路径）。
+	AgentRuns *AgentRunRegistry
+	// WorkflowRuns 是工作流运行取消句柄表。WorkflowService 与 AI 启动/取消
+	// 必须共用同一实例，否则在对话里取消会找不到运行句柄。
+	WorkflowRuns *runRegistry
+	// Scopes 是核心进程内的项目作用域管理器。未注入时 New 会创建默认管理器；
+	// 它不落库，因此核心重启后旧 scope_id 自然全部失效。
+	Scopes *projectscope.Manager
+	// ExecAuth 是核心签发的进程内执行授权，不落库，核心重启即失效。
+	ExecAuth *executionauth.Manager
+	// McpBindings 是外部 MCP 服务与当前打开项目作用域的显式内存绑定。
+	McpBindings *executionauth.McpBindingManager
 	// AIBridge 是 AI 进程的监督者（P1-2 专线）。**可空**：测试与未接线的场景
 	// 传 nil，健康组件就不出现 "ai" 一项 —— 组件缺位与"组件不健康"是两种事实，
 	// 不能混着报。
@@ -90,7 +114,30 @@ func New(deps Deps) (*Server, error) {
 	if err := assertLoopback(deps.Cfg.ListenAddr); err != nil {
 		return nil, err
 	}
+	if err := capability.ValidateRegistry(); err != nil {
+		return nil, fmt.Errorf("能力注册表不合法: %w", err)
+	}
 
+	if deps.AgentRuns == nil {
+		deps.AgentRuns = NewAgentRunRegistry()
+	}
+	if deps.WorkflowRuns == nil {
+		deps.WorkflowRuns = newRunRegistry()
+	}
+	if deps.Scopes == nil {
+		deps.Scopes = projectscope.NewManager(deps.Cfg.ScopeLease)
+	}
+	if deps.ExecAuth == nil {
+		deps.ExecAuth = executionauth.NewManager(deps.Scopes, deps.Store, 0)
+	}
+	if deps.McpBindings == nil {
+		deps.McpBindings = executionauth.NewMcpBindingManager(deps.Scopes, deps.Store)
+	}
+	if deps.Executor != nil {
+		deps.Executor.EnsureAuthorizationGuard(
+			NewAuthorizationGuard(deps.Store, deps.Audit, deps.Bus),
+		)
+	}
 	s := &Server{deps: deps}
 	s.grpc = grpc.NewServer(
 		grpc.MaxRecvMsgSize(deps.Cfg.maxMsgSize()),
@@ -105,8 +152,8 @@ func New(deps Deps) (*Server, error) {
 			MinTime:             10 * time.Second,
 			PermitWithoutStream: true,
 		}),
-		grpc.ChainUnaryInterceptor(s.authUnary),
-		grpc.ChainStreamInterceptor(s.authStream),
+		grpc.ChainUnaryInterceptor(s.authUnary, s.accessUnary),
+		grpc.ChainStreamInterceptor(s.authStream, s.accessStream),
 	)
 
 	pb.RegisterProjectServiceServer(s.grpc, &projectServer{deps: deps})
@@ -119,14 +166,14 @@ func New(deps Deps) (*Server, error) {
 	pb.RegisterPocServiceServer(s.grpc, &pocServer{deps: deps})
 	pb.RegisterToolServiceServer(s.grpc, &toolServer{deps: deps})
 	pb.RegisterAuditServiceServer(s.grpc, &auditServer{deps: deps})
-	pb.RegisterWorkflowServiceServer(s.grpc, &workflowServer{deps: deps, runs: newRunRegistry()})
+	pb.RegisterWorkflowServiceServer(s.grpc, &workflowServer{deps: deps, runs: deps.WorkflowRuns})
 	pb.RegisterAIServiceServer(s.grpc, &aiServer{deps: deps})
 	pb.RegisterSkillServiceServer(s.grpc, &skillServer{deps: deps})
-	pb.RegisterAgentServiceServer(s.grpc, &agentServer{deps: deps, runs: newRunRegistry()})
+	pb.RegisterAgentServiceServer(s.grpc, &agentServer{deps: deps, runs: deps.AgentRuns})
 	pb.RegisterKnowledgeServiceServer(s.grpc, &knowledgeServer{deps: deps})
 	pb.RegisterReportServiceServer(s.grpc, &reportServer{deps: deps})
 	pb.RegisterMcpServiceServer(s.grpc, &mcpServiceServer{deps: deps})
-	pb.RegisterPlanServiceServer(s.grpc, &planServer{deps: deps})
+	pb.RegisterExecutionPlanServiceServer(s.grpc, &executionPlanServer{deps: deps})
 
 	return s, nil
 }
@@ -160,6 +207,9 @@ func (s *Server) Addr() string { return s.addr }
 
 // Stop 优雅停止。
 func (s *Server) Stop() {
+	if s.deps.Scopes != nil {
+		s.deps.Scopes.InvalidateAll()
+	}
 	if s.grpc != nil {
 		s.grpc.GracefulStop()
 	}
@@ -219,6 +269,160 @@ func (s *Server) authStream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerI
 		return err
 	}
 	return handler(srv, ss)
+}
+
+type scopedServerStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s scopedServerStream) Context() context.Context { return s.ctx }
+
+func (s *Server) accessUnary(
+	ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler,
+) (any, error) {
+	accessCtx, cleanup, err := s.accessContext(ctx, info.FullMethod)
+	if err != nil {
+		return nil, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	return handler(accessCtx, req)
+}
+
+func (s *Server) accessStream(
+	srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler,
+) error {
+	accessCtx, cleanup, err := s.accessContext(ss.Context(), info.FullMethod)
+	if err != nil {
+		return err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	return handler(srv, scopedServerStream{ServerStream: ss, ctx: accessCtx})
+}
+
+func (s *Server) accessContext(
+	ctx context.Context, fullMethod string,
+) (context.Context, func(), error) {
+	class, ok := projectscope.ClassifyMethod(fullMethod)
+	if !ok {
+		return nil, nil, scopeGrpcError(status.MethodAccessUnclassified(fullMethod))
+	}
+	if class == projectscope.ClassInternal {
+		return nil, nil, scopeGrpcError(status.PlatformScopeRejected(
+			"内部维护方法不能从 gRPC 调用",
+		))
+	}
+
+	md, _ := metadata.FromIncomingContext(ctx)
+	scopeValues := md.Get(projectscope.ScopeHeader)
+	windowValues := md.Get(projectscope.WindowHeader)
+
+	if class == projectscope.ClassPlatform {
+		if len(scopeValues) > 0 || len(windowValues) > 0 {
+			return nil, nil, scopeGrpcError(status.PlatformScopeRejected(
+				"平台方法不接受项目作用域",
+			))
+		}
+		if !projectscope.P1MethodAvailable(fullMethod) {
+			return nil, nil, scopeGrpcError(status.ProjectCapabilityUnavailable(fullMethod))
+		}
+		return projectscope.WithContext(ctx, projectscope.Resolved{
+			Class: projectscope.ClassPlatform,
+		}), nil, nil
+	}
+
+	if required, ierr := s.deps.Store.IsolationRequired(ctx); ierr != nil || required {
+		return nil, nil, scopeGrpcError(status.IsolationMigrationRequired(
+			"旧数据项目隔离迁移尚未完成；项目业务接口保持关闭，不能回退到旧全局查询",
+		))
+	}
+	if len(scopeValues) != 1 || len(windowValues) != 1 ||
+		strings.TrimSpace(scopeValues[0]) == "" || strings.TrimSpace(windowValues[0]) == "" {
+		return nil, nil, scopeGrpcError(status.ProjectScopeRequired(
+			"项目方法必须携带 scope_id 与 window_id",
+		))
+	}
+	scopeID := strings.TrimSpace(scopeValues[0])
+	windowID := strings.TrimSpace(windowValues[0])
+	boundCtx, cancel, scope, serr := s.deps.Scopes.Bind(ctx, scopeID, windowID)
+	if serr != nil {
+		return nil, nil, scopeGrpcError(serr)
+	}
+	cleanup := func() { cancel() }
+
+	project, perr := s.deps.Store.GetProject(boundCtx, scope.ProjectID)
+	if perr != nil {
+		cancel()
+		if boundCtx.Err() != nil {
+			return nil, nil, scopeGrpcError(status.ProjectScopeClosed(
+				"项目作用域已关闭或失效"))
+		}
+		return nil, nil, scopeGrpcError(status.ProjectObjectNotFound(
+			"当前项目内不存在",
+		))
+	}
+	if project.Status == "archived" {
+		s.deps.Scopes.InvalidateProject(scope.ProjectID)
+		cancel()
+		return nil, nil, scopeGrpcError(status.ProjectArchivedError(
+			"项目已归档，不能继续项目业务操作",
+		))
+	}
+	if !projectscope.P1MethodAvailable(fullMethod) {
+		cancel()
+		return nil, nil, scopeGrpcError(status.ProjectCapabilityUnavailable(fullMethod))
+	}
+	boundCtx = projectscope.WithContext(boundCtx, projectscope.Resolved{
+		Class:      projectscope.ClassProject,
+		ScopeID:    scope.ID,
+		WindowID:   scope.WindowID,
+		ProjectID:  scope.ProjectID,
+		Generation: scope.Generation,
+	})
+	return boundCtx, cleanup, nil
+}
+
+func projectIDFromContext(ctx context.Context) (string, *status.Error) {
+	resolved, ok := projectscope.FromContext(ctx)
+	if !ok || resolved.Class != projectscope.ClassProject ||
+		strings.TrimSpace(resolved.ProjectID) == "" {
+		if ok && resolved.Class == projectscope.ClassPlatform {
+			return "", status.PlatformScopeRejected("平台上下文不能读取项目业务数据")
+		}
+		return "", status.ProjectScopeRequired("缺少有效项目作用域")
+	}
+	return resolved.ProjectID, nil
+}
+
+func scopeGrpcError(err *status.Error) error {
+	if err == nil {
+		return nil
+	}
+	code := codes.PermissionDenied
+	switch err.Code {
+	case status.CodeProjectObjectNotFound:
+		code = codes.NotFound
+	case status.CodeProjectArchived, status.CodeIsolationMigrationRequired:
+		code = codes.FailedPrecondition
+	case status.CodeProjectCapabilityUnavailable:
+		code = codes.Unimplemented
+	case status.CodeInvalidArgument:
+		code = codes.InvalidArgument
+	}
+	base := grpcstatus.New(code, err.Message)
+	withDetails, derr := base.WithDetails(&errdetails.ErrorInfo{
+		Reason:   err.Code,
+		Domain:   "sagept.core",
+		Metadata: err.Details,
+	})
+	if derr != nil {
+		return base.Err()
+	}
+	return withDetails.Err()
 }
 
 func (s *Server) checkToken(ctx context.Context) error {

@@ -107,21 +107,24 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WorkflowService_ListWorkflows_FullMethodName     = "/core.v1.WorkflowService/ListWorkflows"
-	WorkflowService_GetWorkflow_FullMethodName       = "/core.v1.WorkflowService/GetWorkflow"
-	WorkflowService_ListWorkflowNodes_FullMethodName = "/core.v1.WorkflowService/ListWorkflowNodes"
-	WorkflowService_CreateWorkflow_FullMethodName    = "/core.v1.WorkflowService/CreateWorkflow"
-	WorkflowService_ValidateWorkflow_FullMethodName  = "/core.v1.WorkflowService/ValidateWorkflow"
-	WorkflowService_SaveWorkflow_FullMethodName      = "/core.v1.WorkflowService/SaveWorkflow"
-	WorkflowService_ListWorkflowRuns_FullMethodName  = "/core.v1.WorkflowService/ListWorkflowRuns"
-	WorkflowService_RunWorkflow_FullMethodName       = "/core.v1.WorkflowService/RunWorkflow"
-	WorkflowService_GetWorkflowRun_FullMethodName    = "/core.v1.WorkflowService/GetWorkflowRun"
-	WorkflowService_CancelWorkflowRun_FullMethodName = "/core.v1.WorkflowService/CancelWorkflowRun"
-	WorkflowService_DryRunWorkflow_FullMethodName    = "/core.v1.WorkflowService/DryRunWorkflow"
-	WorkflowService_UpdateWorkflow_FullMethodName    = "/core.v1.WorkflowService/UpdateWorkflow"
-	WorkflowService_DeleteWorkflow_FullMethodName    = "/core.v1.WorkflowService/DeleteWorkflow"
-	WorkflowService_PurgeWorkflowRuns_FullMethodName = "/core.v1.WorkflowService/PurgeWorkflowRuns"
-	WorkflowService_DraftWorkflow_FullMethodName     = "/core.v1.WorkflowService/DraftWorkflow"
+	WorkflowService_ListWorkflows_FullMethodName         = "/core.v1.WorkflowService/ListWorkflows"
+	WorkflowService_GetWorkflow_FullMethodName           = "/core.v1.WorkflowService/GetWorkflow"
+	WorkflowService_ListWorkflowNodes_FullMethodName     = "/core.v1.WorkflowService/ListWorkflowNodes"
+	WorkflowService_CreateWorkflow_FullMethodName        = "/core.v1.WorkflowService/CreateWorkflow"
+	WorkflowService_ValidateWorkflow_FullMethodName      = "/core.v1.WorkflowService/ValidateWorkflow"
+	WorkflowService_SaveWorkflow_FullMethodName          = "/core.v1.WorkflowService/SaveWorkflow"
+	WorkflowService_ListWorkflowRuns_FullMethodName      = "/core.v1.WorkflowService/ListWorkflowRuns"
+	WorkflowService_RunWorkflow_FullMethodName           = "/core.v1.WorkflowService/RunWorkflow"
+	WorkflowService_GetWorkflowRun_FullMethodName        = "/core.v1.WorkflowService/GetWorkflowRun"
+	WorkflowService_CancelWorkflowRun_FullMethodName     = "/core.v1.WorkflowService/CancelWorkflowRun"
+	WorkflowService_StopWorkflowRun_FullMethodName       = "/core.v1.WorkflowService/StopWorkflowRun"
+	WorkflowService_PreviewWorkflowResume_FullMethodName = "/core.v1.WorkflowService/PreviewWorkflowResume"
+	WorkflowService_ResumeWorkflowRun_FullMethodName     = "/core.v1.WorkflowService/ResumeWorkflowRun"
+	WorkflowService_DryRunWorkflow_FullMethodName        = "/core.v1.WorkflowService/DryRunWorkflow"
+	WorkflowService_UpdateWorkflow_FullMethodName        = "/core.v1.WorkflowService/UpdateWorkflow"
+	WorkflowService_DeleteWorkflow_FullMethodName        = "/core.v1.WorkflowService/DeleteWorkflow"
+	WorkflowService_PurgeWorkflowRuns_FullMethodName     = "/core.v1.WorkflowService/PurgeWorkflowRuns"
+	WorkflowService_DraftWorkflow_FullMethodName         = "/core.v1.WorkflowService/DraftWorkflow"
 )
 
 // WorkflowServiceClient is the client API for WorkflowService service.
@@ -146,9 +149,13 @@ type WorkflowServiceClient interface {
 	RunWorkflow(ctx context.Context, in *RunWorkflowRequest, opts ...grpc.CallOption) (*RunWorkflowResponse, error)
 	// GetWorkflowRun 读一次运行的逐节点明细。
 	GetWorkflowRun(ctx context.Context, in *GetWorkflowRunRequest, opts ...grpc.CallOption) (*GetWorkflowRunResponse, error)
-	// CancelWorkflowRun 取消一次运行（已交给执行器的任务仍会自己跑完，
-	// 可在任务中心单独取消 —— 这句话也出现在前端的提示里）。
+	// CancelWorkflowRun 是兼容入口，等价于 StopWorkflowRun(cancel_tasks=true)。
 	CancelWorkflowRun(ctx context.Context, in *CancelWorkflowRunRequest, opts ...grpc.CallOption) (*CancelWorkflowRunResponse, error)
+	// StopWorkflowRun 明确区分停止后续调度与停止并取消本轮任务。
+	StopWorkflowRun(ctx context.Context, in *StopWorkflowRunRequest, opts ...grpc.CallOption) (*StopWorkflowRunResponse, error)
+	// PreviewWorkflowResume / ResumeWorkflowRun 从失败步骤创建一次关联的新运行。
+	PreviewWorkflowResume(ctx context.Context, in *PreviewWorkflowResumeRequest, opts ...grpc.CallOption) (*PreviewWorkflowResumeResponse, error)
+	ResumeWorkflowRun(ctx context.Context, in *ResumeWorkflowRunRequest, opts ...grpc.CallOption) (*ResumeWorkflowRunResponse, error)
 	// DryRunWorkflow 试运行（**同步**、**零副作用**）：开始 / 条件判断 / 数据转换
 	// 照常真算（纯计算，暴露的正是表达式引用对不对），工具节点**不执行** ——
 	// 目标与端口照常渲染，产出由登记字段表生成的占位值顶上（`simulated` 标记）。
@@ -277,6 +284,36 @@ func (c *workflowServiceClient) CancelWorkflowRun(ctx context.Context, in *Cance
 	return out, nil
 }
 
+func (c *workflowServiceClient) StopWorkflowRun(ctx context.Context, in *StopWorkflowRunRequest, opts ...grpc.CallOption) (*StopWorkflowRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopWorkflowRunResponse)
+	err := c.cc.Invoke(ctx, WorkflowService_StopWorkflowRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workflowServiceClient) PreviewWorkflowResume(ctx context.Context, in *PreviewWorkflowResumeRequest, opts ...grpc.CallOption) (*PreviewWorkflowResumeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PreviewWorkflowResumeResponse)
+	err := c.cc.Invoke(ctx, WorkflowService_PreviewWorkflowResume_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workflowServiceClient) ResumeWorkflowRun(ctx context.Context, in *ResumeWorkflowRunRequest, opts ...grpc.CallOption) (*ResumeWorkflowRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResumeWorkflowRunResponse)
+	err := c.cc.Invoke(ctx, WorkflowService_ResumeWorkflowRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *workflowServiceClient) DryRunWorkflow(ctx context.Context, in *DryRunWorkflowRequest, opts ...grpc.CallOption) (*DryRunWorkflowResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DryRunWorkflowResponse)
@@ -349,9 +386,13 @@ type WorkflowServiceServer interface {
 	RunWorkflow(context.Context, *RunWorkflowRequest) (*RunWorkflowResponse, error)
 	// GetWorkflowRun 读一次运行的逐节点明细。
 	GetWorkflowRun(context.Context, *GetWorkflowRunRequest) (*GetWorkflowRunResponse, error)
-	// CancelWorkflowRun 取消一次运行（已交给执行器的任务仍会自己跑完，
-	// 可在任务中心单独取消 —— 这句话也出现在前端的提示里）。
+	// CancelWorkflowRun 是兼容入口，等价于 StopWorkflowRun(cancel_tasks=true)。
 	CancelWorkflowRun(context.Context, *CancelWorkflowRunRequest) (*CancelWorkflowRunResponse, error)
+	// StopWorkflowRun 明确区分停止后续调度与停止并取消本轮任务。
+	StopWorkflowRun(context.Context, *StopWorkflowRunRequest) (*StopWorkflowRunResponse, error)
+	// PreviewWorkflowResume / ResumeWorkflowRun 从失败步骤创建一次关联的新运行。
+	PreviewWorkflowResume(context.Context, *PreviewWorkflowResumeRequest) (*PreviewWorkflowResumeResponse, error)
+	ResumeWorkflowRun(context.Context, *ResumeWorkflowRunRequest) (*ResumeWorkflowRunResponse, error)
 	// DryRunWorkflow 试运行（**同步**、**零副作用**）：开始 / 条件判断 / 数据转换
 	// 照常真算（纯计算，暴露的正是表达式引用对不对），工具节点**不执行** ——
 	// 目标与端口照常渲染，产出由登记字段表生成的占位值顶上（`simulated` 标记）。
@@ -409,6 +450,15 @@ func (UnimplementedWorkflowServiceServer) GetWorkflowRun(context.Context, *GetWo
 }
 func (UnimplementedWorkflowServiceServer) CancelWorkflowRun(context.Context, *CancelWorkflowRunRequest) (*CancelWorkflowRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelWorkflowRun not implemented")
+}
+func (UnimplementedWorkflowServiceServer) StopWorkflowRun(context.Context, *StopWorkflowRunRequest) (*StopWorkflowRunResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopWorkflowRun not implemented")
+}
+func (UnimplementedWorkflowServiceServer) PreviewWorkflowResume(context.Context, *PreviewWorkflowResumeRequest) (*PreviewWorkflowResumeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PreviewWorkflowResume not implemented")
+}
+func (UnimplementedWorkflowServiceServer) ResumeWorkflowRun(context.Context, *ResumeWorkflowRunRequest) (*ResumeWorkflowRunResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResumeWorkflowRun not implemented")
 }
 func (UnimplementedWorkflowServiceServer) DryRunWorkflow(context.Context, *DryRunWorkflowRequest) (*DryRunWorkflowResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DryRunWorkflow not implemented")
@@ -626,6 +676,60 @@ func _WorkflowService_CancelWorkflowRun_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkflowService_StopWorkflowRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopWorkflowRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkflowServiceServer).StopWorkflowRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkflowService_StopWorkflowRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkflowServiceServer).StopWorkflowRun(ctx, req.(*StopWorkflowRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WorkflowService_PreviewWorkflowResume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PreviewWorkflowResumeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkflowServiceServer).PreviewWorkflowResume(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkflowService_PreviewWorkflowResume_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkflowServiceServer).PreviewWorkflowResume(ctx, req.(*PreviewWorkflowResumeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WorkflowService_ResumeWorkflowRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResumeWorkflowRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkflowServiceServer).ResumeWorkflowRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkflowService_ResumeWorkflowRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkflowServiceServer).ResumeWorkflowRun(ctx, req.(*ResumeWorkflowRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _WorkflowService_DryRunWorkflow_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(DryRunWorkflowRequest)
 	if err := dec(in); err != nil {
@@ -762,6 +866,18 @@ var WorkflowService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelWorkflowRun",
 			Handler:    _WorkflowService_CancelWorkflowRun_Handler,
+		},
+		{
+			MethodName: "StopWorkflowRun",
+			Handler:    _WorkflowService_StopWorkflowRun_Handler,
+		},
+		{
+			MethodName: "PreviewWorkflowResume",
+			Handler:    _WorkflowService_PreviewWorkflowResume_Handler,
+		},
+		{
+			MethodName: "ResumeWorkflowRun",
+			Handler:    _WorkflowService_ResumeWorkflowRun_Handler,
 		},
 		{
 			MethodName: "DryRunWorkflow",

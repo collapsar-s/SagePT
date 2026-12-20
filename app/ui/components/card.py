@@ -71,6 +71,10 @@ class CardHeader(QWidget):
     def set_title(self, text: str) -> None:
         self._title.setText(text)
 
+    def set_subtitle(self, text: str) -> None:
+        if self._subtitle is not None:
+            self._subtitle.setText(rich_text(str(text)))
+
     def add_extra(self, widget: QWidget) -> None:
         self._extra_lay.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
 

@@ -642,7 +642,7 @@ def delete_local_model(data_root: Path | str) -> Presence:
     """删除本机模型目录（含 fingerprint.json）——「删除模型」的文件半边。
 
     幂等：目录本来就不存在也算成功（重试 / 半截态收尾都安全）。
-    向量库那半边不归本函数（store.reset_collection，由调用方编排）——
+    向量库那半边不归本函数（作用域集合由调用方编排清空）——
     两边都删干净后核心才重置状态表，顺序见 knowledge_vector_admin.go。
     """
     directory = model_dir(data_root)

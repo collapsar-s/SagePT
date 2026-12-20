@@ -46,20 +46,18 @@ class ReportContent(_message.Message):
     def __init__(self, title: _Optional[str] = ..., meta_lines: _Optional[_Iterable[str]] = ..., blocks: _Optional[_Iterable[_Union[ReportBlock, _Mapping]]] = ...) -> None: ...
 
 class GenerateReportRequest(_message.Message):
-    __slots__ = ("project_id", "title", "format", "file_path", "text_payload", "content")
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("title", "format", "file_path", "text_payload", "content")
     TITLE_FIELD_NUMBER: _ClassVar[int]
     FORMAT_FIELD_NUMBER: _ClassVar[int]
     FILE_PATH_FIELD_NUMBER: _ClassVar[int]
     TEXT_PAYLOAD_FIELD_NUMBER: _ClassVar[int]
     CONTENT_FIELD_NUMBER: _ClassVar[int]
-    project_id: str
     title: str
     format: str
     file_path: str
     text_payload: str
     content: ReportContent
-    def __init__(self, project_id: _Optional[str] = ..., title: _Optional[str] = ..., format: _Optional[str] = ..., file_path: _Optional[str] = ..., text_payload: _Optional[str] = ..., content: _Optional[_Union[ReportContent, _Mapping]] = ...) -> None: ...
+    def __init__(self, title: _Optional[str] = ..., format: _Optional[str] = ..., file_path: _Optional[str] = ..., text_payload: _Optional[str] = ..., content: _Optional[_Union[ReportContent, _Mapping]] = ...) -> None: ...
 
 class GenerateReportResponse(_message.Message):
     __slots__ = ("status", "record")
@@ -70,7 +68,7 @@ class GenerateReportResponse(_message.Message):
     def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., record: _Optional[_Union[ReportRecord, _Mapping]] = ...) -> None: ...
 
 class ReportRecord(_message.Message):
-    __slots__ = ("id", "project_id", "title", "format", "file_path", "file_sha256", "file_hmac", "chain_seq", "created_at", "verify_status")
+    __slots__ = ("id", "project_id", "title", "format", "file_path", "file_sha256", "file_hmac", "chain_seq", "created_at", "verify_status", "origin")
     ID_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -81,6 +79,7 @@ class ReportRecord(_message.Message):
     CHAIN_SEQ_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     VERIFY_STATUS_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_FIELD_NUMBER: _ClassVar[int]
     id: str
     project_id: str
     title: str
@@ -91,15 +90,14 @@ class ReportRecord(_message.Message):
     chain_seq: int
     created_at: str
     verify_status: str
-    def __init__(self, id: _Optional[str] = ..., project_id: _Optional[str] = ..., title: _Optional[str] = ..., format: _Optional[str] = ..., file_path: _Optional[str] = ..., file_sha256: _Optional[str] = ..., file_hmac: _Optional[str] = ..., chain_seq: _Optional[int] = ..., created_at: _Optional[str] = ..., verify_status: _Optional[str] = ...) -> None: ...
+    origin: str
+    def __init__(self, id: _Optional[str] = ..., project_id: _Optional[str] = ..., title: _Optional[str] = ..., format: _Optional[str] = ..., file_path: _Optional[str] = ..., file_sha256: _Optional[str] = ..., file_hmac: _Optional[str] = ..., chain_seq: _Optional[int] = ..., created_at: _Optional[str] = ..., verify_status: _Optional[str] = ..., origin: _Optional[str] = ...) -> None: ...
 
 class ListReportsRequest(_message.Message):
-    __slots__ = ("project_id", "page")
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("page",)
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    project_id: str
     page: _common_pb2.PageRequest
-    def __init__(self, project_id: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListReportsResponse(_message.Message):
     __slots__ = ("status", "reports", "total")

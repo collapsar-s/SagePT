@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
+	"github.com/sagept/sagept/core/internal/status"
 )
 
 // TestQueryAuditLogReturnsProjectOperations 走真 RPC 链路验一遍：
@@ -23,8 +24,9 @@ func TestQueryAuditLogReturnsProjectOperations(t *testing.T) {
 	p2 := newProject(t, conn, "审计查询项目二")
 
 	cli := pb.NewAuditServiceClient(conn)
+	resetTestDialProject(conn, p1)
 
-	resp, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{ProjectId: p1})
+	resp, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{})
 	if err != nil {
 		t.Fatalf("查询审计记录失败: %v", err)
 	}
@@ -62,7 +64,8 @@ func TestQueryAuditLogReturnsProjectOperations(t *testing.T) {
 	}
 
 	// 项目二看不到项目一的记录
-	resp2, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{ProjectId: p2})
+	resetTestDialProject(conn, p2)
+	resp2, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{})
 	if err != nil {
 		t.Fatalf("查询项目二失败: %v", err)
 	}
@@ -72,17 +75,14 @@ func TestQueryAuditLogReturnsProjectOperations(t *testing.T) {
 		}
 	}
 
-	// 不存在的项目 = 空，不是错误
-	resp3, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{ProjectId: "p-nonexistent"})
-	if err != nil {
-		t.Fatalf("查询不存在的项目失败: %v", err)
-	}
-	if code := resp3.GetStatus().GetCode(); code != "" {
-		t.Fatalf("空结果不该是错误，实际 [%s] %s", code, resp3.GetStatus().GetMessage())
-	}
-	if resp3.GetPage().GetTotal() != 0 || len(resp3.GetRecords()) != 0 {
-		t.Fatalf("不存在的项目应返回空，实际 total=%d rows=%d",
-			resp3.GetPage().GetTotal(), len(resp3.GetRecords()))
+	// 未打开项目不能查全局审计：请求里不再有项目选择器，只认作用域。
+	raw := dialWithTokenRaw(t, h.addr)
+	if _, err := pb.NewAuditServiceClient(raw).QueryAuditLog(
+		ctx, &pb.QueryAuditLogRequest{},
+	); err == nil {
+		t.Fatal("未打开项目不能查询审计")
+	} else {
+		requireGRPCReason(t, err, status.CodeProjectScopeRequired)
 	}
 }
 
@@ -110,7 +110,7 @@ func TestQueryAuditLogNewestFirstAndPaginated(t *testing.T) {
 		}
 	}
 
-	all, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{ProjectId: pid})
+	all, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{})
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestQueryAuditLogNewestFirstAndPaginated(t *testing.T) {
 
 	// 第一页取 2 条 → 游标非空；第二页取剩下 1 条 → 游标为空
 	page1, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{
-		ProjectId: pid, Page: &pb.PageRequest{PageSize: 2},
+		Page: &pb.PageRequest{PageSize: 2},
 	})
 	if err != nil {
 		t.Fatalf("第一页查询失败: %v", err)
@@ -143,7 +143,7 @@ func TestQueryAuditLogNewestFirstAndPaginated(t *testing.T) {
 	}
 
 	page2, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{
-		ProjectId: pid, Page: &pb.PageRequest{PageSize: 2, Cursor: cursor},
+		Page: &pb.PageRequest{PageSize: 2, Cursor: cursor},
 	})
 	if err != nil {
 		t.Fatalf("第二页查询失败: %v", err)
@@ -160,9 +160,8 @@ func TestQueryAuditLogNewestFirstAndPaginated(t *testing.T) {
 	}
 }
 
-// TestQueryAuditLogGlobalSearchAndFilters 验"系统设置 → 日志"的全局检索
-// （设计方案 D-23 / C-14）：不带 project_id = 看全部项目，再按
-// 项目 / 操作者 / 事件类型 任意组合收窄。
+// TestQueryAuditLogGlobalSearchAndFilters 验审计筛选只作用于当前项目作用域：
+// 不带 project_id 也不能跨项目，再按事件类型 / 操作者收窄。
 //
 // 为什么在服务端这层再测一遍：audit 包的单测验的是 SQL，这里验的是
 // **proto 字段有没有接到 QueryFilter 上** —— 漏接的表现是"界面上的筛选器
@@ -192,7 +191,7 @@ func TestQueryAuditLogGlobalSearchAndFilters(t *testing.T) {
 		}
 	}
 
-	// ① 不带任何过滤 = 全局检索：两个项目的记录都要看得到
+	// ① 省略 project_id 时使用当前作用域，绝不返回两个项目。
 	all, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{})
 	if err != nil {
 		t.Fatalf("全局查询失败: %v", err)
@@ -204,12 +203,13 @@ func TestQueryAuditLogGlobalSearchAndFilters(t *testing.T) {
 	for _, r := range all.GetRecords() {
 		seen[r.GetProjectId()] = true
 	}
-	if !seen[p1] || !seen[p2] {
-		t.Fatalf("全局检索应同时看到两个项目的记录，实际只看到 %v", seen)
+	if len(seen) != 1 || !seen[p2] {
+		t.Fatalf("审计查询必须固定在当前项目，实际看到 %v", seen)
 	}
 
 	// ② 按项目收窄：p1 一共 3 条（1 建 + 2 改名）
-	byProject, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{ProjectId: p1})
+	resetTestDialProject(conn, p1)
+	byProject, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{})
 	if err != nil {
 		t.Fatalf("按项目查询失败: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestQueryAuditLogGlobalSearchAndFilters(t *testing.T) {
 
 	// ③ 再按事件类型收窄：只剩两次改名
 	byType, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{
-		ProjectId: p1, EventType: "project_updated_intent",
+		EventType: "project_updated_intent",
 	})
 	if err != nil {
 		t.Fatalf("按事件类型查询失败: %v", err)
@@ -239,7 +239,7 @@ func TestQueryAuditLogGlobalSearchAndFilters(t *testing.T) {
 	}
 
 	// ④ 按操作者：建项目与改名都是人在界面上做的 → user
-	byUser, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{ProjectId: p1, Actor: "user"})
+	byUser, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{Actor: "user"})
 	if err != nil {
 		t.Fatalf("按操作者查询失败: %v", err)
 	}
@@ -250,7 +250,7 @@ func TestQueryAuditLogGlobalSearchAndFilters(t *testing.T) {
 	// ⑤ 库里没有的取值 → 空。**不是"忽略这个条件"**：
 	//    忽略会让筛选器看起来失效（筛了却全量返回），比空结果更难查。
 	byNobody, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{
-		ProjectId: p1, Actor: "mcp-client",
+		Actor: "mcp-client",
 	})
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
@@ -262,7 +262,7 @@ func TestQueryAuditLogGlobalSearchAndFilters(t *testing.T) {
 
 	// ⑥ 组合条件互相独立：p1 + user + 不存在的事件类型 → 0
 	combo, err := cli.QueryAuditLog(ctx, &pb.QueryAuditLogRequest{
-		ProjectId: p1, Actor: "user", EventType: "no_such_event",
+		Actor: "user", EventType: "no_such_event",
 	})
 	if err != nil {
 		t.Fatalf("组合查询失败: %v", err)

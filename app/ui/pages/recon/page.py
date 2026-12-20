@@ -9,7 +9,7 @@ from ...components.page import PageHeader
 from ...widgets.tabs import Tabs
 from ....services import services
 from ..base import BasePage
-from .composite_view import CompositeView
+from ..placeholder import CapabilityUnavailablePanel
 from .config_view import ReconConfigView
 from .dialogs import ReconTaskDialog
 from .results_view import ReconResultsView
@@ -54,7 +54,12 @@ class ReconPage(BasePage):
         # ⚠️ 页头那个「新建探测任务」按钮对本页签不适用（这里发起的是**流程**），
         #    但页头是三个页签共享的 —— 按钮文案保持"新建探测任务"，
         #    发起综合探测的入口在本页签自己手里（「开始综合探测」）。
-        self.composite_view = CompositeView(window)
+        self.composite_view = CapabilityUnavailablePanel(
+            "综合探测 · 当前不可用",
+            "综合探测依赖工作流编排，P1 已关闭其项目作用域入口；"
+            "编排的项目级执行授权与派发收口属于 P3，本页不重新接线旧流程。",
+            icon="lock",
+        )
         self.config_view = ReconConfigView(window)
         for view in (self.tasks_view, self.results_view,
                      self.composite_view, self.config_view):

@@ -47,6 +47,21 @@ class PlansPage(BasePage):
         if backend_state.BACKEND_READY:
             self.plan_list.refresh()
 
+    def focus_plan(self, plan_id: str) -> bool:
+        """跨页跳转：按真实计划编号定位到对应行（搜索框显示其名称）。"""
+        if not backend_state.BACKEND_READY:
+            return False
+        try:
+            rows = services.plan.list()
+        except Exception:
+            rows = []
+        name = next((str(row.get("name") or "") for row in rows
+                     if str(row.get("id") or "") == str(plan_id)), "")
+        if not name:
+            return False
+        self.plan_list.set_search_text(name)
+        return True
+
     # -----------------------------------------------------------------
     def _require_backend(self) -> bool:
         if not backend_state.BACKEND_READY:
@@ -54,12 +69,12 @@ class PlansPage(BasePage):
             return False
         return True
 
-    def _project_id(self, project_name: str) -> str:
-        """项目名 → 编号（表单里存的是名字，落库要编号）。"""
-        for row in services.project.list():
-            if row["name"] == project_name:
-                return str(row["id"])
-        return ""
+    def _project_id(self, project_name: str = "") -> str:
+        """The plan inherits the scoped window project; names are display-only."""
+
+        del project_name
+        workspace = getattr(self.window_ref, "workspace", None)
+        return workspace.project_id if workspace is not None else ""
 
     def _on_new_plan(self) -> None:
         if not self._require_backend():
@@ -68,7 +83,7 @@ class PlansPage(BasePage):
         if not dialog.exec():
             return
         values = dialog.values()
-        project_id = self._project_id(values["project_name"])
+        project_id = str(values.get("project_id") or self._project_id())
         if not project_id:
             self.toast("所选项目不存在或已归档", icon="alert-triangle")
             return
@@ -95,7 +110,7 @@ class PlansPage(BasePage):
         if not dialog.exec():
             return
         values = dialog.values()
-        project_id = self._project_id(values["project_name"])
+        project_id = str(values.get("project_id") or self._project_id())
         if not project_id:
             self.toast("所选项目不存在或已归档", icon="alert-triangle")
             return

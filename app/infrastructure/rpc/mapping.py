@@ -89,6 +89,7 @@ TASK_STATUS: dict[str, str] = {
     "pending": "等待中",
     "queued": "等待中",
     "running": "运行中",
+    "finalizing": "结果待确认",
     "paused": "已暂停",
     "succeeded": "已完成",
     "failed": "失败",
@@ -119,6 +120,147 @@ TASK_SOURCE: dict[str, str] = {
     "vuln_verify": "漏洞验证",
     "scheduler": "定时任务",
 }
+
+#: 任务尝试的触发方式（tasks.trigger_kind）。
+TASK_TRIGGER_KIND: dict[str, str] = {
+    "initial": "首次提交",
+    "manual_retry": "人工重试",
+    "auto_retry": "自动重试",
+    "re_execute": "重新执行",
+}
+
+#: 任务授权状态（与执行状态分开表达；tasks.authorization_state 的派生结果）。
+TASK_AUTHORIZATION_STATE: dict[str, str] = {
+    "unrecorded": "未记录授权依据",
+    "allowed": "已授权",
+    "approval_required": "待审批",
+    "approved": "已批准待开始",
+    "rejected": "审批已拒绝",
+    "denied": "已阻断",
+    "expired": "授权已过期",
+    "revoked": "授权已撤销",
+    "superseded": "授权已替代",
+    "consumed": "已授权执行",
+}
+
+#: 列表徽标用的短标签；详情页继续使用 `TASK_AUTHORIZATION_STATE` 的完整文案。
+TASK_AUTHORIZATION_SHORT: dict[str, str] = {
+    "unrecorded": "未记录",
+    "allowed": "已授权",
+    "approval_required": "待审批",
+    "approved": "已批准",
+    "rejected": "已拒绝",
+    "denied": "已阻断",
+    "expired": "已过期",
+    "revoked": "已撤销",
+    "superseded": "已替代",
+    "consumed": "已执行",
+}
+
+TASK_STOP_STATE: dict[str, str] = {
+    "stop_requested": "已请求停止，待确认",
+    "stop_confirmed": "已确认停止",
+    "stop_unconfirmed": "无法确认停止",
+}
+
+APPROVAL_STATUS: dict[str, str] = {
+    "pending": "待审批",
+    "approved": "已批准",
+    "rejected": "已拒绝",
+    "expired": "已过期",
+    "revoked": "已撤销",
+    "consumed": "已使用",
+}
+
+BASELINE_STATUS: dict[str, str] = {
+    "active": "生效中",
+    "superseded": "已被替代",
+    "revoked": "已撤销",
+    "expired": "已过期",
+}
+
+AUTHORIZATION_DECISION: dict[str, str] = {
+    "allowed": "允许",
+    "denied": "拒绝",
+    "approval_required": "需要审批",
+}
+
+AUTHORIZATION_ACTION: dict[str, str] = {
+    "initial": "首次提交",
+    "manual_retry": "人工重试",
+    "auto_retry": "自动重试",
+    "re_execute": "重新执行",
+    "start": "开始执行",
+}
+
+PLAN_STATUS: dict[str, str] = {
+    "draft": "草稿",
+    "pending_approval": "待审批",
+    "approved": "已批准",
+    "rejected": "已拒绝",
+    "superseded": "已被替代",
+    "revoked": "已撤销",
+    "expired": "已过期",
+}
+
+PLAN_REVIEW_ACTION: dict[str, str] = {
+    "submitted": "提交审批",
+    "approved": "批准",
+    "rejected": "拒绝",
+    "revoked": "撤销",
+    "expired": "到期",
+    "superseded": "被新版本替代",
+}
+
+
+def task_trigger_kind(value: str) -> str:
+    """尝试触发方式：认得的翻中文，历史空值明确显示“历史尝试”。"""
+    if not value:
+        return "历史尝试"
+    return TASK_TRIGGER_KIND.get(value, value)
+
+
+def task_authorization_state(value: str) -> str:
+    if not value:
+        return "未记录授权依据"
+    return TASK_AUTHORIZATION_STATE.get(value, value)
+
+
+def task_authorization_short(value: str) -> str:
+    """任务列表紧凑徽标文案；未知代号原样透出，不猜。"""
+    if not value:
+        return "未记录"
+    return TASK_AUTHORIZATION_SHORT.get(
+        value, TASK_AUTHORIZATION_STATE.get(value, value)
+    )
+
+
+def plan_status(value: str) -> str:
+    return PLAN_STATUS.get(value, value)
+
+
+def plan_review_action(value: str) -> str:
+    return PLAN_REVIEW_ACTION.get(value, value)
+
+
+def task_stop_state(value: str) -> str:
+    return TASK_STOP_STATE.get(value, value)
+
+
+def approval_status(value: str) -> str:
+    return APPROVAL_STATUS.get(value, value)
+
+
+def baseline_status(value: str) -> str:
+    return BASELINE_STATUS.get(value, value)
+
+
+def authorization_decision(value: str) -> str:
+    return AUTHORIZATION_DECISION.get(value, value)
+
+
+def authorization_action(value: str) -> str:
+    return AUTHORIZATION_ACTION.get(value, value)
 
 # ---------------------------------------------------------------------------
 # 任务类型
@@ -511,6 +653,7 @@ KNOWLEDGE_COLLECTION_NAME: dict[str, str] = {
     "tool_manual": "工具手册",
     "poc_knowledge": "POC 知识",
     "fix_guide": "修复指南",
+    "system_knowledge": "系统知识",
 }
 
 # 文档格式（第一批只收三种，P0-2 裁定；代号 = meta.format，与核心同词表）。
@@ -685,6 +828,7 @@ EVENT_NAME: dict[str, str] = {
     "workflow_node_settled": "工作流节点完成",
     "workflow_finished": "工作流运行完成",
     "workflow_failed": "工作流运行失败",
+    "workflow_changed": "工作流已保存",
     # 对外 MCP（2026-10-17 B3）：一次外部调用被拒（参数不合法 / 工具未授权 /
     # 项目不存在或归档 / 客户端已断开）。**只发事件、不写审计**（方案 §18）。
     "mcp_call_rejected": "MCP 调用被拒",
@@ -723,6 +867,19 @@ AUDIT_EVENT_NAME: dict[str, str] = {
     "task_auto_retry_intent": "自动重试任务",
     "task_start_intent": "开始执行",
     "task_cancel_intent": "取消任务",
+    # 授权基线 / 审批绑定（0040）
+    "authorization_baseline_created_intent": "配置项目授权基线",
+    "authorization_baseline_revoked_intent": "撤销项目授权基线",
+    "authorization_baseline_expired": "项目授权基线到期",
+    "approval_approved_intent": "批准执行审批",
+    "approval_rejected_intent": "拒绝执行审批",
+    # 执行计划版本（0041）：高层版本审批，与执行审批分开留痕
+    "execution_plan_created_intent": "创建执行计划草稿",
+    "execution_plan_submitted_intent": "提交执行计划审批",
+    "execution_plan_approved_intent": "批准执行计划版本",
+    "execution_plan_rejected_intent": "拒绝执行计划版本",
+    "execution_plan_revoked_intent": "撤销执行计划版本",
+    "execution_plan_expired": "执行计划版本到期",
     # 启动清扫的中断收尾（★ 2026-10-25 任务调度与控制批）：核心重启时把
     # 上次没跑完的任务收成 interrupted，一笔事件带全部任务 id（裸事件名，
     # 不是 _intent 也不是总线事件 —— 放这张表，别放 EVENT_NAME）。
@@ -767,6 +924,12 @@ AUDIT_EVENT_NAME: dict[str, str] = {
     # 对话编排（最小 AI 循环批）：每轮的提问与回复各留一条
     "ai_message_user_intent": "记录 AI 对话提问",
     "ai_message_assistant_intent": "记录 AI 对话回复",
+    # AI 能力注册表（2026-12-11）：能力调用统一入口的两类只读能力与结果记录。
+    "ai_capability_knowledge_search_intent": "AI 检索知识库",
+    "ai_capability_project_data_read_intent": "AI 读取项目数据",
+    "ai_capability_invoked_intent": "AI 调用平台能力",
+    "ai_capability_rejected": "AI 能力调用被拒",
+    "ai_capability_result": "AI 能力调用结果",
     # 技能中心（第一批）：建 / 改 / 启停 / 删。
     # ⚠️ 启停与编辑**是两个事件类型**，不是"改了一下" —— 审计链要答得出
     #    "这个能力是什么时候被关掉的"，那是安全回溯里的关键一问。
@@ -785,8 +948,12 @@ AUDIT_EVENT_NAME: dict[str, str] = {
     # 删除（2026-10-26）：与"修改"分开记 —— 审计要答得出"这个智能体哪天被谁删了"。
     "agent_deleted_intent": "删除智能体",
     "agent_run_started_intent": "发起智能体运行",
+    "agent_run_requested_intent": "AI 请求启动智能体",
+    "agent_run_confirmed_intent": "确认启动智能体",
     "agent_run_resumed_intent": "继续跑智能体运行",
     "agent_run_finished_intent": "智能体运行收尾",
+    "ai_capability_agent_list_intent": "AI 查看智能体列表",
+    "ai_capability_agent_run_status_intent": "AI 查询智能体运行",
     "agent_run_aborted_intent": "中止智能体运行",
     # 知识库（第一批，2026-09-29）：入库与删除是仅有的两条写路径
     # （更新 = 删 + 建，各走各的审计）。
@@ -855,6 +1022,12 @@ REPORT_FORMAT_NAME: dict[str, str] = {
     "pdf": "PDF",
 }
 
+#: 报告来源：界面导出 / AI 能力生成。历史台账迁移时归为 `ui`。
+REPORT_ORIGIN_NAME: dict[str, str] = {
+    "ui": "界面导出",
+    "ai": "AI 生成",
+}
+
 #: 校验结论**四态**。四态都要有人话 —— 只写"成功 / 失败"两态会让
 #: "文件被删了"和"文件被改过"看起来一样，而这两件事的处置完全不同。
 REPORT_VERIFY_STATUS: dict[str, str] = {
@@ -868,6 +1041,13 @@ REPORT_VERIFY_STATUS: dict[str, str] = {
 def report_format(value: str) -> str:
     """报告格式：认得的翻显示名，不认得的原样透出。"""
     return REPORT_FORMAT_NAME.get(value, value)
+
+
+def report_origin(value: str) -> str:
+    """报告来源：空串（旧核心）不冒充 AI；认不得的原样透出。"""
+    if not value:
+        return "界面导出"
+    return REPORT_ORIGIN_NAME.get(value, value)
 
 
 def report_verify_status(value: str) -> str:
@@ -954,6 +1134,8 @@ WORKFLOW_RUN_STATUS: dict[str, str] = {
     "succeeded": "已完成",
     "failed": "失败",
     "cancelled": "已取消",
+    "cancelling": "正在取消",
+    "stopped": "已停止",
 }
 
 WORKFLOW_TRIGGER: dict[str, str] = {
@@ -1134,6 +1316,12 @@ __all__ = [
     "PROJECT_STATUS",
     "RECON_TYPE_BY_TOOL",
     "TASK_SOURCE",
+    "TASK_AUTHORIZATION_STATE",
+    "TASK_STOP_STATE",
+    "APPROVAL_STATUS",
+    "BASELINE_STATUS",
+    "AUTHORIZATION_DECISION",
+    "AUTHORIZATION_ACTION",
     "TASK_STATUS",
     "TASK_STATUS_CODES",
     "TASK_TYPE",
@@ -1165,9 +1353,18 @@ __all__ = [
     "workflow_trigger",
     "project_status",
     "report_format",
+    "report_origin",
     "report_verify_status",
     "task_source",
     "task_status",
+    "task_authorization_state",
+    "task_stop_state",
+    "approval_status",
+    "baseline_status",
+    "authorization_decision",
+    "authorization_action",
+    "plan_status",
+    "plan_review_action",
     "task_type",
     "tool_name",
     "vuln_severity",

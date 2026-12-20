@@ -26,6 +26,7 @@ from ...components.forms import FormField, FormRow, FormSection
 from ...widgets.inputs import Select, TextInput
 from ...components.page import v_divider
 from ....services import services
+from ...project_context import active_project, current_project_label
 
 #: 探测能力 → 后台任务类型（`tasks.type`）。
 #:
@@ -60,7 +61,8 @@ class ReconTaskDialog(ModalDialog):
         )
         # ---------------- 基本信息 ----------------
         self.name_input = TextInput("例如：外网资产发现")
-        self.project_select = Select(self._project_options())
+        self._project = active_project(parent)
+        self.project_label = current_project_label(parent)
         self.run_select = Select(["立即执行", "加入任务队列"])
 
         # 后台没有这两个字段：禁用 + 说明
@@ -73,7 +75,10 @@ class ReconTaskDialog(ModalDialog):
                 "任务名称", self.name_input,
                 hint="还不能填：后台的任务没有「名称」字段，任务按「类型 · 目标」标识",
             ),
-            FormField("所属项目", self.project_select, required=True),
+            FormField(
+                "当前项目", self.project_label, required=True,
+                hint="任务自动归属当前窗口打开的项目，不能改投其他项目",
+            ),
         ]))
         basic.add(FormField(
             "执行方式", self.run_select,
@@ -156,18 +161,6 @@ class ReconTaskDialog(ModalDialog):
 
     # -----------------------------------------------------------------
     # -----------------------------------------------------------------
-    @staticmethod
-    def _project_options() -> list[str]:
-        """「所属项目」下拉的选项 = **未归档**的项目。
-
-        不用 `recon_projects()`（那份名单还服务任务列表的筛选下拉，
-        归档项目的旧任务仍要能被筛出来），而是从项目列表按状态过滤。
-        这只是让"选不到已归档项目"发生在填表单的时候 —— 就算绕过界面，
-        核心在建任务时也会拒绝（CONFLICT），单点强制在核心那份实现里。
-        """
-        rows = services.project.list()
-        return [row["name"] for row in rows if row["status"] != "已归档"]
-
     def _on_tile_toggled(self, source: CheckTile, checked: bool) -> None:
         """互斥：勾上一个时把其它取消。允许全部取消（提交时会拦下来）。"""
         if not checked:
@@ -266,7 +259,11 @@ class ReconTaskDialog(ModalDialog):
         """
         name, type_code, tool = self.selected_capability()
         return {
-            "project": self.project_select.currentText(),
+            "project": (
+                self._project.project_name or self._project.project_id
+                if self._project is not None else ""
+            ),
+            "project_id": self._project.project_id if self._project is not None else "",
             "target": self.target_input.text().strip(),
             "ports": self.ports_input.text().strip()
                      if self.ports_input.isEnabled() else "",
@@ -279,8 +276,8 @@ class ReconTaskDialog(ModalDialog):
     def _on_submit(self) -> None:
         # 每次提交先清掉上一次的提示，免得旧原因留在上面误导人
         self.clear_error()
-        if not self.project_select.currentText().strip():
-            self.show_error("请选择所属项目（还没有项目？先去「项目管理」建一个）")
+        if self._project is None:
+            self.show_error("请先从项目入口打开一个项目")
             return
         if not self.target_input.text().strip():
             self.show_error("请填写探测目标", self.target_input)

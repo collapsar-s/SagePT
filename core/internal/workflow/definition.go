@@ -132,6 +132,9 @@ func IsImplementedNodeType(t string) bool { return implementedSet[t] }
 
 // Definition 是一张工作流的图（整图存一个 JSON，见 migrations/0016 的取舍说明）。
 type Definition struct {
+	// Inputs 是显式声明的运行输入。nil 表示旧定义没有声明输入，继续兼容
+	// project_id/target/ports；非 nil（包括空数组）表示以声明为准。
+	Inputs *[]InputDefinition `json:"inputs,omitempty"`
 	// Nodes 节点。⚠️ 顺序**仍然有意义**：它是"按顺序连链"兼容路径的依据
 	//（界面在没有显式 edges 时按顺序连链；自由画布批③起摆位由每个节点的
 	//  Position 决定，顺序不再等于界面上的先后 —— 两者自此是两件事）。

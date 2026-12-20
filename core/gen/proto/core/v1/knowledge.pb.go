@@ -96,8 +96,24 @@ type KnowledgeDoc struct {
 	VectorStatus     string `protobuf:"bytes,9,opt,name=vector_status,json=vectorStatus,proto3" json:"vector_status,omitempty"`
 	TokenizerVersion string `protobuf:"bytes,10,opt,name=tokenizer_version,json=tokenizerVersion,proto3" json:"tokenizer_version,omitempty"`
 	UpdatedAt        string `protobuf:"bytes,11,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// ── P4 知识域归属与版本 ──
+	// system / platform / project（unassigned 永不出现在业务读取结果里）
+	OwnerKind string `protobuf:"bytes,12,opt,name=owner_kind,json=ownerKind,proto3" json:"owner_kind,omitempty"`
+	// 平台共享知识的稳定逻辑条目与不可变发布版本
+	LogicalId string `protobuf:"bytes,13,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo int64  `protobuf:"varint,14,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	// 系统知识随安装构建确定的版本
+	SystemVersion string `protobuf:"bytes,15,opt,name=system_version,json=systemVersion,proto3" json:"system_version,omitempty"`
+	// 项目副本/发布来源（仅作来源说明；平台发布不携带项目元数据）
+	OriginKind      string `protobuf:"bytes,16,opt,name=origin_kind,json=originKind,proto3" json:"origin_kind,omitempty"`
+	OriginLogicalId string `protobuf:"bytes,17,opt,name=origin_logical_id,json=originLogicalId,proto3" json:"origin_logical_id,omitempty"`
+	OriginVersionNo int64  `protobuf:"varint,18,opt,name=origin_version_no,json=originVersionNo,proto3" json:"origin_version_no,omitempty"`
+	OriginTitle     string `protobuf:"bytes,19,opt,name=origin_title,json=originTitle,proto3" json:"origin_title,omitempty"`
+	OriginDocId     string `protobuf:"bytes,20,opt,name=origin_doc_id,json=originDocId,proto3" json:"origin_doc_id,omitempty"`
+	WithdrawnAt     string `protobuf:"bytes,21,opt,name=withdrawn_at,json=withdrawnAt,proto3" json:"withdrawn_at,omitempty"`
+	WithdrawnReason string `protobuf:"bytes,22,opt,name=withdrawn_reason,json=withdrawnReason,proto3" json:"withdrawn_reason,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *KnowledgeDoc) Reset() {
@@ -207,6 +223,83 @@ func (x *KnowledgeDoc) GetUpdatedAt() string {
 	return ""
 }
 
+func (x *KnowledgeDoc) GetOwnerKind() string {
+	if x != nil {
+		return x.OwnerKind
+	}
+	return ""
+}
+
+func (x *KnowledgeDoc) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *KnowledgeDoc) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *KnowledgeDoc) GetSystemVersion() string {
+	if x != nil {
+		return x.SystemVersion
+	}
+	return ""
+}
+
+func (x *KnowledgeDoc) GetOriginKind() string {
+	if x != nil {
+		return x.OriginKind
+	}
+	return ""
+}
+
+func (x *KnowledgeDoc) GetOriginLogicalId() string {
+	if x != nil {
+		return x.OriginLogicalId
+	}
+	return ""
+}
+
+func (x *KnowledgeDoc) GetOriginVersionNo() int64 {
+	if x != nil {
+		return x.OriginVersionNo
+	}
+	return 0
+}
+
+func (x *KnowledgeDoc) GetOriginTitle() string {
+	if x != nil {
+		return x.OriginTitle
+	}
+	return ""
+}
+
+func (x *KnowledgeDoc) GetOriginDocId() string {
+	if x != nil {
+		return x.OriginDocId
+	}
+	return ""
+}
+
+func (x *KnowledgeDoc) GetWithdrawnAt() string {
+	if x != nil {
+		return x.WithdrawnAt
+	}
+	return ""
+}
+
+func (x *KnowledgeDoc) GetWithdrawnReason() string {
+	if x != nil {
+		return x.WithdrawnReason
+	}
+	return ""
+}
+
 // KnowledgeChunk 是一份切片原文（溯源"点开看原文"的展示单位）。
 type KnowledgeChunk struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
@@ -295,7 +388,13 @@ type KnowledgeHit struct {
 	// 投影 = 主表条目 id（payload_items / tool_commands）；界面据此跳回速查台（I-9）。
 	SourceId string `protobuf:"bytes,9,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
 	// JSON 元数据（R-1/R-3：kind/category/platform/source/license/upstream_url 等）。
-	Meta          string `protobuf:"bytes,10,opt,name=meta,proto3" json:"meta,omitempty"`
+	Meta string `protobuf:"bytes,10,opt,name=meta,proto3" json:"meta,omitempty"`
+	// ── P4 引用来源标识（生成时记录，不复制全文）──
+	OwnerKind     string `protobuf:"bytes,11,opt,name=owner_kind,json=ownerKind,proto3" json:"owner_kind,omitempty"`
+	LogicalId     string `protobuf:"bytes,12,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo     int64  `protobuf:"varint,13,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	SystemVersion string `protobuf:"bytes,14,opt,name=system_version,json=systemVersion,proto3" json:"system_version,omitempty"`
+	ContentHash   string `protobuf:"bytes,15,opt,name=content_hash,json=contentHash,proto3" json:"content_hash,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -396,6 +495,41 @@ func (x *KnowledgeHit) GetSourceId() string {
 func (x *KnowledgeHit) GetMeta() string {
 	if x != nil {
 		return x.Meta
+	}
+	return ""
+}
+
+func (x *KnowledgeHit) GetOwnerKind() string {
+	if x != nil {
+		return x.OwnerKind
+	}
+	return ""
+}
+
+func (x *KnowledgeHit) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *KnowledgeHit) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *KnowledgeHit) GetSystemVersion() string {
+	if x != nil {
+		return x.SystemVersion
+	}
+	return ""
+}
+
+func (x *KnowledgeHit) GetContentHash() string {
+	if x != nil {
+		return x.ContentHash
 	}
 	return ""
 }
@@ -636,9 +770,7 @@ type UpsertKnowledgeDocRequest struct {
 	FileType string `protobuf:"bytes,2,opt,name=file_type,json=fileType,proto3" json:"file_type,omitempty"`
 	// 原文全文（文本类）。上限 8MB —— gRPC 单消息 16MB 的一半留余量；
 	// 设计 §6.3.2 的 100MB 单文件上限针对 PDF/Word 二进制批（含受限子进程沙箱）。
-	Content string `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
-	// 归属项目；空 = 全局知识。
-	ProjectId     string `protobuf:"bytes,4,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Content       string `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -690,13 +822,6 @@ func (x *UpsertKnowledgeDocRequest) GetFileType() string {
 func (x *UpsertKnowledgeDocRequest) GetContent() string {
 	if x != nil {
 		return x.Content
-	}
-	return ""
-}
-
-func (x *UpsertKnowledgeDocRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
 	}
 	return ""
 }
@@ -2212,9 +2337,8 @@ type HybridSearchResponse struct {
 	// semantic_used=false 时的原因（人话，供界面提示与日志）；true 时为空。
 	SemanticNote string `protobuf:"bytes,4,opt,name=semantic_note,json=semanticNote,proto3" json:"semantic_note,omitempty"`
 	// 命中总数（两路候选池内融合去重条数 =「相关候选总数」；降级纯关键词时 =
-	// 关键词命中总数）。界面拿它算页数。候选池窗口有上限（数值由 AI 侧
-	// ai/rag/search.py 的 BM25_POOL / SEMANTIC_POOL 决定，2026-10-05 收紧为
-	// 120 / 60 且语义路按库规模自适应）—— 超过窗口按上限如实报，不虚报也不猜。
+	// 关键词命中总数）。界面拿它算页数。候选池窗口有上限（由核心混合检索
+	// 的候选池决定）—— 超过窗口按上限如实报，不虚报也不猜。
 	TotalHits     int64 `protobuf:"varint,5,opt,name=total_hits,json=totalHits,proto3" json:"total_hits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2285,13 +2409,12 @@ func (x *HybridSearchResponse) GetTotalHits() int64 {
 	return 0
 }
 
-// RebuildVectorIndex 触发一轮建索引（**异步**：立即回执，进度经
-// knowledge.vector_report 上报核心，界面从健康度面板看真实进度）。
+// RebuildVectorIndex 触发一轮按作用域集合的建索引（**异步**：立即回执，
+// 进度经 AI 侧 vector.status 上报，界面从健康度面板看真实进度）。
 type RebuildVectorIndexRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// true = 换模型后的强制全量重建：先 ResetVectorStates（全库打回 pending）
-	// + DeleteVectorCollectionInfo（撤销旧模型指纹登记）+ AI 侧清空向量库
-	// （store.reset_collection），再重跑。D-17「换模型强制重建」的唯一入口。
+	// true = 换模型后的强制全量重建：按作用域重置向量状态（打回 pending）+
+	// 撤销旧模型指纹登记 + 清空作用域向量集合，再重跑。D-17「换模型强制重建」的唯一入口。
 	Fresh         bool `protobuf:"varint,1,opt,name=fresh,proto3" json:"fresh,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3176,11 +3299,2792 @@ func (x *PlaceVectorModelResponse) GetDetail() string {
 	return ""
 }
 
+type PlatformKnowledgeVersion struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId   string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo   int64                  `protobuf:"varint,2,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	DocId       string                 `protobuf:"bytes,3,opt,name=doc_id,json=docId,proto3" json:"doc_id,omitempty"`
+	Title       string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	Collection  string                 `protobuf:"bytes,5,opt,name=collection,proto3" json:"collection,omitempty"`
+	ContentHash string                 `protobuf:"bytes,6,opt,name=content_hash,json=contentHash,proto3" json:"content_hash,omitempty"`
+	Meta        string                 `protobuf:"bytes,7,opt,name=meta,proto3" json:"meta,omitempty"`
+	// manual / project_copy / quarantine_publish / legacy_projection
+	SourceKind string `protobuf:"bytes,8,opt,name=source_kind,json=sourceKind,proto3" json:"source_kind,omitempty"`
+	// 来源说明（不含项目 ID、内部路径、会话/任务引用等私密元数据）
+	SourceRef       string `protobuf:"bytes,9,opt,name=source_ref,json=sourceRef,proto3" json:"source_ref,omitempty"`
+	CreatedAt       string `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	WithdrawnAt     string `protobuf:"bytes,11,opt,name=withdrawn_at,json=withdrawnAt,proto3" json:"withdrawn_at,omitempty"`
+	WithdrawnReason string `protobuf:"bytes,12,opt,name=withdrawn_reason,json=withdrawnReason,proto3" json:"withdrawn_reason,omitempty"`
+	// 有项目仍固定引用（不能硬删除，只能下架/停止新选择）
+	InUse         bool `protobuf:"varint,13,opt,name=in_use,json=inUse,proto3" json:"in_use,omitempty"`
+	Selectable    bool `protobuf:"varint,14,opt,name=selectable,proto3" json:"selectable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlatformKnowledgeVersion) Reset() {
+	*x = PlatformKnowledgeVersion{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlatformKnowledgeVersion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlatformKnowledgeVersion) ProtoMessage() {}
+
+func (x *PlatformKnowledgeVersion) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlatformKnowledgeVersion.ProtoReflect.Descriptor instead.
+func (*PlatformKnowledgeVersion) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *PlatformKnowledgeVersion) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *PlatformKnowledgeVersion) GetDocId() string {
+	if x != nil {
+		return x.DocId
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetContentHash() string {
+	if x != nil {
+		return x.ContentHash
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetMeta() string {
+	if x != nil {
+		return x.Meta
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetSourceKind() string {
+	if x != nil {
+		return x.SourceKind
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetSourceRef() string {
+	if x != nil {
+		return x.SourceRef
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetWithdrawnAt() string {
+	if x != nil {
+		return x.WithdrawnAt
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetWithdrawnReason() string {
+	if x != nil {
+		return x.WithdrawnReason
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeVersion) GetInUse() bool {
+	if x != nil {
+		return x.InUse
+	}
+	return false
+}
+
+func (x *PlatformKnowledgeVersion) GetSelectable() bool {
+	if x != nil {
+		return x.Selectable
+	}
+	return false
+}
+
+type PlatformKnowledgeDraft struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId     string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	Collection    string                 `protobuf:"bytes,2,opt,name=collection,proto3" json:"collection,omitempty"`
+	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Content       string                 `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	Meta          string                 `protobuf:"bytes,5,opt,name=meta,proto3" json:"meta,omitempty"`
+	UpdatedAt     string                 `protobuf:"bytes,6,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlatformKnowledgeDraft) Reset() {
+	*x = PlatformKnowledgeDraft{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlatformKnowledgeDraft) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlatformKnowledgeDraft) ProtoMessage() {}
+
+func (x *PlatformKnowledgeDraft) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlatformKnowledgeDraft.ProtoReflect.Descriptor instead.
+func (*PlatformKnowledgeDraft) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *PlatformKnowledgeDraft) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeDraft) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeDraft) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeDraft) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeDraft) GetMeta() string {
+	if x != nil {
+		return x.Meta
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeDraft) GetUpdatedAt() string {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return ""
+}
+
+type PlatformKnowledgeEntry struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	LogicalId     string                      `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	Collection    string                      `protobuf:"bytes,2,opt,name=collection,proto3" json:"collection,omitempty"`
+	Title         string                      `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	CreatedAt     string                      `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt     string                      `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	Draft         *PlatformKnowledgeDraft     `protobuf:"bytes,6,opt,name=draft,proto3" json:"draft,omitempty"`
+	Versions      []*PlatformKnowledgeVersion `protobuf:"bytes,7,rep,name=versions,proto3" json:"versions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlatformKnowledgeEntry) Reset() {
+	*x = PlatformKnowledgeEntry{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlatformKnowledgeEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlatformKnowledgeEntry) ProtoMessage() {}
+
+func (x *PlatformKnowledgeEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlatformKnowledgeEntry.ProtoReflect.Descriptor instead.
+func (*PlatformKnowledgeEntry) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *PlatformKnowledgeEntry) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeEntry) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeEntry) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeEntry) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeEntry) GetUpdatedAt() string {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return ""
+}
+
+func (x *PlatformKnowledgeEntry) GetDraft() *PlatformKnowledgeDraft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+func (x *PlatformKnowledgeEntry) GetVersions() []*PlatformKnowledgeVersion {
+	if x != nil {
+		return x.Versions
+	}
+	return nil
+}
+
+type ListPlatformKnowledgeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keyword       string                 `protobuf:"bytes,1,opt,name=keyword,proto3" json:"keyword,omitempty"`
+	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	Offset        int32                  `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPlatformKnowledgeRequest) Reset() {
+	*x = ListPlatformKnowledgeRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPlatformKnowledgeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPlatformKnowledgeRequest) ProtoMessage() {}
+
+func (x *ListPlatformKnowledgeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPlatformKnowledgeRequest.ProtoReflect.Descriptor instead.
+func (*ListPlatformKnowledgeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ListPlatformKnowledgeRequest) GetKeyword() string {
+	if x != nil {
+		return x.Keyword
+	}
+	return ""
+}
+
+func (x *ListPlatformKnowledgeRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *ListPlatformKnowledgeRequest) GetOffset() int32 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+type ListPlatformKnowledgeResponse struct {
+	state   protoimpl.MessageState    `protogen:"open.v1"`
+	Status  *Status                   `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Entries []*PlatformKnowledgeEntry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	Total   int64                     `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	// 平台目录同步投影（Payload/工具命令）是只读平台归属，不是项目可选版本
+	CatalogProjectionDocs int64 `protobuf:"varint,4,opt,name=catalog_projection_docs,json=catalogProjectionDocs,proto3" json:"catalog_projection_docs,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *ListPlatformKnowledgeResponse) Reset() {
+	*x = ListPlatformKnowledgeResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPlatformKnowledgeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPlatformKnowledgeResponse) ProtoMessage() {}
+
+func (x *ListPlatformKnowledgeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPlatformKnowledgeResponse.ProtoReflect.Descriptor instead.
+func (*ListPlatformKnowledgeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ListPlatformKnowledgeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ListPlatformKnowledgeResponse) GetEntries() []*PlatformKnowledgeEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *ListPlatformKnowledgeResponse) GetTotal() int64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *ListPlatformKnowledgeResponse) GetCatalogProjectionDocs() int64 {
+	if x != nil {
+		return x.CatalogProjectionDocs
+	}
+	return 0
+}
+
+type SavePlatformKnowledgeDraftRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 空 = 新建逻辑条目
+	LogicalId     string `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	Collection    string `protobuf:"bytes,2,opt,name=collection,proto3" json:"collection,omitempty"`
+	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Content       string `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	Meta          string `protobuf:"bytes,5,opt,name=meta,proto3" json:"meta,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavePlatformKnowledgeDraftRequest) Reset() {
+	*x = SavePlatformKnowledgeDraftRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavePlatformKnowledgeDraftRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavePlatformKnowledgeDraftRequest) ProtoMessage() {}
+
+func (x *SavePlatformKnowledgeDraftRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavePlatformKnowledgeDraftRequest.ProtoReflect.Descriptor instead.
+func (*SavePlatformKnowledgeDraftRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *SavePlatformKnowledgeDraftRequest) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *SavePlatformKnowledgeDraftRequest) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *SavePlatformKnowledgeDraftRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *SavePlatformKnowledgeDraftRequest) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
+}
+
+func (x *SavePlatformKnowledgeDraftRequest) GetMeta() string {
+	if x != nil {
+		return x.Meta
+	}
+	return ""
+}
+
+type SavePlatformKnowledgeDraftResponse struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Status        *Status                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Draft         *PlatformKnowledgeDraft `protobuf:"bytes,2,opt,name=draft,proto3" json:"draft,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavePlatformKnowledgeDraftResponse) Reset() {
+	*x = SavePlatformKnowledgeDraftResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavePlatformKnowledgeDraftResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavePlatformKnowledgeDraftResponse) ProtoMessage() {}
+
+func (x *SavePlatformKnowledgeDraftResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavePlatformKnowledgeDraftResponse.ProtoReflect.Descriptor instead.
+func (*SavePlatformKnowledgeDraftResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *SavePlatformKnowledgeDraftResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *SavePlatformKnowledgeDraftResponse) GetDraft() *PlatformKnowledgeDraft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+type PublishPlatformKnowledgeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId     string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	IdemKey       string                 `protobuf:"bytes,2,opt,name=idem_key,json=idemKey,proto3" json:"idem_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublishPlatformKnowledgeRequest) Reset() {
+	*x = PublishPlatformKnowledgeRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishPlatformKnowledgeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishPlatformKnowledgeRequest) ProtoMessage() {}
+
+func (x *PublishPlatformKnowledgeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishPlatformKnowledgeRequest.ProtoReflect.Descriptor instead.
+func (*PublishPlatformKnowledgeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *PublishPlatformKnowledgeRequest) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *PublishPlatformKnowledgeRequest) GetIdemKey() string {
+	if x != nil {
+		return x.IdemKey
+	}
+	return ""
+}
+
+type PublishPlatformKnowledgeResponse struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Status        *Status                   `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Version       *PlatformKnowledgeVersion `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublishPlatformKnowledgeResponse) Reset() {
+	*x = PublishPlatformKnowledgeResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishPlatformKnowledgeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishPlatformKnowledgeResponse) ProtoMessage() {}
+
+func (x *PublishPlatformKnowledgeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishPlatformKnowledgeResponse.ProtoReflect.Descriptor instead.
+func (*PublishPlatformKnowledgeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *PublishPlatformKnowledgeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *PublishPlatformKnowledgeResponse) GetVersion() *PlatformKnowledgeVersion {
+	if x != nil {
+		return x.Version
+	}
+	return nil
+}
+
+type WithdrawPlatformKnowledgeVersionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId     string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo     int64                  `protobuf:"varint,2,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WithdrawPlatformKnowledgeVersionRequest) Reset() {
+	*x = WithdrawPlatformKnowledgeVersionRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WithdrawPlatformKnowledgeVersionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WithdrawPlatformKnowledgeVersionRequest) ProtoMessage() {}
+
+func (x *WithdrawPlatformKnowledgeVersionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WithdrawPlatformKnowledgeVersionRequest.ProtoReflect.Descriptor instead.
+func (*WithdrawPlatformKnowledgeVersionRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *WithdrawPlatformKnowledgeVersionRequest) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *WithdrawPlatformKnowledgeVersionRequest) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *WithdrawPlatformKnowledgeVersionRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type WithdrawPlatformKnowledgeVersionResponse struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Status        *Status                   `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Version       *PlatformKnowledgeVersion `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WithdrawPlatformKnowledgeVersionResponse) Reset() {
+	*x = WithdrawPlatformKnowledgeVersionResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WithdrawPlatformKnowledgeVersionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WithdrawPlatformKnowledgeVersionResponse) ProtoMessage() {}
+
+func (x *WithdrawPlatformKnowledgeVersionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WithdrawPlatformKnowledgeVersionResponse.ProtoReflect.Descriptor instead.
+func (*WithdrawPlatformKnowledgeVersionResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *WithdrawPlatformKnowledgeVersionResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *WithdrawPlatformKnowledgeVersionResponse) GetVersion() *PlatformKnowledgeVersion {
+	if x != nil {
+		return x.Version
+	}
+	return nil
+}
+
+type DeletePlatformKnowledgeVersionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId     string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo     int64                  `protobuf:"varint,2,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePlatformKnowledgeVersionRequest) Reset() {
+	*x = DeletePlatformKnowledgeVersionRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePlatformKnowledgeVersionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePlatformKnowledgeVersionRequest) ProtoMessage() {}
+
+func (x *DeletePlatformKnowledgeVersionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePlatformKnowledgeVersionRequest.ProtoReflect.Descriptor instead.
+func (*DeletePlatformKnowledgeVersionRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *DeletePlatformKnowledgeVersionRequest) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *DeletePlatformKnowledgeVersionRequest) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+type DeletePlatformKnowledgeVersionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Deleted       bool                   `protobuf:"varint,2,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePlatformKnowledgeVersionResponse) Reset() {
+	*x = DeletePlatformKnowledgeVersionResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePlatformKnowledgeVersionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePlatformKnowledgeVersionResponse) ProtoMessage() {}
+
+func (x *DeletePlatformKnowledgeVersionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePlatformKnowledgeVersionResponse.ProtoReflect.Descriptor instead.
+func (*DeletePlatformKnowledgeVersionResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *DeletePlatformKnowledgeVersionResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *DeletePlatformKnowledgeVersionResponse) GetDeleted() bool {
+	if x != nil {
+		return x.Deleted
+	}
+	return false
+}
+
+type GetPlatformKnowledgeVersionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId     string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo     int64                  `protobuf:"varint,2,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPlatformKnowledgeVersionRequest) Reset() {
+	*x = GetPlatformKnowledgeVersionRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPlatformKnowledgeVersionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPlatformKnowledgeVersionRequest) ProtoMessage() {}
+
+func (x *GetPlatformKnowledgeVersionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPlatformKnowledgeVersionRequest.ProtoReflect.Descriptor instead.
+func (*GetPlatformKnowledgeVersionRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *GetPlatformKnowledgeVersionRequest) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *GetPlatformKnowledgeVersionRequest) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+type GetPlatformKnowledgeVersionResponse struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Status        *Status                   `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Version       *PlatformKnowledgeVersion `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	Content       string                    `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	Chunks        []*KnowledgeChunk         `protobuf:"bytes,4,rep,name=chunks,proto3" json:"chunks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPlatformKnowledgeVersionResponse) Reset() {
+	*x = GetPlatformKnowledgeVersionResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPlatformKnowledgeVersionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPlatformKnowledgeVersionResponse) ProtoMessage() {}
+
+func (x *GetPlatformKnowledgeVersionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPlatformKnowledgeVersionResponse.ProtoReflect.Descriptor instead.
+func (*GetPlatformKnowledgeVersionResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *GetPlatformKnowledgeVersionResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *GetPlatformKnowledgeVersionResponse) GetVersion() *PlatformKnowledgeVersion {
+	if x != nil {
+		return x.Version
+	}
+	return nil
+}
+
+func (x *GetPlatformKnowledgeVersionResponse) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
+}
+
+func (x *GetPlatformKnowledgeVersionResponse) GetChunks() []*KnowledgeChunk {
+	if x != nil {
+		return x.Chunks
+	}
+	return nil
+}
+
+type RebuildPlatformKnowledgeIndexRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fresh         bool                   `protobuf:"varint,1,opt,name=fresh,proto3" json:"fresh,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RebuildPlatformKnowledgeIndexRequest) Reset() {
+	*x = RebuildPlatformKnowledgeIndexRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RebuildPlatformKnowledgeIndexRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RebuildPlatformKnowledgeIndexRequest) ProtoMessage() {}
+
+func (x *RebuildPlatformKnowledgeIndexRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RebuildPlatformKnowledgeIndexRequest.ProtoReflect.Descriptor instead.
+func (*RebuildPlatformKnowledgeIndexRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *RebuildPlatformKnowledgeIndexRequest) GetFresh() bool {
+	if x != nil {
+		return x.Fresh
+	}
+	return false
+}
+
+type RebuildPlatformKnowledgeIndexResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Started       bool                   `protobuf:"varint,2,opt,name=started,proto3" json:"started,omitempty"`
+	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RebuildPlatformKnowledgeIndexResponse) Reset() {
+	*x = RebuildPlatformKnowledgeIndexResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RebuildPlatformKnowledgeIndexResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RebuildPlatformKnowledgeIndexResponse) ProtoMessage() {}
+
+func (x *RebuildPlatformKnowledgeIndexResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RebuildPlatformKnowledgeIndexResponse.ProtoReflect.Descriptor instead.
+func (*RebuildPlatformKnowledgeIndexResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *RebuildPlatformKnowledgeIndexResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *RebuildPlatformKnowledgeIndexResponse) GetStarted() bool {
+	if x != nil {
+		return x.Started
+	}
+	return false
+}
+
+func (x *RebuildPlatformKnowledgeIndexResponse) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+// 项目可选择的平台共享发布版本目录（只含已发布版本，不含项目资料）。
+type ListSelectablePlatformKnowledgeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Page          *PageRequest           `protobuf:"bytes,1,opt,name=page,proto3" json:"page,omitempty"`
+	Keyword       string                 `protobuf:"bytes,2,opt,name=keyword,proto3" json:"keyword,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSelectablePlatformKnowledgeRequest) Reset() {
+	*x = ListSelectablePlatformKnowledgeRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSelectablePlatformKnowledgeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSelectablePlatformKnowledgeRequest) ProtoMessage() {}
+
+func (x *ListSelectablePlatformKnowledgeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSelectablePlatformKnowledgeRequest.ProtoReflect.Descriptor instead.
+func (*ListSelectablePlatformKnowledgeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *ListSelectablePlatformKnowledgeRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+func (x *ListSelectablePlatformKnowledgeRequest) GetKeyword() string {
+	if x != nil {
+		return x.Keyword
+	}
+	return ""
+}
+
+type ListSelectablePlatformKnowledgeResponse struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Status        *Status                     `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Versions      []*PlatformKnowledgeVersion `protobuf:"bytes,2,rep,name=versions,proto3" json:"versions,omitempty"`
+	Page          *PageResponse               `protobuf:"bytes,3,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSelectablePlatformKnowledgeResponse) Reset() {
+	*x = ListSelectablePlatformKnowledgeResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSelectablePlatformKnowledgeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSelectablePlatformKnowledgeResponse) ProtoMessage() {}
+
+func (x *ListSelectablePlatformKnowledgeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSelectablePlatformKnowledgeResponse.ProtoReflect.Descriptor instead.
+func (*ListSelectablePlatformKnowledgeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *ListSelectablePlatformKnowledgeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ListSelectablePlatformKnowledgeResponse) GetVersions() []*PlatformKnowledgeVersion {
+	if x != nil {
+		return x.Versions
+	}
+	return nil
+}
+
+func (x *ListSelectablePlatformKnowledgeResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+type KnowledgeSelection struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId        string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo        int64                  `protobuf:"varint,2,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	Title            string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Collection       string                 `protobuf:"bytes,4,opt,name=collection,proto3" json:"collection,omitempty"`
+	ContentHash      string                 `protobuf:"bytes,5,opt,name=content_hash,json=contentHash,proto3" json:"content_hash,omitempty"`
+	SelectedAt       string                 `protobuf:"bytes,6,opt,name=selected_at,json=selectedAt,proto3" json:"selected_at,omitempty"`
+	Withdrawn        bool                   `protobuf:"varint,7,opt,name=withdrawn,proto3" json:"withdrawn,omitempty"`
+	UpgradeAvailable bool                   `protobuf:"varint,8,opt,name=upgrade_available,json=upgradeAvailable,proto3" json:"upgrade_available,omitempty"`
+	LatestVersionNo  int64                  `protobuf:"varint,9,opt,name=latest_version_no,json=latestVersionNo,proto3" json:"latest_version_no,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *KnowledgeSelection) Reset() {
+	*x = KnowledgeSelection{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KnowledgeSelection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KnowledgeSelection) ProtoMessage() {}
+
+func (x *KnowledgeSelection) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KnowledgeSelection.ProtoReflect.Descriptor instead.
+func (*KnowledgeSelection) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *KnowledgeSelection) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *KnowledgeSelection) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *KnowledgeSelection) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *KnowledgeSelection) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *KnowledgeSelection) GetContentHash() string {
+	if x != nil {
+		return x.ContentHash
+	}
+	return ""
+}
+
+func (x *KnowledgeSelection) GetSelectedAt() string {
+	if x != nil {
+		return x.SelectedAt
+	}
+	return ""
+}
+
+func (x *KnowledgeSelection) GetWithdrawn() bool {
+	if x != nil {
+		return x.Withdrawn
+	}
+	return false
+}
+
+func (x *KnowledgeSelection) GetUpgradeAvailable() bool {
+	if x != nil {
+		return x.UpgradeAvailable
+	}
+	return false
+}
+
+func (x *KnowledgeSelection) GetLatestVersionNo() int64 {
+	if x != nil {
+		return x.LatestVersionNo
+	}
+	return 0
+}
+
+type ListKnowledgeSelectionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListKnowledgeSelectionsRequest) Reset() {
+	*x = ListKnowledgeSelectionsRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListKnowledgeSelectionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListKnowledgeSelectionsRequest) ProtoMessage() {}
+
+func (x *ListKnowledgeSelectionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListKnowledgeSelectionsRequest.ProtoReflect.Descriptor instead.
+func (*ListKnowledgeSelectionsRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{61}
+}
+
+type ListKnowledgeSelectionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Selections    []*KnowledgeSelection  `protobuf:"bytes,2,rep,name=selections,proto3" json:"selections,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListKnowledgeSelectionsResponse) Reset() {
+	*x = ListKnowledgeSelectionsResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListKnowledgeSelectionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListKnowledgeSelectionsResponse) ProtoMessage() {}
+
+func (x *ListKnowledgeSelectionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListKnowledgeSelectionsResponse.ProtoReflect.Descriptor instead.
+func (*ListKnowledgeSelectionsResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *ListKnowledgeSelectionsResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ListKnowledgeSelectionsResponse) GetSelections() []*KnowledgeSelection {
+	if x != nil {
+		return x.Selections
+	}
+	return nil
+}
+
+type SetKnowledgeSelectionRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo int64                  `protobuf:"varint,2,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	// select / upgrade / remove
+	Action        string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetKnowledgeSelectionRequest) Reset() {
+	*x = SetKnowledgeSelectionRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetKnowledgeSelectionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetKnowledgeSelectionRequest) ProtoMessage() {}
+
+func (x *SetKnowledgeSelectionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetKnowledgeSelectionRequest.ProtoReflect.Descriptor instead.
+func (*SetKnowledgeSelectionRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *SetKnowledgeSelectionRequest) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *SetKnowledgeSelectionRequest) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *SetKnowledgeSelectionRequest) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+type SetKnowledgeSelectionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Selection     *KnowledgeSelection    `protobuf:"bytes,2,opt,name=selection,proto3" json:"selection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetKnowledgeSelectionResponse) Reset() {
+	*x = SetKnowledgeSelectionResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetKnowledgeSelectionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetKnowledgeSelectionResponse) ProtoMessage() {}
+
+func (x *SetKnowledgeSelectionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetKnowledgeSelectionResponse.ProtoReflect.Descriptor instead.
+func (*SetKnowledgeSelectionResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *SetKnowledgeSelectionResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *SetKnowledgeSelectionResponse) GetSelection() *KnowledgeSelection {
+	if x != nil {
+		return x.Selection
+	}
+	return nil
+}
+
+type CopyPlatformKnowledgeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LogicalId     string                 `protobuf:"bytes,1,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo     int64                  `protobuf:"varint,2,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	IdemKey       string                 `protobuf:"bytes,3,opt,name=idem_key,json=idemKey,proto3" json:"idem_key,omitempty"`
+	Title         string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CopyPlatformKnowledgeRequest) Reset() {
+	*x = CopyPlatformKnowledgeRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CopyPlatformKnowledgeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CopyPlatformKnowledgeRequest) ProtoMessage() {}
+
+func (x *CopyPlatformKnowledgeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CopyPlatformKnowledgeRequest.ProtoReflect.Descriptor instead.
+func (*CopyPlatformKnowledgeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *CopyPlatformKnowledgeRequest) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *CopyPlatformKnowledgeRequest) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *CopyPlatformKnowledgeRequest) GetIdemKey() string {
+	if x != nil {
+		return x.IdemKey
+	}
+	return ""
+}
+
+func (x *CopyPlatformKnowledgeRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+type CopyPlatformKnowledgeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Doc           *KnowledgeDoc          `protobuf:"bytes,2,opt,name=doc,proto3" json:"doc,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CopyPlatformKnowledgeResponse) Reset() {
+	*x = CopyPlatformKnowledgeResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CopyPlatformKnowledgeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CopyPlatformKnowledgeResponse) ProtoMessage() {}
+
+func (x *CopyPlatformKnowledgeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CopyPlatformKnowledgeResponse.ProtoReflect.Descriptor instead.
+func (*CopyPlatformKnowledgeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *CopyPlatformKnowledgeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *CopyPlatformKnowledgeResponse) GetDoc() *KnowledgeDoc {
+	if x != nil {
+		return x.Doc
+	}
+	return nil
+}
+
+type PublishProjectKnowledgeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	DocId string                 `protobuf:"bytes,1,opt,name=doc_id,json=docId,proto3" json:"doc_id,omitempty"`
+	// true = 只返回脱敏预览，不写任何平台对象
+	Preview       bool   `protobuf:"varint,2,opt,name=preview,proto3" json:"preview,omitempty"`
+	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Collection    string `protobuf:"bytes,4,opt,name=collection,proto3" json:"collection,omitempty"`
+	IdemKey       string `protobuf:"bytes,5,opt,name=idem_key,json=idemKey,proto3" json:"idem_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublishProjectKnowledgeRequest) Reset() {
+	*x = PublishProjectKnowledgeRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishProjectKnowledgeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishProjectKnowledgeRequest) ProtoMessage() {}
+
+func (x *PublishProjectKnowledgeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishProjectKnowledgeRequest.ProtoReflect.Descriptor instead.
+func (*PublishProjectKnowledgeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *PublishProjectKnowledgeRequest) GetDocId() string {
+	if x != nil {
+		return x.DocId
+	}
+	return ""
+}
+
+func (x *PublishProjectKnowledgeRequest) GetPreview() bool {
+	if x != nil {
+		return x.Preview
+	}
+	return false
+}
+
+func (x *PublishProjectKnowledgeRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *PublishProjectKnowledgeRequest) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *PublishProjectKnowledgeRequest) GetIdemKey() string {
+	if x != nil {
+		return x.IdemKey
+	}
+	return ""
+}
+
+type PublishProjectKnowledgeResponse struct {
+	state            protoimpl.MessageState    `protogen:"open.v1"`
+	Status           *Status                   `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Preview          bool                      `protobuf:"varint,2,opt,name=preview,proto3" json:"preview,omitempty"`
+	SanitizedTitle   string                    `protobuf:"bytes,3,opt,name=sanitized_title,json=sanitizedTitle,proto3" json:"sanitized_title,omitempty"`
+	SanitizedContent string                    `protobuf:"bytes,4,opt,name=sanitized_content,json=sanitizedContent,proto3" json:"sanitized_content,omitempty"`
+	SanitizedMeta    string                    `protobuf:"bytes,5,opt,name=sanitized_meta,json=sanitizedMeta,proto3" json:"sanitized_meta,omitempty"`
+	RedactedFields   []string                  `protobuf:"bytes,6,rep,name=redacted_fields,json=redactedFields,proto3" json:"redacted_fields,omitempty"`
+	LogicalId        string                    `protobuf:"bytes,7,opt,name=logical_id,json=logicalId,proto3" json:"logical_id,omitempty"`
+	VersionNo        int64                     `protobuf:"varint,8,opt,name=version_no,json=versionNo,proto3" json:"version_no,omitempty"`
+	Version          *PlatformKnowledgeVersion `protobuf:"bytes,9,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *PublishProjectKnowledgeResponse) Reset() {
+	*x = PublishProjectKnowledgeResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishProjectKnowledgeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishProjectKnowledgeResponse) ProtoMessage() {}
+
+func (x *PublishProjectKnowledgeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishProjectKnowledgeResponse.ProtoReflect.Descriptor instead.
+func (*PublishProjectKnowledgeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *PublishProjectKnowledgeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *PublishProjectKnowledgeResponse) GetPreview() bool {
+	if x != nil {
+		return x.Preview
+	}
+	return false
+}
+
+func (x *PublishProjectKnowledgeResponse) GetSanitizedTitle() string {
+	if x != nil {
+		return x.SanitizedTitle
+	}
+	return ""
+}
+
+func (x *PublishProjectKnowledgeResponse) GetSanitizedContent() string {
+	if x != nil {
+		return x.SanitizedContent
+	}
+	return ""
+}
+
+func (x *PublishProjectKnowledgeResponse) GetSanitizedMeta() string {
+	if x != nil {
+		return x.SanitizedMeta
+	}
+	return ""
+}
+
+func (x *PublishProjectKnowledgeResponse) GetRedactedFields() []string {
+	if x != nil {
+		return x.RedactedFields
+	}
+	return nil
+}
+
+func (x *PublishProjectKnowledgeResponse) GetLogicalId() string {
+	if x != nil {
+		return x.LogicalId
+	}
+	return ""
+}
+
+func (x *PublishProjectKnowledgeResponse) GetVersionNo() int64 {
+	if x != nil {
+		return x.VersionNo
+	}
+	return 0
+}
+
+func (x *PublishProjectKnowledgeResponse) GetVersion() *PlatformKnowledgeVersion {
+	if x != nil {
+		return x.Version
+	}
+	return nil
+}
+
+type GetKnowledgeScopeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetKnowledgeScopeRequest) Reset() {
+	*x = GetKnowledgeScopeRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetKnowledgeScopeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetKnowledgeScopeRequest) ProtoMessage() {}
+
+func (x *GetKnowledgeScopeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetKnowledgeScopeRequest.ProtoReflect.Descriptor instead.
+func (*GetKnowledgeScopeRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{69}
+}
+
+type KnowledgeScope struct {
+	state                protoimpl.MessageState      `protogen:"open.v1"`
+	SystemRelease        string                      `protobuf:"bytes,1,opt,name=system_release,json=systemRelease,proto3" json:"system_release,omitempty"`
+	SystemManifestHash   string                      `protobuf:"bytes,2,opt,name=system_manifest_hash,json=systemManifestHash,proto3" json:"system_manifest_hash,omitempty"`
+	SystemDocs           int64                       `protobuf:"varint,3,opt,name=system_docs,json=systemDocs,proto3" json:"system_docs,omitempty"`
+	SelectedPlatformDocs int64                       `protobuf:"varint,4,opt,name=selected_platform_docs,json=selectedPlatformDocs,proto3" json:"selected_platform_docs,omitempty"`
+	ProjectDocs          int64                       `protobuf:"varint,5,opt,name=project_docs,json=projectDocs,proto3" json:"project_docs,omitempty"`
+	SelectedVersions     []*PlatformKnowledgeVersion `protobuf:"bytes,6,rep,name=selected_versions,json=selectedVersions,proto3" json:"selected_versions,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *KnowledgeScope) Reset() {
+	*x = KnowledgeScope{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KnowledgeScope) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KnowledgeScope) ProtoMessage() {}
+
+func (x *KnowledgeScope) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KnowledgeScope.ProtoReflect.Descriptor instead.
+func (*KnowledgeScope) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *KnowledgeScope) GetSystemRelease() string {
+	if x != nil {
+		return x.SystemRelease
+	}
+	return ""
+}
+
+func (x *KnowledgeScope) GetSystemManifestHash() string {
+	if x != nil {
+		return x.SystemManifestHash
+	}
+	return ""
+}
+
+func (x *KnowledgeScope) GetSystemDocs() int64 {
+	if x != nil {
+		return x.SystemDocs
+	}
+	return 0
+}
+
+func (x *KnowledgeScope) GetSelectedPlatformDocs() int64 {
+	if x != nil {
+		return x.SelectedPlatformDocs
+	}
+	return 0
+}
+
+func (x *KnowledgeScope) GetProjectDocs() int64 {
+	if x != nil {
+		return x.ProjectDocs
+	}
+	return 0
+}
+
+func (x *KnowledgeScope) GetSelectedVersions() []*PlatformKnowledgeVersion {
+	if x != nil {
+		return x.SelectedVersions
+	}
+	return nil
+}
+
+type GetKnowledgeScopeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Scope         *KnowledgeScope        `protobuf:"bytes,2,opt,name=scope,proto3" json:"scope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetKnowledgeScopeResponse) Reset() {
+	*x = GetKnowledgeScopeResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetKnowledgeScopeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetKnowledgeScopeResponse) ProtoMessage() {}
+
+func (x *GetKnowledgeScopeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetKnowledgeScopeResponse.ProtoReflect.Descriptor instead.
+func (*GetKnowledgeScopeResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *GetKnowledgeScopeResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *GetKnowledgeScopeResponse) GetScope() *KnowledgeScope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+type QuarantineItem struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Id             int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Kind           string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	LegacyId       string                 `protobuf:"bytes,3,opt,name=legacy_id,json=legacyId,proto3" json:"legacy_id,omitempty"`
+	Reason         string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	Status         string                 `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
+	Title          string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
+	Summary        string                 `protobuf:"bytes,7,opt,name=summary,proto3" json:"summary,omitempty"`
+	CreatedAt      string                 `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt      string                 `protobuf:"bytes,9,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	Disposition    string                 `protobuf:"bytes,10,opt,name=disposition,proto3" json:"disposition,omitempty"`
+	DispositionRef string                 `protobuf:"bytes,11,opt,name=disposition_ref,json=dispositionRef,proto3" json:"disposition_ref,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *QuarantineItem) Reset() {
+	*x = QuarantineItem{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QuarantineItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QuarantineItem) ProtoMessage() {}
+
+func (x *QuarantineItem) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QuarantineItem.ProtoReflect.Descriptor instead.
+func (*QuarantineItem) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *QuarantineItem) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *QuarantineItem) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetLegacyId() string {
+	if x != nil {
+		return x.LegacyId
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetUpdatedAt() string {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetDisposition() string {
+	if x != nil {
+		return x.Disposition
+	}
+	return ""
+}
+
+func (x *QuarantineItem) GetDispositionRef() string {
+	if x != nil {
+		return x.DispositionRef
+	}
+	return ""
+}
+
+type ListQuarantineItemsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Page          *PageRequest           `protobuf:"bytes,1,opt,name=page,proto3" json:"page,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListQuarantineItemsRequest) Reset() {
+	*x = ListQuarantineItemsRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListQuarantineItemsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListQuarantineItemsRequest) ProtoMessage() {}
+
+func (x *ListQuarantineItemsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListQuarantineItemsRequest.ProtoReflect.Descriptor instead.
+func (*ListQuarantineItemsRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *ListQuarantineItemsRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+func (x *ListQuarantineItemsRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ListQuarantineItemsRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+type ListQuarantineItemsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Items         []*QuarantineItem      `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	Page          *PageResponse          `protobuf:"bytes,3,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListQuarantineItemsResponse) Reset() {
+	*x = ListQuarantineItemsResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListQuarantineItemsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListQuarantineItemsResponse) ProtoMessage() {}
+
+func (x *ListQuarantineItemsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListQuarantineItemsResponse.ProtoReflect.Descriptor instead.
+func (*ListQuarantineItemsResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *ListQuarantineItemsResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ListQuarantineItemsResponse) GetItems() []*QuarantineItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *ListQuarantineItemsResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+type GetQuarantineItemRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetQuarantineItemRequest) Reset() {
+	*x = GetQuarantineItemRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetQuarantineItemRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetQuarantineItemRequest) ProtoMessage() {}
+
+func (x *GetQuarantineItemRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetQuarantineItemRequest.ProtoReflect.Descriptor instead.
+func (*GetQuarantineItemRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *GetQuarantineItemRequest) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+type GetQuarantineItemResponse struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Status           *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Item             *QuarantineItem        `protobuf:"bytes,2,opt,name=item,proto3" json:"item,omitempty"`
+	Preview          string                 `protobuf:"bytes,3,opt,name=preview,proto3" json:"preview,omitempty"`
+	PreviewFormat    string                 `protobuf:"bytes,4,opt,name=preview_format,json=previewFormat,proto3" json:"preview_format,omitempty"`
+	PreviewMeta      string                 `protobuf:"bytes,5,opt,name=preview_meta,json=previewMeta,proto3" json:"preview_meta,omitempty"`
+	AvailableActions []string               `protobuf:"bytes,6,rep,name=available_actions,json=availableActions,proto3" json:"available_actions,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *GetQuarantineItemResponse) Reset() {
+	*x = GetQuarantineItemResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetQuarantineItemResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetQuarantineItemResponse) ProtoMessage() {}
+
+func (x *GetQuarantineItemResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetQuarantineItemResponse.ProtoReflect.Descriptor instead.
+func (*GetQuarantineItemResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *GetQuarantineItemResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *GetQuarantineItemResponse) GetItem() *QuarantineItem {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+func (x *GetQuarantineItemResponse) GetPreview() string {
+	if x != nil {
+		return x.Preview
+	}
+	return ""
+}
+
+func (x *GetQuarantineItemResponse) GetPreviewFormat() string {
+	if x != nil {
+		return x.PreviewFormat
+	}
+	return ""
+}
+
+func (x *GetQuarantineItemResponse) GetPreviewMeta() string {
+	if x != nil {
+		return x.PreviewMeta
+	}
+	return ""
+}
+
+func (x *GetQuarantineItemResponse) GetAvailableActions() []string {
+	if x != nil {
+		return x.AvailableActions
+	}
+	return nil
+}
+
+type DisposeQuarantineItemRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// assign_project / publish_platform / export / delete
+	Action        string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	ProjectId     string `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	DestDir       string `protobuf:"bytes,4,opt,name=dest_dir,json=destDir,proto3" json:"dest_dir,omitempty"`
+	Preview       bool   `protobuf:"varint,5,opt,name=preview,proto3" json:"preview,omitempty"`
+	Confirm       bool   `protobuf:"varint,6,opt,name=confirm,proto3" json:"confirm,omitempty"`
+	IdemKey       string `protobuf:"bytes,7,opt,name=idem_key,json=idemKey,proto3" json:"idem_key,omitempty"`
+	Title         string `protobuf:"bytes,8,opt,name=title,proto3" json:"title,omitempty"`
+	Collection    string `protobuf:"bytes,9,opt,name=collection,proto3" json:"collection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DisposeQuarantineItemRequest) Reset() {
+	*x = DisposeQuarantineItemRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DisposeQuarantineItemRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DisposeQuarantineItemRequest) ProtoMessage() {}
+
+func (x *DisposeQuarantineItemRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DisposeQuarantineItemRequest.ProtoReflect.Descriptor instead.
+func (*DisposeQuarantineItemRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *DisposeQuarantineItemRequest) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *DisposeQuarantineItemRequest) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemRequest) GetDestDir() string {
+	if x != nil {
+		return x.DestDir
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemRequest) GetPreview() bool {
+	if x != nil {
+		return x.Preview
+	}
+	return false
+}
+
+func (x *DisposeQuarantineItemRequest) GetConfirm() bool {
+	if x != nil {
+		return x.Confirm
+	}
+	return false
+}
+
+func (x *DisposeQuarantineItemRequest) GetIdemKey() string {
+	if x != nil {
+		return x.IdemKey
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemRequest) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+type DisposeQuarantineItemResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Status         *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Preview        bool                   `protobuf:"varint,2,opt,name=preview,proto3" json:"preview,omitempty"`
+	Action         string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	ResultRef      string                 `protobuf:"bytes,4,opt,name=result_ref,json=resultRef,proto3" json:"result_ref,omitempty"`
+	Message        string                 `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
+	PreviewTitle   string                 `protobuf:"bytes,6,opt,name=preview_title,json=previewTitle,proto3" json:"preview_title,omitempty"`
+	PreviewContent string                 `protobuf:"bytes,7,opt,name=preview_content,json=previewContent,proto3" json:"preview_content,omitempty"`
+	PreviewMeta    string                 `protobuf:"bytes,8,opt,name=preview_meta,json=previewMeta,proto3" json:"preview_meta,omitempty"`
+	RedactedFields []string               `protobuf:"bytes,9,rep,name=redacted_fields,json=redactedFields,proto3" json:"redacted_fields,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *DisposeQuarantineItemResponse) Reset() {
+	*x = DisposeQuarantineItemResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DisposeQuarantineItemResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DisposeQuarantineItemResponse) ProtoMessage() {}
+
+func (x *DisposeQuarantineItemResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DisposeQuarantineItemResponse.ProtoReflect.Descriptor instead.
+func (*DisposeQuarantineItemResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *DisposeQuarantineItemResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *DisposeQuarantineItemResponse) GetPreview() bool {
+	if x != nil {
+		return x.Preview
+	}
+	return false
+}
+
+func (x *DisposeQuarantineItemResponse) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemResponse) GetResultRef() string {
+	if x != nil {
+		return x.ResultRef
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemResponse) GetPreviewTitle() string {
+	if x != nil {
+		return x.PreviewTitle
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemResponse) GetPreviewContent() string {
+	if x != nil {
+		return x.PreviewContent
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemResponse) GetPreviewMeta() string {
+	if x != nil {
+		return x.PreviewMeta
+	}
+	return ""
+}
+
+func (x *DisposeQuarantineItemResponse) GetRedactedFields() []string {
+	if x != nil {
+		return x.RedactedFields
+	}
+	return nil
+}
+
+type QuarantineKindCount struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Count         int64                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QuarantineKindCount) Reset() {
+	*x = QuarantineKindCount{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QuarantineKindCount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QuarantineKindCount) ProtoMessage() {}
+
+func (x *QuarantineKindCount) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QuarantineKindCount.ProtoReflect.Descriptor instead.
+func (*QuarantineKindCount) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *QuarantineKindCount) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *QuarantineKindCount) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+type GetIsolationStatusRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetIsolationStatusRequest) Reset() {
+	*x = GetIsolationStatusRequest{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetIsolationStatusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetIsolationStatusRequest) ProtoMessage() {}
+
+func (x *GetIsolationStatusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetIsolationStatusRequest.ProtoReflect.Descriptor instead.
+func (*GetIsolationStatusRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{80}
+}
+
+type GetIsolationStatusResponse struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Status           *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	State            string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	QuarantinedItems int64                  `protobuf:"varint,3,opt,name=quarantined_items,json=quarantinedItems,proto3" json:"quarantined_items,omitempty"`
+	ByKind           []*QuarantineKindCount `protobuf:"bytes,4,rep,name=by_kind,json=byKind,proto3" json:"by_kind,omitempty"`
+	UpdatedAt        string                 `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *GetIsolationStatusResponse) Reset() {
+	*x = GetIsolationStatusResponse{}
+	mi := &file_core_v1_knowledge_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetIsolationStatusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetIsolationStatusResponse) ProtoMessage() {}
+
+func (x *GetIsolationStatusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_knowledge_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetIsolationStatusResponse.ProtoReflect.Descriptor instead.
+func (*GetIsolationStatusResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_knowledge_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *GetIsolationStatusResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *GetIsolationStatusResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *GetIsolationStatusResponse) GetQuarantinedItems() int64 {
+	if x != nil {
+		return x.QuarantinedItems
+	}
+	return 0
+}
+
+func (x *GetIsolationStatusResponse) GetByKind() []*QuarantineKindCount {
+	if x != nil {
+		return x.ByKind
+	}
+	return nil
+}
+
+func (x *GetIsolationStatusResponse) GetUpdatedAt() string {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return ""
+}
+
 var File_core_v1_knowledge_proto protoreflect.FileDescriptor
 
 const file_core_v1_knowledge_proto_rawDesc = "" +
 	"\n" +
-	"\x17core/v1/knowledge.proto\x12\acore.v1\x1a\x14core/v1/common.proto\"\xdb\x02\n" +
+	"\x17core/v1/knowledge.proto\x12\acore.v1\x1a\x14core/v1/common.proto\"\xed\x05\n" +
 	"\fKnowledgeDoc\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1e\n" +
 	"\n" +
@@ -3198,14 +6102,29 @@ const file_core_v1_knowledge_proto_rawDesc = "" +
 	"\x11tokenizer_version\x18\n" +
 	" \x01(\tR\x10tokenizerVersion\x12\x1d\n" +
 	"\n" +
-	"updated_at\x18\v \x01(\tR\tupdatedAt\"v\n" +
+	"updated_at\x18\v \x01(\tR\tupdatedAt\x12\x1d\n" +
+	"\n" +
+	"owner_kind\x18\f \x01(\tR\townerKind\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\r \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\x0e \x01(\x03R\tversionNo\x12%\n" +
+	"\x0esystem_version\x18\x0f \x01(\tR\rsystemVersion\x12\x1f\n" +
+	"\vorigin_kind\x18\x10 \x01(\tR\n" +
+	"originKind\x12*\n" +
+	"\x11origin_logical_id\x18\x11 \x01(\tR\x0foriginLogicalId\x12*\n" +
+	"\x11origin_version_no\x18\x12 \x01(\x03R\x0foriginVersionNo\x12!\n" +
+	"\forigin_title\x18\x13 \x01(\tR\voriginTitle\x12\"\n" +
+	"\rorigin_doc_id\x18\x14 \x01(\tR\voriginDocId\x12!\n" +
+	"\fwithdrawn_at\x18\x15 \x01(\tR\vwithdrawnAt\x12)\n" +
+	"\x10withdrawn_reason\x18\x16 \x01(\tR\x0fwithdrawnReason\"v\n" +
 	"\x0eKnowledgeChunk\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vchunk_index\x18\x02 \x01(\x03R\n" +
 	"chunkIndex\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x1f\n" +
 	"\vtoken_count\x18\x04 \x01(\x03R\n" +
-	"tokenCount\"\x98\x02\n" +
+	"tokenCount\"\xbf\x03\n" +
 	"\fKnowledgeHit\x12\x19\n" +
 	"\bchunk_id\x18\x01 \x01(\tR\achunkId\x12\x15\n" +
 	"\x06doc_id\x18\x02 \x01(\tR\x05docId\x12\x1b\n" +
@@ -3221,7 +6140,15 @@ const file_core_v1_knowledge_proto_rawDesc = "" +
 	"sourceType\x12\x1b\n" +
 	"\tsource_id\x18\t \x01(\tR\bsourceId\x12\x12\n" +
 	"\x04meta\x18\n" +
-	" \x01(\tR\x04meta\"{\n" +
+	" \x01(\tR\x04meta\x12\x1d\n" +
+	"\n" +
+	"owner_kind\x18\v \x01(\tR\townerKind\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\f \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\r \x01(\x03R\tversionNo\x12%\n" +
+	"\x0esystem_version\x18\x0e \x01(\tR\rsystemVersion\x12!\n" +
+	"\fcontent_hash\x18\x0f \x01(\tR\vcontentHash\"{\n" +
 	"\x18ListKnowledgeDocsRequest\x12(\n" +
 	"\x04page\x18\x01 \x01(\v2\x14.core.v1.PageRequestR\x04page\x12\x18\n" +
 	"\akeyword\x18\x02 \x01(\tR\akeyword\x12\x1b\n" +
@@ -3235,13 +6162,11 @@ const file_core_v1_knowledge_proto_rawDesc = "" +
 	"\x17GetKnowledgeDocResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12'\n" +
 	"\x03doc\x18\x02 \x01(\v2\x15.core.v1.KnowledgeDocR\x03doc\x12/\n" +
-	"\x06chunks\x18\x03 \x03(\v2\x17.core.v1.KnowledgeChunkR\x06chunks\"\x87\x01\n" +
+	"\x06chunks\x18\x03 \x03(\v2\x17.core.v1.KnowledgeChunkR\x06chunks\"h\n" +
 	"\x19UpsertKnowledgeDocRequest\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x1b\n" +
 	"\tfile_type\x18\x02 \x01(\tR\bfileType\x12\x18\n" +
-	"\acontent\x18\x03 \x01(\tR\acontent\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x04 \x01(\tR\tprojectId\"n\n" +
+	"\acontent\x18\x03 \x01(\tR\acontent\"n\n" +
 	"\x1aUpsertKnowledgeDocResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12'\n" +
 	"\x03doc\x18\x02 \x01(\v2\x15.core.v1.KnowledgeDocR\x03doc\"+\n" +
@@ -3453,7 +6378,263 @@ const file_core_v1_knowledge_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x1a\n" +
 	"\bproblems\x18\x03 \x03(\tR\bproblems\x12\x16\n" +
-	"\x06detail\x18\x04 \x01(\tR\x06detail2\xe4\v\n" +
+	"\x06detail\x18\x04 \x01(\tR\x06detail\"\xc0\x03\n" +
+	"\x18PlatformKnowledgeVersion\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\x02 \x01(\x03R\tversionNo\x12\x15\n" +
+	"\x06doc_id\x18\x03 \x01(\tR\x05docId\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x05 \x01(\tR\n" +
+	"collection\x12!\n" +
+	"\fcontent_hash\x18\x06 \x01(\tR\vcontentHash\x12\x12\n" +
+	"\x04meta\x18\a \x01(\tR\x04meta\x12\x1f\n" +
+	"\vsource_kind\x18\b \x01(\tR\n" +
+	"sourceKind\x12\x1d\n" +
+	"\n" +
+	"source_ref\x18\t \x01(\tR\tsourceRef\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\n" +
+	" \x01(\tR\tcreatedAt\x12!\n" +
+	"\fwithdrawn_at\x18\v \x01(\tR\vwithdrawnAt\x12)\n" +
+	"\x10withdrawn_reason\x18\f \x01(\tR\x0fwithdrawnReason\x12\x15\n" +
+	"\x06in_use\x18\r \x01(\bR\x05inUse\x12\x1e\n" +
+	"\n" +
+	"selectable\x18\x0e \x01(\bR\n" +
+	"selectable\"\xba\x01\n" +
+	"\x16PlatformKnowledgeDraft\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x02 \x01(\tR\n" +
+	"collection\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x18\n" +
+	"\acontent\x18\x04 \x01(\tR\acontent\x12\x12\n" +
+	"\x04meta\x18\x05 \x01(\tR\x04meta\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\x06 \x01(\tR\tupdatedAt\"\xa1\x02\n" +
+	"\x16PlatformKnowledgeEntry\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x02 \x01(\tR\n" +
+	"collection\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x04 \x01(\tR\tcreatedAt\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\x05 \x01(\tR\tupdatedAt\x125\n" +
+	"\x05draft\x18\x06 \x01(\v2\x1f.core.v1.PlatformKnowledgeDraftR\x05draft\x12=\n" +
+	"\bversions\x18\a \x03(\v2!.core.v1.PlatformKnowledgeVersionR\bversions\"f\n" +
+	"\x1cListPlatformKnowledgeRequest\x12\x18\n" +
+	"\akeyword\x18\x01 \x01(\tR\akeyword\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x05R\x06offset\"\xd1\x01\n" +
+	"\x1dListPlatformKnowledgeResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x129\n" +
+	"\aentries\x18\x02 \x03(\v2\x1f.core.v1.PlatformKnowledgeEntryR\aentries\x12\x14\n" +
+	"\x05total\x18\x03 \x01(\x03R\x05total\x126\n" +
+	"\x17catalog_projection_docs\x18\x04 \x01(\x03R\x15catalogProjectionDocs\"\xa6\x01\n" +
+	"!SavePlatformKnowledgeDraftRequest\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x02 \x01(\tR\n" +
+	"collection\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x18\n" +
+	"\acontent\x18\x04 \x01(\tR\acontent\x12\x12\n" +
+	"\x04meta\x18\x05 \x01(\tR\x04meta\"\x84\x01\n" +
+	"\"SavePlatformKnowledgeDraftResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x125\n" +
+	"\x05draft\x18\x02 \x01(\v2\x1f.core.v1.PlatformKnowledgeDraftR\x05draft\"[\n" +
+	"\x1fPublishPlatformKnowledgeRequest\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x19\n" +
+	"\bidem_key\x18\x02 \x01(\tR\aidemKey\"\x88\x01\n" +
+	" PublishPlatformKnowledgeResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12;\n" +
+	"\aversion\x18\x02 \x01(\v2!.core.v1.PlatformKnowledgeVersionR\aversion\"\x7f\n" +
+	"'WithdrawPlatformKnowledgeVersionRequest\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\x02 \x01(\x03R\tversionNo\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x90\x01\n" +
+	"(WithdrawPlatformKnowledgeVersionResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12;\n" +
+	"\aversion\x18\x02 \x01(\v2!.core.v1.PlatformKnowledgeVersionR\aversion\"e\n" +
+	"%DeletePlatformKnowledgeVersionRequest\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\x02 \x01(\x03R\tversionNo\"k\n" +
+	"&DeletePlatformKnowledgeVersionResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12\x18\n" +
+	"\adeleted\x18\x02 \x01(\bR\adeleted\"b\n" +
+	"\"GetPlatformKnowledgeVersionRequest\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\x02 \x01(\x03R\tversionNo\"\xd6\x01\n" +
+	"#GetPlatformKnowledgeVersionResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12;\n" +
+	"\aversion\x18\x02 \x01(\v2!.core.v1.PlatformKnowledgeVersionR\aversion\x12\x18\n" +
+	"\acontent\x18\x03 \x01(\tR\acontent\x12/\n" +
+	"\x06chunks\x18\x04 \x03(\v2\x17.core.v1.KnowledgeChunkR\x06chunks\"<\n" +
+	"$RebuildPlatformKnowledgeIndexRequest\x12\x14\n" +
+	"\x05fresh\x18\x01 \x01(\bR\x05fresh\"\x82\x01\n" +
+	"%RebuildPlatformKnowledgeIndexResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12\x18\n" +
+	"\astarted\x18\x02 \x01(\bR\astarted\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"l\n" +
+	"&ListSelectablePlatformKnowledgeRequest\x12(\n" +
+	"\x04page\x18\x01 \x01(\v2\x14.core.v1.PageRequestR\x04page\x12\x18\n" +
+	"\akeyword\x18\x02 \x01(\tR\akeyword\"\xbc\x01\n" +
+	"'ListSelectablePlatformKnowledgeResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12=\n" +
+	"\bversions\x18\x02 \x03(\v2!.core.v1.PlatformKnowledgeVersionR\bversions\x12)\n" +
+	"\x04page\x18\x03 \x01(\v2\x15.core.v1.PageResponseR\x04page\"\xc3\x02\n" +
+	"\x12KnowledgeSelection\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\x02 \x01(\x03R\tversionNo\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x04 \x01(\tR\n" +
+	"collection\x12!\n" +
+	"\fcontent_hash\x18\x05 \x01(\tR\vcontentHash\x12\x1f\n" +
+	"\vselected_at\x18\x06 \x01(\tR\n" +
+	"selectedAt\x12\x1c\n" +
+	"\twithdrawn\x18\a \x01(\bR\twithdrawn\x12+\n" +
+	"\x11upgrade_available\x18\b \x01(\bR\x10upgradeAvailable\x12*\n" +
+	"\x11latest_version_no\x18\t \x01(\x03R\x0flatestVersionNo\" \n" +
+	"\x1eListKnowledgeSelectionsRequest\"\x87\x01\n" +
+	"\x1fListKnowledgeSelectionsResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12;\n" +
+	"\n" +
+	"selections\x18\x02 \x03(\v2\x1b.core.v1.KnowledgeSelectionR\n" +
+	"selections\"t\n" +
+	"\x1cSetKnowledgeSelectionRequest\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\x02 \x01(\x03R\tversionNo\x12\x16\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\"\x83\x01\n" +
+	"\x1dSetKnowledgeSelectionResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x129\n" +
+	"\tselection\x18\x02 \x01(\v2\x1b.core.v1.KnowledgeSelectionR\tselection\"\x8d\x01\n" +
+	"\x1cCopyPlatformKnowledgeRequest\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\x01 \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\x02 \x01(\x03R\tversionNo\x12\x19\n" +
+	"\bidem_key\x18\x03 \x01(\tR\aidemKey\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\"q\n" +
+	"\x1dCopyPlatformKnowledgeResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12'\n" +
+	"\x03doc\x18\x02 \x01(\v2\x15.core.v1.KnowledgeDocR\x03doc\"\xa2\x01\n" +
+	"\x1ePublishProjectKnowledgeRequest\x12\x15\n" +
+	"\x06doc_id\x18\x01 \x01(\tR\x05docId\x12\x18\n" +
+	"\apreview\x18\x02 \x01(\bR\apreview\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x04 \x01(\tR\n" +
+	"collection\x12\x19\n" +
+	"\bidem_key\x18\x05 \x01(\tR\aidemKey\"\x85\x03\n" +
+	"\x1fPublishProjectKnowledgeResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12\x18\n" +
+	"\apreview\x18\x02 \x01(\bR\apreview\x12'\n" +
+	"\x0fsanitized_title\x18\x03 \x01(\tR\x0esanitizedTitle\x12+\n" +
+	"\x11sanitized_content\x18\x04 \x01(\tR\x10sanitizedContent\x12%\n" +
+	"\x0esanitized_meta\x18\x05 \x01(\tR\rsanitizedMeta\x12'\n" +
+	"\x0fredacted_fields\x18\x06 \x03(\tR\x0eredactedFields\x12\x1d\n" +
+	"\n" +
+	"logical_id\x18\a \x01(\tR\tlogicalId\x12\x1d\n" +
+	"\n" +
+	"version_no\x18\b \x01(\x03R\tversionNo\x12;\n" +
+	"\aversion\x18\t \x01(\v2!.core.v1.PlatformKnowledgeVersionR\aversion\"\x1a\n" +
+	"\x18GetKnowledgeScopeRequest\"\xb3\x02\n" +
+	"\x0eKnowledgeScope\x12%\n" +
+	"\x0esystem_release\x18\x01 \x01(\tR\rsystemRelease\x120\n" +
+	"\x14system_manifest_hash\x18\x02 \x01(\tR\x12systemManifestHash\x12\x1f\n" +
+	"\vsystem_docs\x18\x03 \x01(\x03R\n" +
+	"systemDocs\x124\n" +
+	"\x16selected_platform_docs\x18\x04 \x01(\x03R\x14selectedPlatformDocs\x12!\n" +
+	"\fproject_docs\x18\x05 \x01(\x03R\vprojectDocs\x12N\n" +
+	"\x11selected_versions\x18\x06 \x03(\v2!.core.v1.PlatformKnowledgeVersionR\x10selectedVersions\"s\n" +
+	"\x19GetKnowledgeScopeResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12-\n" +
+	"\x05scope\x18\x02 \x01(\v2\x17.core.v1.KnowledgeScopeR\x05scope\"\xba\x02\n" +
+	"\x0eQuarantineItem\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1b\n" +
+	"\tlegacy_id\x18\x03 \x01(\tR\blegacyId\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06status\x18\x05 \x01(\tR\x06status\x12\x14\n" +
+	"\x05title\x18\x06 \x01(\tR\x05title\x12\x18\n" +
+	"\asummary\x18\a \x01(\tR\asummary\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\b \x01(\tR\tcreatedAt\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\t \x01(\tR\tupdatedAt\x12 \n" +
+	"\vdisposition\x18\n" +
+	" \x01(\tR\vdisposition\x12'\n" +
+	"\x0fdisposition_ref\x18\v \x01(\tR\x0edispositionRef\"r\n" +
+	"\x1aListQuarantineItemsRequest\x12(\n" +
+	"\x04page\x18\x01 \x01(\v2\x14.core.v1.PageRequestR\x04page\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\"\xa0\x01\n" +
+	"\x1bListQuarantineItemsResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12-\n" +
+	"\x05items\x18\x02 \x03(\v2\x17.core.v1.QuarantineItemR\x05items\x12)\n" +
+	"\x04page\x18\x03 \x01(\v2\x15.core.v1.PageResponseR\x04page\"*\n" +
+	"\x18GetQuarantineItemRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\"\x82\x02\n" +
+	"\x19GetQuarantineItemResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12+\n" +
+	"\x04item\x18\x02 \x01(\v2\x17.core.v1.QuarantineItemR\x04item\x12\x18\n" +
+	"\apreview\x18\x03 \x01(\tR\apreview\x12%\n" +
+	"\x0epreview_format\x18\x04 \x01(\tR\rpreviewFormat\x12!\n" +
+	"\fpreview_meta\x18\x05 \x01(\tR\vpreviewMeta\x12+\n" +
+	"\x11available_actions\x18\x06 \x03(\tR\x10availableActions\"\x85\x02\n" +
+	"\x1cDisposeQuarantineItemRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x16\n" +
+	"\x06action\x18\x02 \x01(\tR\x06action\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x03 \x01(\tR\tprojectId\x12\x19\n" +
+	"\bdest_dir\x18\x04 \x01(\tR\adestDir\x12\x18\n" +
+	"\apreview\x18\x05 \x01(\bR\apreview\x12\x18\n" +
+	"\aconfirm\x18\x06 \x01(\bR\aconfirm\x12\x19\n" +
+	"\bidem_key\x18\a \x01(\tR\aidemKey\x12\x14\n" +
+	"\x05title\x18\b \x01(\tR\x05title\x12\x1e\n" +
+	"\n" +
+	"collection\x18\t \x01(\tR\n" +
+	"collection\"\xcd\x02\n" +
+	"\x1dDisposeQuarantineItemResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12\x18\n" +
+	"\apreview\x18\x02 \x01(\bR\apreview\x12\x16\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x12\x1d\n" +
+	"\n" +
+	"result_ref\x18\x04 \x01(\tR\tresultRef\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\x12#\n" +
+	"\rpreview_title\x18\x06 \x01(\tR\fpreviewTitle\x12'\n" +
+	"\x0fpreview_content\x18\a \x01(\tR\x0epreviewContent\x12!\n" +
+	"\fpreview_meta\x18\b \x01(\tR\vpreviewMeta\x12'\n" +
+	"\x0fredacted_fields\x18\t \x03(\tR\x0eredactedFields\"?\n" +
+	"\x13QuarantineKindCount\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x03R\x05count\"\x1b\n" +
+	"\x19GetIsolationStatusRequest\"\xde\x01\n" +
+	"\x1aGetIsolationStatusResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12+\n" +
+	"\x11quarantined_items\x18\x03 \x01(\x03R\x10quarantinedItems\x125\n" +
+	"\aby_kind\x18\x04 \x03(\v2\x1c.core.v1.QuarantineKindCountR\x06byKind\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\x05 \x01(\tR\tupdatedAt2\xd0\x1a\n" +
 	"\x10KnowledgeService\x12Z\n" +
 	"\x11ListKnowledgeDocs\x12!.core.v1.ListKnowledgeDocsRequest\x1a\".core.v1.ListKnowledgeDocsResponse\x12T\n" +
 	"\x0fGetKnowledgeDoc\x12\x1f.core.v1.GetKnowledgeDocRequest\x1a .core.v1.GetKnowledgeDocResponse\x12]\n" +
@@ -3470,7 +6651,24 @@ const file_core_v1_knowledge_proto_rawDesc = "" +
 	"\x15ListPayloadCategories\x12%.core.v1.ListPayloadCategoriesRequest\x1a&.core.v1.ListPayloadCategoriesResponse\x12W\n" +
 	"\x10ListPayloadItems\x12 .core.v1.ListPayloadItemsRequest\x1a!.core.v1.ListPayloadItemsResponse\x12W\n" +
 	"\x10GetPayloadDetail\x12 .core.v1.GetPayloadDetailRequest\x1a!.core.v1.GetPayloadDetailResponse\x12Z\n" +
-	"\x11ImportPayloadData\x12!.core.v1.ImportPayloadDataRequest\x1a\".core.v1.ImportPayloadDataResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
+	"\x11ImportPayloadData\x12!.core.v1.ImportPayloadDataRequest\x1a\".core.v1.ImportPayloadDataResponse\x12\x84\x01\n" +
+	"\x1fListSelectablePlatformKnowledge\x12/.core.v1.ListSelectablePlatformKnowledgeRequest\x1a0.core.v1.ListSelectablePlatformKnowledgeResponse\x12l\n" +
+	"\x17ListKnowledgeSelections\x12'.core.v1.ListKnowledgeSelectionsRequest\x1a(.core.v1.ListKnowledgeSelectionsResponse\x12f\n" +
+	"\x15SetKnowledgeSelection\x12%.core.v1.SetKnowledgeSelectionRequest\x1a&.core.v1.SetKnowledgeSelectionResponse\x12f\n" +
+	"\x15CopyPlatformKnowledge\x12%.core.v1.CopyPlatformKnowledgeRequest\x1a&.core.v1.CopyPlatformKnowledgeResponse\x12l\n" +
+	"\x17PublishProjectKnowledge\x12'.core.v1.PublishProjectKnowledgeRequest\x1a(.core.v1.PublishProjectKnowledgeResponse\x12Z\n" +
+	"\x11GetKnowledgeScope\x12!.core.v1.GetKnowledgeScopeRequest\x1a\".core.v1.GetKnowledgeScopeResponse\x12f\n" +
+	"\x15ListPlatformKnowledge\x12%.core.v1.ListPlatformKnowledgeRequest\x1a&.core.v1.ListPlatformKnowledgeResponse\x12u\n" +
+	"\x1aSavePlatformKnowledgeDraft\x12*.core.v1.SavePlatformKnowledgeDraftRequest\x1a+.core.v1.SavePlatformKnowledgeDraftResponse\x12o\n" +
+	"\x18PublishPlatformKnowledge\x12(.core.v1.PublishPlatformKnowledgeRequest\x1a).core.v1.PublishPlatformKnowledgeResponse\x12\x87\x01\n" +
+	" WithdrawPlatformKnowledgeVersion\x120.core.v1.WithdrawPlatformKnowledgeVersionRequest\x1a1.core.v1.WithdrawPlatformKnowledgeVersionResponse\x12\x81\x01\n" +
+	"\x1eDeletePlatformKnowledgeVersion\x12..core.v1.DeletePlatformKnowledgeVersionRequest\x1a/.core.v1.DeletePlatformKnowledgeVersionResponse\x12x\n" +
+	"\x1bGetPlatformKnowledgeVersion\x12+.core.v1.GetPlatformKnowledgeVersionRequest\x1a,.core.v1.GetPlatformKnowledgeVersionResponse\x12~\n" +
+	"\x1dRebuildPlatformKnowledgeIndex\x12-.core.v1.RebuildPlatformKnowledgeIndexRequest\x1a..core.v1.RebuildPlatformKnowledgeIndexResponse\x12`\n" +
+	"\x13ListQuarantineItems\x12#.core.v1.ListQuarantineItemsRequest\x1a$.core.v1.ListQuarantineItemsResponse\x12Z\n" +
+	"\x11GetQuarantineItem\x12!.core.v1.GetQuarantineItemRequest\x1a\".core.v1.GetQuarantineItemResponse\x12f\n" +
+	"\x15DisposeQuarantineItem\x12%.core.v1.DisposeQuarantineItemRequest\x1a&.core.v1.DisposeQuarantineItemResponse\x12]\n" +
+	"\x12GetIsolationStatus\x12\".core.v1.GetIsolationStatusRequest\x1a#.core.v1.GetIsolationStatusResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
 
 var (
 	file_core_v1_knowledge_proto_rawDescOnce sync.Once
@@ -3484,121 +6682,235 @@ func file_core_v1_knowledge_proto_rawDescGZIP() []byte {
 	return file_core_v1_knowledge_proto_rawDescData
 }
 
-var file_core_v1_knowledge_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_core_v1_knowledge_proto_msgTypes = make([]protoimpl.MessageInfo, 82)
 var file_core_v1_knowledge_proto_goTypes = []any{
-	(*KnowledgeDoc)(nil),                  // 0: core.v1.KnowledgeDoc
-	(*KnowledgeChunk)(nil),                // 1: core.v1.KnowledgeChunk
-	(*KnowledgeHit)(nil),                  // 2: core.v1.KnowledgeHit
-	(*ListKnowledgeDocsRequest)(nil),      // 3: core.v1.ListKnowledgeDocsRequest
-	(*ListKnowledgeDocsResponse)(nil),     // 4: core.v1.ListKnowledgeDocsResponse
-	(*GetKnowledgeDocRequest)(nil),        // 5: core.v1.GetKnowledgeDocRequest
-	(*GetKnowledgeDocResponse)(nil),       // 6: core.v1.GetKnowledgeDocResponse
-	(*UpsertKnowledgeDocRequest)(nil),     // 7: core.v1.UpsertKnowledgeDocRequest
-	(*UpsertKnowledgeDocResponse)(nil),    // 8: core.v1.UpsertKnowledgeDocResponse
-	(*DeleteKnowledgeDocRequest)(nil),     // 9: core.v1.DeleteKnowledgeDocRequest
-	(*DeleteKnowledgeDocResponse)(nil),    // 10: core.v1.DeleteKnowledgeDocResponse
-	(*PayloadCategoryCount)(nil),          // 11: core.v1.PayloadCategoryCount
-	(*ListPayloadCategoriesRequest)(nil),  // 12: core.v1.ListPayloadCategoriesRequest
-	(*ListPayloadCategoriesResponse)(nil), // 13: core.v1.ListPayloadCategoriesResponse
-	(*PayloadItem)(nil),                   // 14: core.v1.PayloadItem
-	(*ListPayloadItemsRequest)(nil),       // 15: core.v1.ListPayloadItemsRequest
-	(*ListPayloadItemsResponse)(nil),      // 16: core.v1.ListPayloadItemsResponse
-	(*PayloadWafVariant)(nil),             // 17: core.v1.PayloadWafVariant
-	(*PayloadDetail)(nil),                 // 18: core.v1.PayloadDetail
-	(*ToolCommandDetail)(nil),             // 19: core.v1.ToolCommandDetail
-	(*GetPayloadDetailRequest)(nil),       // 20: core.v1.GetPayloadDetailRequest
-	(*GetPayloadDetailResponse)(nil),      // 21: core.v1.GetPayloadDetailResponse
-	(*ImportPayloadDataRequest)(nil),      // 22: core.v1.ImportPayloadDataRequest
-	(*ImportBadItem)(nil),                 // 23: core.v1.ImportBadItem
-	(*ImportPayloadDataResponse)(nil),     // 24: core.v1.ImportPayloadDataResponse
-	(*SearchKnowledgeRequest)(nil),        // 25: core.v1.SearchKnowledgeRequest
-	(*SearchKnowledgeResponse)(nil),       // 26: core.v1.SearchKnowledgeResponse
-	(*HybridSearchRequest)(nil),           // 27: core.v1.HybridSearchRequest
-	(*HybridSearchResponse)(nil),          // 28: core.v1.HybridSearchResponse
-	(*RebuildVectorIndexRequest)(nil),     // 29: core.v1.RebuildVectorIndexRequest
-	(*RebuildVectorIndexResponse)(nil),    // 30: core.v1.RebuildVectorIndexResponse
-	(*ReconcileVectorIndexRequest)(nil),   // 31: core.v1.ReconcileVectorIndexRequest
-	(*ReconcileVectorIndexResponse)(nil),  // 32: core.v1.ReconcileVectorIndexResponse
-	(*GetVectorIndexStatusRequest)(nil),   // 33: core.v1.GetVectorIndexStatusRequest
-	(*GetVectorIndexStatusResponse)(nil),  // 34: core.v1.GetVectorIndexStatusResponse
-	(*DownloadVectorModelRequest)(nil),    // 35: core.v1.DownloadVectorModelRequest
-	(*DownloadVectorModelResponse)(nil),   // 36: core.v1.DownloadVectorModelResponse
-	(*DeleteVectorModelRequest)(nil),      // 37: core.v1.DeleteVectorModelRequest
-	(*DeleteVectorModelResponse)(nil),     // 38: core.v1.DeleteVectorModelResponse
-	(*PlaceVectorModelRequest)(nil),       // 39: core.v1.PlaceVectorModelRequest
-	(*PlaceVectorModelResponse)(nil),      // 40: core.v1.PlaceVectorModelResponse
-	(*PageRequest)(nil),                   // 41: core.v1.PageRequest
-	(*Status)(nil),                        // 42: core.v1.Status
-	(*PageResponse)(nil),                  // 43: core.v1.PageResponse
+	(*KnowledgeDoc)(nil),                             // 0: core.v1.KnowledgeDoc
+	(*KnowledgeChunk)(nil),                           // 1: core.v1.KnowledgeChunk
+	(*KnowledgeHit)(nil),                             // 2: core.v1.KnowledgeHit
+	(*ListKnowledgeDocsRequest)(nil),                 // 3: core.v1.ListKnowledgeDocsRequest
+	(*ListKnowledgeDocsResponse)(nil),                // 4: core.v1.ListKnowledgeDocsResponse
+	(*GetKnowledgeDocRequest)(nil),                   // 5: core.v1.GetKnowledgeDocRequest
+	(*GetKnowledgeDocResponse)(nil),                  // 6: core.v1.GetKnowledgeDocResponse
+	(*UpsertKnowledgeDocRequest)(nil),                // 7: core.v1.UpsertKnowledgeDocRequest
+	(*UpsertKnowledgeDocResponse)(nil),               // 8: core.v1.UpsertKnowledgeDocResponse
+	(*DeleteKnowledgeDocRequest)(nil),                // 9: core.v1.DeleteKnowledgeDocRequest
+	(*DeleteKnowledgeDocResponse)(nil),               // 10: core.v1.DeleteKnowledgeDocResponse
+	(*PayloadCategoryCount)(nil),                     // 11: core.v1.PayloadCategoryCount
+	(*ListPayloadCategoriesRequest)(nil),             // 12: core.v1.ListPayloadCategoriesRequest
+	(*ListPayloadCategoriesResponse)(nil),            // 13: core.v1.ListPayloadCategoriesResponse
+	(*PayloadItem)(nil),                              // 14: core.v1.PayloadItem
+	(*ListPayloadItemsRequest)(nil),                  // 15: core.v1.ListPayloadItemsRequest
+	(*ListPayloadItemsResponse)(nil),                 // 16: core.v1.ListPayloadItemsResponse
+	(*PayloadWafVariant)(nil),                        // 17: core.v1.PayloadWafVariant
+	(*PayloadDetail)(nil),                            // 18: core.v1.PayloadDetail
+	(*ToolCommandDetail)(nil),                        // 19: core.v1.ToolCommandDetail
+	(*GetPayloadDetailRequest)(nil),                  // 20: core.v1.GetPayloadDetailRequest
+	(*GetPayloadDetailResponse)(nil),                 // 21: core.v1.GetPayloadDetailResponse
+	(*ImportPayloadDataRequest)(nil),                 // 22: core.v1.ImportPayloadDataRequest
+	(*ImportBadItem)(nil),                            // 23: core.v1.ImportBadItem
+	(*ImportPayloadDataResponse)(nil),                // 24: core.v1.ImportPayloadDataResponse
+	(*SearchKnowledgeRequest)(nil),                   // 25: core.v1.SearchKnowledgeRequest
+	(*SearchKnowledgeResponse)(nil),                  // 26: core.v1.SearchKnowledgeResponse
+	(*HybridSearchRequest)(nil),                      // 27: core.v1.HybridSearchRequest
+	(*HybridSearchResponse)(nil),                     // 28: core.v1.HybridSearchResponse
+	(*RebuildVectorIndexRequest)(nil),                // 29: core.v1.RebuildVectorIndexRequest
+	(*RebuildVectorIndexResponse)(nil),               // 30: core.v1.RebuildVectorIndexResponse
+	(*ReconcileVectorIndexRequest)(nil),              // 31: core.v1.ReconcileVectorIndexRequest
+	(*ReconcileVectorIndexResponse)(nil),             // 32: core.v1.ReconcileVectorIndexResponse
+	(*GetVectorIndexStatusRequest)(nil),              // 33: core.v1.GetVectorIndexStatusRequest
+	(*GetVectorIndexStatusResponse)(nil),             // 34: core.v1.GetVectorIndexStatusResponse
+	(*DownloadVectorModelRequest)(nil),               // 35: core.v1.DownloadVectorModelRequest
+	(*DownloadVectorModelResponse)(nil),              // 36: core.v1.DownloadVectorModelResponse
+	(*DeleteVectorModelRequest)(nil),                 // 37: core.v1.DeleteVectorModelRequest
+	(*DeleteVectorModelResponse)(nil),                // 38: core.v1.DeleteVectorModelResponse
+	(*PlaceVectorModelRequest)(nil),                  // 39: core.v1.PlaceVectorModelRequest
+	(*PlaceVectorModelResponse)(nil),                 // 40: core.v1.PlaceVectorModelResponse
+	(*PlatformKnowledgeVersion)(nil),                 // 41: core.v1.PlatformKnowledgeVersion
+	(*PlatformKnowledgeDraft)(nil),                   // 42: core.v1.PlatformKnowledgeDraft
+	(*PlatformKnowledgeEntry)(nil),                   // 43: core.v1.PlatformKnowledgeEntry
+	(*ListPlatformKnowledgeRequest)(nil),             // 44: core.v1.ListPlatformKnowledgeRequest
+	(*ListPlatformKnowledgeResponse)(nil),            // 45: core.v1.ListPlatformKnowledgeResponse
+	(*SavePlatformKnowledgeDraftRequest)(nil),        // 46: core.v1.SavePlatformKnowledgeDraftRequest
+	(*SavePlatformKnowledgeDraftResponse)(nil),       // 47: core.v1.SavePlatformKnowledgeDraftResponse
+	(*PublishPlatformKnowledgeRequest)(nil),          // 48: core.v1.PublishPlatformKnowledgeRequest
+	(*PublishPlatformKnowledgeResponse)(nil),         // 49: core.v1.PublishPlatformKnowledgeResponse
+	(*WithdrawPlatformKnowledgeVersionRequest)(nil),  // 50: core.v1.WithdrawPlatformKnowledgeVersionRequest
+	(*WithdrawPlatformKnowledgeVersionResponse)(nil), // 51: core.v1.WithdrawPlatformKnowledgeVersionResponse
+	(*DeletePlatformKnowledgeVersionRequest)(nil),    // 52: core.v1.DeletePlatformKnowledgeVersionRequest
+	(*DeletePlatformKnowledgeVersionResponse)(nil),   // 53: core.v1.DeletePlatformKnowledgeVersionResponse
+	(*GetPlatformKnowledgeVersionRequest)(nil),       // 54: core.v1.GetPlatformKnowledgeVersionRequest
+	(*GetPlatformKnowledgeVersionResponse)(nil),      // 55: core.v1.GetPlatformKnowledgeVersionResponse
+	(*RebuildPlatformKnowledgeIndexRequest)(nil),     // 56: core.v1.RebuildPlatformKnowledgeIndexRequest
+	(*RebuildPlatformKnowledgeIndexResponse)(nil),    // 57: core.v1.RebuildPlatformKnowledgeIndexResponse
+	(*ListSelectablePlatformKnowledgeRequest)(nil),   // 58: core.v1.ListSelectablePlatformKnowledgeRequest
+	(*ListSelectablePlatformKnowledgeResponse)(nil),  // 59: core.v1.ListSelectablePlatformKnowledgeResponse
+	(*KnowledgeSelection)(nil),                       // 60: core.v1.KnowledgeSelection
+	(*ListKnowledgeSelectionsRequest)(nil),           // 61: core.v1.ListKnowledgeSelectionsRequest
+	(*ListKnowledgeSelectionsResponse)(nil),          // 62: core.v1.ListKnowledgeSelectionsResponse
+	(*SetKnowledgeSelectionRequest)(nil),             // 63: core.v1.SetKnowledgeSelectionRequest
+	(*SetKnowledgeSelectionResponse)(nil),            // 64: core.v1.SetKnowledgeSelectionResponse
+	(*CopyPlatformKnowledgeRequest)(nil),             // 65: core.v1.CopyPlatformKnowledgeRequest
+	(*CopyPlatformKnowledgeResponse)(nil),            // 66: core.v1.CopyPlatformKnowledgeResponse
+	(*PublishProjectKnowledgeRequest)(nil),           // 67: core.v1.PublishProjectKnowledgeRequest
+	(*PublishProjectKnowledgeResponse)(nil),          // 68: core.v1.PublishProjectKnowledgeResponse
+	(*GetKnowledgeScopeRequest)(nil),                 // 69: core.v1.GetKnowledgeScopeRequest
+	(*KnowledgeScope)(nil),                           // 70: core.v1.KnowledgeScope
+	(*GetKnowledgeScopeResponse)(nil),                // 71: core.v1.GetKnowledgeScopeResponse
+	(*QuarantineItem)(nil),                           // 72: core.v1.QuarantineItem
+	(*ListQuarantineItemsRequest)(nil),               // 73: core.v1.ListQuarantineItemsRequest
+	(*ListQuarantineItemsResponse)(nil),              // 74: core.v1.ListQuarantineItemsResponse
+	(*GetQuarantineItemRequest)(nil),                 // 75: core.v1.GetQuarantineItemRequest
+	(*GetQuarantineItemResponse)(nil),                // 76: core.v1.GetQuarantineItemResponse
+	(*DisposeQuarantineItemRequest)(nil),             // 77: core.v1.DisposeQuarantineItemRequest
+	(*DisposeQuarantineItemResponse)(nil),            // 78: core.v1.DisposeQuarantineItemResponse
+	(*QuarantineKindCount)(nil),                      // 79: core.v1.QuarantineKindCount
+	(*GetIsolationStatusRequest)(nil),                // 80: core.v1.GetIsolationStatusRequest
+	(*GetIsolationStatusResponse)(nil),               // 81: core.v1.GetIsolationStatusResponse
+	(*PageRequest)(nil),                              // 82: core.v1.PageRequest
+	(*Status)(nil),                                   // 83: core.v1.Status
+	(*PageResponse)(nil),                             // 84: core.v1.PageResponse
 }
 var file_core_v1_knowledge_proto_depIdxs = []int32{
-	41, // 0: core.v1.ListKnowledgeDocsRequest.page:type_name -> core.v1.PageRequest
-	42, // 1: core.v1.ListKnowledgeDocsResponse.status:type_name -> core.v1.Status
-	0,  // 2: core.v1.ListKnowledgeDocsResponse.docs:type_name -> core.v1.KnowledgeDoc
-	43, // 3: core.v1.ListKnowledgeDocsResponse.page:type_name -> core.v1.PageResponse
-	42, // 4: core.v1.GetKnowledgeDocResponse.status:type_name -> core.v1.Status
-	0,  // 5: core.v1.GetKnowledgeDocResponse.doc:type_name -> core.v1.KnowledgeDoc
-	1,  // 6: core.v1.GetKnowledgeDocResponse.chunks:type_name -> core.v1.KnowledgeChunk
-	42, // 7: core.v1.UpsertKnowledgeDocResponse.status:type_name -> core.v1.Status
-	0,  // 8: core.v1.UpsertKnowledgeDocResponse.doc:type_name -> core.v1.KnowledgeDoc
-	42, // 9: core.v1.DeleteKnowledgeDocResponse.status:type_name -> core.v1.Status
-	42, // 10: core.v1.ListPayloadCategoriesResponse.status:type_name -> core.v1.Status
-	11, // 11: core.v1.ListPayloadCategoriesResponse.categories:type_name -> core.v1.PayloadCategoryCount
-	42, // 12: core.v1.ListPayloadItemsResponse.status:type_name -> core.v1.Status
-	14, // 13: core.v1.ListPayloadItemsResponse.items:type_name -> core.v1.PayloadItem
-	17, // 14: core.v1.PayloadDetail.waf_variants:type_name -> core.v1.PayloadWafVariant
-	42, // 15: core.v1.GetPayloadDetailResponse.status:type_name -> core.v1.Status
-	18, // 16: core.v1.GetPayloadDetailResponse.payload:type_name -> core.v1.PayloadDetail
-	19, // 17: core.v1.GetPayloadDetailResponse.tool:type_name -> core.v1.ToolCommandDetail
-	42, // 18: core.v1.ImportPayloadDataResponse.status:type_name -> core.v1.Status
-	23, // 19: core.v1.ImportPayloadDataResponse.bad_items:type_name -> core.v1.ImportBadItem
-	42, // 20: core.v1.SearchKnowledgeResponse.status:type_name -> core.v1.Status
-	2,  // 21: core.v1.SearchKnowledgeResponse.hits:type_name -> core.v1.KnowledgeHit
-	42, // 22: core.v1.HybridSearchResponse.status:type_name -> core.v1.Status
-	2,  // 23: core.v1.HybridSearchResponse.hits:type_name -> core.v1.KnowledgeHit
-	42, // 24: core.v1.RebuildVectorIndexResponse.status:type_name -> core.v1.Status
-	42, // 25: core.v1.ReconcileVectorIndexResponse.status:type_name -> core.v1.Status
-	42, // 26: core.v1.GetVectorIndexStatusResponse.status:type_name -> core.v1.Status
-	42, // 27: core.v1.DownloadVectorModelResponse.status:type_name -> core.v1.Status
-	42, // 28: core.v1.DeleteVectorModelResponse.status:type_name -> core.v1.Status
-	42, // 29: core.v1.PlaceVectorModelResponse.status:type_name -> core.v1.Status
-	3,  // 30: core.v1.KnowledgeService.ListKnowledgeDocs:input_type -> core.v1.ListKnowledgeDocsRequest
-	5,  // 31: core.v1.KnowledgeService.GetKnowledgeDoc:input_type -> core.v1.GetKnowledgeDocRequest
-	7,  // 32: core.v1.KnowledgeService.UpsertKnowledgeDoc:input_type -> core.v1.UpsertKnowledgeDocRequest
-	9,  // 33: core.v1.KnowledgeService.DeleteKnowledgeDoc:input_type -> core.v1.DeleteKnowledgeDocRequest
-	25, // 34: core.v1.KnowledgeService.SearchKnowledge:input_type -> core.v1.SearchKnowledgeRequest
-	27, // 35: core.v1.KnowledgeService.HybridSearchKnowledge:input_type -> core.v1.HybridSearchRequest
-	29, // 36: core.v1.KnowledgeService.RebuildVectorIndex:input_type -> core.v1.RebuildVectorIndexRequest
-	31, // 37: core.v1.KnowledgeService.ReconcileVectorIndex:input_type -> core.v1.ReconcileVectorIndexRequest
-	33, // 38: core.v1.KnowledgeService.GetVectorIndexStatus:input_type -> core.v1.GetVectorIndexStatusRequest
-	39, // 39: core.v1.KnowledgeService.PlaceVectorModel:input_type -> core.v1.PlaceVectorModelRequest
-	35, // 40: core.v1.KnowledgeService.DownloadVectorModel:input_type -> core.v1.DownloadVectorModelRequest
-	37, // 41: core.v1.KnowledgeService.DeleteVectorModel:input_type -> core.v1.DeleteVectorModelRequest
-	12, // 42: core.v1.KnowledgeService.ListPayloadCategories:input_type -> core.v1.ListPayloadCategoriesRequest
-	15, // 43: core.v1.KnowledgeService.ListPayloadItems:input_type -> core.v1.ListPayloadItemsRequest
-	20, // 44: core.v1.KnowledgeService.GetPayloadDetail:input_type -> core.v1.GetPayloadDetailRequest
-	22, // 45: core.v1.KnowledgeService.ImportPayloadData:input_type -> core.v1.ImportPayloadDataRequest
-	4,  // 46: core.v1.KnowledgeService.ListKnowledgeDocs:output_type -> core.v1.ListKnowledgeDocsResponse
-	6,  // 47: core.v1.KnowledgeService.GetKnowledgeDoc:output_type -> core.v1.GetKnowledgeDocResponse
-	8,  // 48: core.v1.KnowledgeService.UpsertKnowledgeDoc:output_type -> core.v1.UpsertKnowledgeDocResponse
-	10, // 49: core.v1.KnowledgeService.DeleteKnowledgeDoc:output_type -> core.v1.DeleteKnowledgeDocResponse
-	26, // 50: core.v1.KnowledgeService.SearchKnowledge:output_type -> core.v1.SearchKnowledgeResponse
-	28, // 51: core.v1.KnowledgeService.HybridSearchKnowledge:output_type -> core.v1.HybridSearchResponse
-	30, // 52: core.v1.KnowledgeService.RebuildVectorIndex:output_type -> core.v1.RebuildVectorIndexResponse
-	32, // 53: core.v1.KnowledgeService.ReconcileVectorIndex:output_type -> core.v1.ReconcileVectorIndexResponse
-	34, // 54: core.v1.KnowledgeService.GetVectorIndexStatus:output_type -> core.v1.GetVectorIndexStatusResponse
-	40, // 55: core.v1.KnowledgeService.PlaceVectorModel:output_type -> core.v1.PlaceVectorModelResponse
-	36, // 56: core.v1.KnowledgeService.DownloadVectorModel:output_type -> core.v1.DownloadVectorModelResponse
-	38, // 57: core.v1.KnowledgeService.DeleteVectorModel:output_type -> core.v1.DeleteVectorModelResponse
-	13, // 58: core.v1.KnowledgeService.ListPayloadCategories:output_type -> core.v1.ListPayloadCategoriesResponse
-	16, // 59: core.v1.KnowledgeService.ListPayloadItems:output_type -> core.v1.ListPayloadItemsResponse
-	21, // 60: core.v1.KnowledgeService.GetPayloadDetail:output_type -> core.v1.GetPayloadDetailResponse
-	24, // 61: core.v1.KnowledgeService.ImportPayloadData:output_type -> core.v1.ImportPayloadDataResponse
-	46, // [46:62] is the sub-list for method output_type
-	30, // [30:46] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	82,  // 0: core.v1.ListKnowledgeDocsRequest.page:type_name -> core.v1.PageRequest
+	83,  // 1: core.v1.ListKnowledgeDocsResponse.status:type_name -> core.v1.Status
+	0,   // 2: core.v1.ListKnowledgeDocsResponse.docs:type_name -> core.v1.KnowledgeDoc
+	84,  // 3: core.v1.ListKnowledgeDocsResponse.page:type_name -> core.v1.PageResponse
+	83,  // 4: core.v1.GetKnowledgeDocResponse.status:type_name -> core.v1.Status
+	0,   // 5: core.v1.GetKnowledgeDocResponse.doc:type_name -> core.v1.KnowledgeDoc
+	1,   // 6: core.v1.GetKnowledgeDocResponse.chunks:type_name -> core.v1.KnowledgeChunk
+	83,  // 7: core.v1.UpsertKnowledgeDocResponse.status:type_name -> core.v1.Status
+	0,   // 8: core.v1.UpsertKnowledgeDocResponse.doc:type_name -> core.v1.KnowledgeDoc
+	83,  // 9: core.v1.DeleteKnowledgeDocResponse.status:type_name -> core.v1.Status
+	83,  // 10: core.v1.ListPayloadCategoriesResponse.status:type_name -> core.v1.Status
+	11,  // 11: core.v1.ListPayloadCategoriesResponse.categories:type_name -> core.v1.PayloadCategoryCount
+	83,  // 12: core.v1.ListPayloadItemsResponse.status:type_name -> core.v1.Status
+	14,  // 13: core.v1.ListPayloadItemsResponse.items:type_name -> core.v1.PayloadItem
+	17,  // 14: core.v1.PayloadDetail.waf_variants:type_name -> core.v1.PayloadWafVariant
+	83,  // 15: core.v1.GetPayloadDetailResponse.status:type_name -> core.v1.Status
+	18,  // 16: core.v1.GetPayloadDetailResponse.payload:type_name -> core.v1.PayloadDetail
+	19,  // 17: core.v1.GetPayloadDetailResponse.tool:type_name -> core.v1.ToolCommandDetail
+	83,  // 18: core.v1.ImportPayloadDataResponse.status:type_name -> core.v1.Status
+	23,  // 19: core.v1.ImportPayloadDataResponse.bad_items:type_name -> core.v1.ImportBadItem
+	83,  // 20: core.v1.SearchKnowledgeResponse.status:type_name -> core.v1.Status
+	2,   // 21: core.v1.SearchKnowledgeResponse.hits:type_name -> core.v1.KnowledgeHit
+	83,  // 22: core.v1.HybridSearchResponse.status:type_name -> core.v1.Status
+	2,   // 23: core.v1.HybridSearchResponse.hits:type_name -> core.v1.KnowledgeHit
+	83,  // 24: core.v1.RebuildVectorIndexResponse.status:type_name -> core.v1.Status
+	83,  // 25: core.v1.ReconcileVectorIndexResponse.status:type_name -> core.v1.Status
+	83,  // 26: core.v1.GetVectorIndexStatusResponse.status:type_name -> core.v1.Status
+	83,  // 27: core.v1.DownloadVectorModelResponse.status:type_name -> core.v1.Status
+	83,  // 28: core.v1.DeleteVectorModelResponse.status:type_name -> core.v1.Status
+	83,  // 29: core.v1.PlaceVectorModelResponse.status:type_name -> core.v1.Status
+	42,  // 30: core.v1.PlatformKnowledgeEntry.draft:type_name -> core.v1.PlatformKnowledgeDraft
+	41,  // 31: core.v1.PlatformKnowledgeEntry.versions:type_name -> core.v1.PlatformKnowledgeVersion
+	83,  // 32: core.v1.ListPlatformKnowledgeResponse.status:type_name -> core.v1.Status
+	43,  // 33: core.v1.ListPlatformKnowledgeResponse.entries:type_name -> core.v1.PlatformKnowledgeEntry
+	83,  // 34: core.v1.SavePlatformKnowledgeDraftResponse.status:type_name -> core.v1.Status
+	42,  // 35: core.v1.SavePlatformKnowledgeDraftResponse.draft:type_name -> core.v1.PlatformKnowledgeDraft
+	83,  // 36: core.v1.PublishPlatformKnowledgeResponse.status:type_name -> core.v1.Status
+	41,  // 37: core.v1.PublishPlatformKnowledgeResponse.version:type_name -> core.v1.PlatformKnowledgeVersion
+	83,  // 38: core.v1.WithdrawPlatformKnowledgeVersionResponse.status:type_name -> core.v1.Status
+	41,  // 39: core.v1.WithdrawPlatformKnowledgeVersionResponse.version:type_name -> core.v1.PlatformKnowledgeVersion
+	83,  // 40: core.v1.DeletePlatformKnowledgeVersionResponse.status:type_name -> core.v1.Status
+	83,  // 41: core.v1.GetPlatformKnowledgeVersionResponse.status:type_name -> core.v1.Status
+	41,  // 42: core.v1.GetPlatformKnowledgeVersionResponse.version:type_name -> core.v1.PlatformKnowledgeVersion
+	1,   // 43: core.v1.GetPlatformKnowledgeVersionResponse.chunks:type_name -> core.v1.KnowledgeChunk
+	83,  // 44: core.v1.RebuildPlatformKnowledgeIndexResponse.status:type_name -> core.v1.Status
+	82,  // 45: core.v1.ListSelectablePlatformKnowledgeRequest.page:type_name -> core.v1.PageRequest
+	83,  // 46: core.v1.ListSelectablePlatformKnowledgeResponse.status:type_name -> core.v1.Status
+	41,  // 47: core.v1.ListSelectablePlatformKnowledgeResponse.versions:type_name -> core.v1.PlatformKnowledgeVersion
+	84,  // 48: core.v1.ListSelectablePlatformKnowledgeResponse.page:type_name -> core.v1.PageResponse
+	83,  // 49: core.v1.ListKnowledgeSelectionsResponse.status:type_name -> core.v1.Status
+	60,  // 50: core.v1.ListKnowledgeSelectionsResponse.selections:type_name -> core.v1.KnowledgeSelection
+	83,  // 51: core.v1.SetKnowledgeSelectionResponse.status:type_name -> core.v1.Status
+	60,  // 52: core.v1.SetKnowledgeSelectionResponse.selection:type_name -> core.v1.KnowledgeSelection
+	83,  // 53: core.v1.CopyPlatformKnowledgeResponse.status:type_name -> core.v1.Status
+	0,   // 54: core.v1.CopyPlatformKnowledgeResponse.doc:type_name -> core.v1.KnowledgeDoc
+	83,  // 55: core.v1.PublishProjectKnowledgeResponse.status:type_name -> core.v1.Status
+	41,  // 56: core.v1.PublishProjectKnowledgeResponse.version:type_name -> core.v1.PlatformKnowledgeVersion
+	41,  // 57: core.v1.KnowledgeScope.selected_versions:type_name -> core.v1.PlatformKnowledgeVersion
+	83,  // 58: core.v1.GetKnowledgeScopeResponse.status:type_name -> core.v1.Status
+	70,  // 59: core.v1.GetKnowledgeScopeResponse.scope:type_name -> core.v1.KnowledgeScope
+	82,  // 60: core.v1.ListQuarantineItemsRequest.page:type_name -> core.v1.PageRequest
+	83,  // 61: core.v1.ListQuarantineItemsResponse.status:type_name -> core.v1.Status
+	72,  // 62: core.v1.ListQuarantineItemsResponse.items:type_name -> core.v1.QuarantineItem
+	84,  // 63: core.v1.ListQuarantineItemsResponse.page:type_name -> core.v1.PageResponse
+	83,  // 64: core.v1.GetQuarantineItemResponse.status:type_name -> core.v1.Status
+	72,  // 65: core.v1.GetQuarantineItemResponse.item:type_name -> core.v1.QuarantineItem
+	83,  // 66: core.v1.DisposeQuarantineItemResponse.status:type_name -> core.v1.Status
+	83,  // 67: core.v1.GetIsolationStatusResponse.status:type_name -> core.v1.Status
+	79,  // 68: core.v1.GetIsolationStatusResponse.by_kind:type_name -> core.v1.QuarantineKindCount
+	3,   // 69: core.v1.KnowledgeService.ListKnowledgeDocs:input_type -> core.v1.ListKnowledgeDocsRequest
+	5,   // 70: core.v1.KnowledgeService.GetKnowledgeDoc:input_type -> core.v1.GetKnowledgeDocRequest
+	7,   // 71: core.v1.KnowledgeService.UpsertKnowledgeDoc:input_type -> core.v1.UpsertKnowledgeDocRequest
+	9,   // 72: core.v1.KnowledgeService.DeleteKnowledgeDoc:input_type -> core.v1.DeleteKnowledgeDocRequest
+	25,  // 73: core.v1.KnowledgeService.SearchKnowledge:input_type -> core.v1.SearchKnowledgeRequest
+	27,  // 74: core.v1.KnowledgeService.HybridSearchKnowledge:input_type -> core.v1.HybridSearchRequest
+	29,  // 75: core.v1.KnowledgeService.RebuildVectorIndex:input_type -> core.v1.RebuildVectorIndexRequest
+	31,  // 76: core.v1.KnowledgeService.ReconcileVectorIndex:input_type -> core.v1.ReconcileVectorIndexRequest
+	33,  // 77: core.v1.KnowledgeService.GetVectorIndexStatus:input_type -> core.v1.GetVectorIndexStatusRequest
+	39,  // 78: core.v1.KnowledgeService.PlaceVectorModel:input_type -> core.v1.PlaceVectorModelRequest
+	35,  // 79: core.v1.KnowledgeService.DownloadVectorModel:input_type -> core.v1.DownloadVectorModelRequest
+	37,  // 80: core.v1.KnowledgeService.DeleteVectorModel:input_type -> core.v1.DeleteVectorModelRequest
+	12,  // 81: core.v1.KnowledgeService.ListPayloadCategories:input_type -> core.v1.ListPayloadCategoriesRequest
+	15,  // 82: core.v1.KnowledgeService.ListPayloadItems:input_type -> core.v1.ListPayloadItemsRequest
+	20,  // 83: core.v1.KnowledgeService.GetPayloadDetail:input_type -> core.v1.GetPayloadDetailRequest
+	22,  // 84: core.v1.KnowledgeService.ImportPayloadData:input_type -> core.v1.ImportPayloadDataRequest
+	58,  // 85: core.v1.KnowledgeService.ListSelectablePlatformKnowledge:input_type -> core.v1.ListSelectablePlatformKnowledgeRequest
+	61,  // 86: core.v1.KnowledgeService.ListKnowledgeSelections:input_type -> core.v1.ListKnowledgeSelectionsRequest
+	63,  // 87: core.v1.KnowledgeService.SetKnowledgeSelection:input_type -> core.v1.SetKnowledgeSelectionRequest
+	65,  // 88: core.v1.KnowledgeService.CopyPlatformKnowledge:input_type -> core.v1.CopyPlatformKnowledgeRequest
+	67,  // 89: core.v1.KnowledgeService.PublishProjectKnowledge:input_type -> core.v1.PublishProjectKnowledgeRequest
+	69,  // 90: core.v1.KnowledgeService.GetKnowledgeScope:input_type -> core.v1.GetKnowledgeScopeRequest
+	44,  // 91: core.v1.KnowledgeService.ListPlatformKnowledge:input_type -> core.v1.ListPlatformKnowledgeRequest
+	46,  // 92: core.v1.KnowledgeService.SavePlatformKnowledgeDraft:input_type -> core.v1.SavePlatformKnowledgeDraftRequest
+	48,  // 93: core.v1.KnowledgeService.PublishPlatformKnowledge:input_type -> core.v1.PublishPlatformKnowledgeRequest
+	50,  // 94: core.v1.KnowledgeService.WithdrawPlatformKnowledgeVersion:input_type -> core.v1.WithdrawPlatformKnowledgeVersionRequest
+	52,  // 95: core.v1.KnowledgeService.DeletePlatformKnowledgeVersion:input_type -> core.v1.DeletePlatformKnowledgeVersionRequest
+	54,  // 96: core.v1.KnowledgeService.GetPlatformKnowledgeVersion:input_type -> core.v1.GetPlatformKnowledgeVersionRequest
+	56,  // 97: core.v1.KnowledgeService.RebuildPlatformKnowledgeIndex:input_type -> core.v1.RebuildPlatformKnowledgeIndexRequest
+	73,  // 98: core.v1.KnowledgeService.ListQuarantineItems:input_type -> core.v1.ListQuarantineItemsRequest
+	75,  // 99: core.v1.KnowledgeService.GetQuarantineItem:input_type -> core.v1.GetQuarantineItemRequest
+	77,  // 100: core.v1.KnowledgeService.DisposeQuarantineItem:input_type -> core.v1.DisposeQuarantineItemRequest
+	80,  // 101: core.v1.KnowledgeService.GetIsolationStatus:input_type -> core.v1.GetIsolationStatusRequest
+	4,   // 102: core.v1.KnowledgeService.ListKnowledgeDocs:output_type -> core.v1.ListKnowledgeDocsResponse
+	6,   // 103: core.v1.KnowledgeService.GetKnowledgeDoc:output_type -> core.v1.GetKnowledgeDocResponse
+	8,   // 104: core.v1.KnowledgeService.UpsertKnowledgeDoc:output_type -> core.v1.UpsertKnowledgeDocResponse
+	10,  // 105: core.v1.KnowledgeService.DeleteKnowledgeDoc:output_type -> core.v1.DeleteKnowledgeDocResponse
+	26,  // 106: core.v1.KnowledgeService.SearchKnowledge:output_type -> core.v1.SearchKnowledgeResponse
+	28,  // 107: core.v1.KnowledgeService.HybridSearchKnowledge:output_type -> core.v1.HybridSearchResponse
+	30,  // 108: core.v1.KnowledgeService.RebuildVectorIndex:output_type -> core.v1.RebuildVectorIndexResponse
+	32,  // 109: core.v1.KnowledgeService.ReconcileVectorIndex:output_type -> core.v1.ReconcileVectorIndexResponse
+	34,  // 110: core.v1.KnowledgeService.GetVectorIndexStatus:output_type -> core.v1.GetVectorIndexStatusResponse
+	40,  // 111: core.v1.KnowledgeService.PlaceVectorModel:output_type -> core.v1.PlaceVectorModelResponse
+	36,  // 112: core.v1.KnowledgeService.DownloadVectorModel:output_type -> core.v1.DownloadVectorModelResponse
+	38,  // 113: core.v1.KnowledgeService.DeleteVectorModel:output_type -> core.v1.DeleteVectorModelResponse
+	13,  // 114: core.v1.KnowledgeService.ListPayloadCategories:output_type -> core.v1.ListPayloadCategoriesResponse
+	16,  // 115: core.v1.KnowledgeService.ListPayloadItems:output_type -> core.v1.ListPayloadItemsResponse
+	21,  // 116: core.v1.KnowledgeService.GetPayloadDetail:output_type -> core.v1.GetPayloadDetailResponse
+	24,  // 117: core.v1.KnowledgeService.ImportPayloadData:output_type -> core.v1.ImportPayloadDataResponse
+	59,  // 118: core.v1.KnowledgeService.ListSelectablePlatformKnowledge:output_type -> core.v1.ListSelectablePlatformKnowledgeResponse
+	62,  // 119: core.v1.KnowledgeService.ListKnowledgeSelections:output_type -> core.v1.ListKnowledgeSelectionsResponse
+	64,  // 120: core.v1.KnowledgeService.SetKnowledgeSelection:output_type -> core.v1.SetKnowledgeSelectionResponse
+	66,  // 121: core.v1.KnowledgeService.CopyPlatformKnowledge:output_type -> core.v1.CopyPlatformKnowledgeResponse
+	68,  // 122: core.v1.KnowledgeService.PublishProjectKnowledge:output_type -> core.v1.PublishProjectKnowledgeResponse
+	71,  // 123: core.v1.KnowledgeService.GetKnowledgeScope:output_type -> core.v1.GetKnowledgeScopeResponse
+	45,  // 124: core.v1.KnowledgeService.ListPlatformKnowledge:output_type -> core.v1.ListPlatformKnowledgeResponse
+	47,  // 125: core.v1.KnowledgeService.SavePlatformKnowledgeDraft:output_type -> core.v1.SavePlatformKnowledgeDraftResponse
+	49,  // 126: core.v1.KnowledgeService.PublishPlatformKnowledge:output_type -> core.v1.PublishPlatformKnowledgeResponse
+	51,  // 127: core.v1.KnowledgeService.WithdrawPlatformKnowledgeVersion:output_type -> core.v1.WithdrawPlatformKnowledgeVersionResponse
+	53,  // 128: core.v1.KnowledgeService.DeletePlatformKnowledgeVersion:output_type -> core.v1.DeletePlatformKnowledgeVersionResponse
+	55,  // 129: core.v1.KnowledgeService.GetPlatformKnowledgeVersion:output_type -> core.v1.GetPlatformKnowledgeVersionResponse
+	57,  // 130: core.v1.KnowledgeService.RebuildPlatformKnowledgeIndex:output_type -> core.v1.RebuildPlatformKnowledgeIndexResponse
+	74,  // 131: core.v1.KnowledgeService.ListQuarantineItems:output_type -> core.v1.ListQuarantineItemsResponse
+	76,  // 132: core.v1.KnowledgeService.GetQuarantineItem:output_type -> core.v1.GetQuarantineItemResponse
+	78,  // 133: core.v1.KnowledgeService.DisposeQuarantineItem:output_type -> core.v1.DisposeQuarantineItemResponse
+	81,  // 134: core.v1.KnowledgeService.GetIsolationStatus:output_type -> core.v1.GetIsolationStatusResponse
+	102, // [102:135] is the sub-list for method output_type
+	69,  // [69:102] is the sub-list for method input_type
+	69,  // [69:69] is the sub-list for extension type_name
+	69,  // [69:69] is the sub-list for extension extendee
+	0,   // [0:69] is the sub-list for field type_name
 }
 
 func init() { file_core_v1_knowledge_proto_init() }
@@ -3613,7 +6925,7 @@ func file_core_v1_knowledge_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_core_v1_knowledge_proto_rawDesc), len(file_core_v1_knowledge_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   41,
+			NumMessages:   82,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -178,8 +178,11 @@ type McpStatus struct {
 	LastDeniedUtc    string `protobuf:"bytes,18,opt,name=last_denied_utc,json=lastDeniedUtc,proto3" json:"last_denied_utc,omitempty"`          // 最近一次业务层拒绝（RFC3339 UTC；空 = 没被拒过）
 	LastDeniedTool   string `protobuf:"bytes,19,opt,name=last_denied_tool,json=lastDeniedTool,proto3" json:"last_denied_tool,omitempty"`       // 被拒的工具（模型侧调用名；解析不出时为空）
 	LastDeniedReason string `protobuf:"bytes,20,opt,name=last_denied_reason,json=lastDeniedReason,proto3" json:"last_denied_reason,omitempty"` // 核心给的原因原话（已是中文，界面不另造一套）
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// 当前是否存在绑定到已打开项目的内存绑定（核心重启/作用域失效即清零）。
+	ProjectBound   bool   `protobuf:"varint,21,opt,name=project_bound,json=projectBound,proto3" json:"project_bound,omitempty"`
+	BoundProjectId string `protobuf:"bytes,22,opt,name=bound_project_id,json=boundProjectId,proto3" json:"bound_project_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *McpStatus) Reset() {
@@ -352,6 +355,104 @@ func (x *McpStatus) GetLastDeniedReason() string {
 	return ""
 }
 
+func (x *McpStatus) GetProjectBound() bool {
+	if x != nil {
+		return x.ProjectBound
+	}
+	return false
+}
+
+func (x *McpStatus) GetBoundProjectId() string {
+	if x != nil {
+		return x.BoundProjectId
+	}
+	return ""
+}
+
+type McpProjectBinding struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BindingId     string                 `protobuf:"bytes,1,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	ProjectId     string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	ScopeId       string                 `protobuf:"bytes,3,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
+	WindowId      string                 `protobuf:"bytes,4,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	Service       string                 `protobuf:"bytes,5,opt,name=service,proto3" json:"service,omitempty"`
+	CreatedAt     string                 `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *McpProjectBinding) Reset() {
+	*x = McpProjectBinding{}
+	mi := &file_core_v1_mcp_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *McpProjectBinding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*McpProjectBinding) ProtoMessage() {}
+
+func (x *McpProjectBinding) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_mcp_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use McpProjectBinding.ProtoReflect.Descriptor instead.
+func (*McpProjectBinding) Descriptor() ([]byte, []int) {
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *McpProjectBinding) GetBindingId() string {
+	if x != nil {
+		return x.BindingId
+	}
+	return ""
+}
+
+func (x *McpProjectBinding) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *McpProjectBinding) GetScopeId() string {
+	if x != nil {
+		return x.ScopeId
+	}
+	return ""
+}
+
+func (x *McpProjectBinding) GetWindowId() string {
+	if x != nil {
+		return x.WindowId
+	}
+	return ""
+}
+
+func (x *McpProjectBinding) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *McpProjectBinding) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
 type GetMcpStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -360,7 +461,7 @@ type GetMcpStatusRequest struct {
 
 func (x *GetMcpStatusRequest) Reset() {
 	*x = GetMcpStatusRequest{}
-	mi := &file_core_v1_mcp_proto_msgTypes[2]
+	mi := &file_core_v1_mcp_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -372,7 +473,7 @@ func (x *GetMcpStatusRequest) String() string {
 func (*GetMcpStatusRequest) ProtoMessage() {}
 
 func (x *GetMcpStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[2]
+	mi := &file_core_v1_mcp_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -385,7 +486,7 @@ func (x *GetMcpStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMcpStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetMcpStatusRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{2}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{3}
 }
 
 type GetMcpStatusResponse struct {
@@ -398,7 +499,7 @@ type GetMcpStatusResponse struct {
 
 func (x *GetMcpStatusResponse) Reset() {
 	*x = GetMcpStatusResponse{}
-	mi := &file_core_v1_mcp_proto_msgTypes[3]
+	mi := &file_core_v1_mcp_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -410,7 +511,7 @@ func (x *GetMcpStatusResponse) String() string {
 func (*GetMcpStatusResponse) ProtoMessage() {}
 
 func (x *GetMcpStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[3]
+	mi := &file_core_v1_mcp_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -423,7 +524,7 @@ func (x *GetMcpStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMcpStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetMcpStatusResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{3}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetMcpStatusResponse) GetStatus() *Status {
@@ -449,7 +550,7 @@ type SetMcpEnabledRequest struct {
 
 func (x *SetMcpEnabledRequest) Reset() {
 	*x = SetMcpEnabledRequest{}
-	mi := &file_core_v1_mcp_proto_msgTypes[4]
+	mi := &file_core_v1_mcp_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -461,7 +562,7 @@ func (x *SetMcpEnabledRequest) String() string {
 func (*SetMcpEnabledRequest) ProtoMessage() {}
 
 func (x *SetMcpEnabledRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[4]
+	mi := &file_core_v1_mcp_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -474,7 +575,7 @@ func (x *SetMcpEnabledRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMcpEnabledRequest.ProtoReflect.Descriptor instead.
 func (*SetMcpEnabledRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{4}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SetMcpEnabledRequest) GetEnabled() bool {
@@ -494,7 +595,7 @@ type SetMcpEnabledResponse struct {
 
 func (x *SetMcpEnabledResponse) Reset() {
 	*x = SetMcpEnabledResponse{}
-	mi := &file_core_v1_mcp_proto_msgTypes[5]
+	mi := &file_core_v1_mcp_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -506,7 +607,7 @@ func (x *SetMcpEnabledResponse) String() string {
 func (*SetMcpEnabledResponse) ProtoMessage() {}
 
 func (x *SetMcpEnabledResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[5]
+	mi := &file_core_v1_mcp_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -519,7 +620,7 @@ func (x *SetMcpEnabledResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMcpEnabledResponse.ProtoReflect.Descriptor instead.
 func (*SetMcpEnabledResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{5}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SetMcpEnabledResponse) GetStatus() *Status {
@@ -545,7 +646,7 @@ type SetMcpPortRequest struct {
 
 func (x *SetMcpPortRequest) Reset() {
 	*x = SetMcpPortRequest{}
-	mi := &file_core_v1_mcp_proto_msgTypes[6]
+	mi := &file_core_v1_mcp_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -557,7 +658,7 @@ func (x *SetMcpPortRequest) String() string {
 func (*SetMcpPortRequest) ProtoMessage() {}
 
 func (x *SetMcpPortRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[6]
+	mi := &file_core_v1_mcp_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -570,7 +671,7 @@ func (x *SetMcpPortRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMcpPortRequest.ProtoReflect.Descriptor instead.
 func (*SetMcpPortRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{6}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SetMcpPortRequest) GetPort() int32 {
@@ -590,7 +691,7 @@ type SetMcpPortResponse struct {
 
 func (x *SetMcpPortResponse) Reset() {
 	*x = SetMcpPortResponse{}
-	mi := &file_core_v1_mcp_proto_msgTypes[7]
+	mi := &file_core_v1_mcp_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -602,7 +703,7 @@ func (x *SetMcpPortResponse) String() string {
 func (*SetMcpPortResponse) ProtoMessage() {}
 
 func (x *SetMcpPortResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[7]
+	mi := &file_core_v1_mcp_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -615,7 +716,7 @@ func (x *SetMcpPortResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMcpPortResponse.ProtoReflect.Descriptor instead.
 func (*SetMcpPortResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{7}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SetMcpPortResponse) GetStatus() *Status {
@@ -641,7 +742,7 @@ type SetMcpHighRiskAllowedRequest struct {
 
 func (x *SetMcpHighRiskAllowedRequest) Reset() {
 	*x = SetMcpHighRiskAllowedRequest{}
-	mi := &file_core_v1_mcp_proto_msgTypes[8]
+	mi := &file_core_v1_mcp_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -653,7 +754,7 @@ func (x *SetMcpHighRiskAllowedRequest) String() string {
 func (*SetMcpHighRiskAllowedRequest) ProtoMessage() {}
 
 func (x *SetMcpHighRiskAllowedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[8]
+	mi := &file_core_v1_mcp_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -666,7 +767,7 @@ func (x *SetMcpHighRiskAllowedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMcpHighRiskAllowedRequest.ProtoReflect.Descriptor instead.
 func (*SetMcpHighRiskAllowedRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{8}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SetMcpHighRiskAllowedRequest) GetAllowed() bool {
@@ -686,7 +787,7 @@ type SetMcpHighRiskAllowedResponse struct {
 
 func (x *SetMcpHighRiskAllowedResponse) Reset() {
 	*x = SetMcpHighRiskAllowedResponse{}
-	mi := &file_core_v1_mcp_proto_msgTypes[9]
+	mi := &file_core_v1_mcp_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -698,7 +799,7 @@ func (x *SetMcpHighRiskAllowedResponse) String() string {
 func (*SetMcpHighRiskAllowedResponse) ProtoMessage() {}
 
 func (x *SetMcpHighRiskAllowedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[9]
+	mi := &file_core_v1_mcp_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -711,7 +812,7 @@ func (x *SetMcpHighRiskAllowedResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMcpHighRiskAllowedResponse.ProtoReflect.Descriptor instead.
 func (*SetMcpHighRiskAllowedResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{9}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SetMcpHighRiskAllowedResponse) GetStatus() *Status {
@@ -736,7 +837,7 @@ type RegenerateMcpTokenRequest struct {
 
 func (x *RegenerateMcpTokenRequest) Reset() {
 	*x = RegenerateMcpTokenRequest{}
-	mi := &file_core_v1_mcp_proto_msgTypes[10]
+	mi := &file_core_v1_mcp_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -748,7 +849,7 @@ func (x *RegenerateMcpTokenRequest) String() string {
 func (*RegenerateMcpTokenRequest) ProtoMessage() {}
 
 func (x *RegenerateMcpTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[10]
+	mi := &file_core_v1_mcp_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -761,7 +862,7 @@ func (x *RegenerateMcpTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegenerateMcpTokenRequest.ProtoReflect.Descriptor instead.
 func (*RegenerateMcpTokenRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{10}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{11}
 }
 
 type RegenerateMcpTokenResponse struct {
@@ -774,7 +875,7 @@ type RegenerateMcpTokenResponse struct {
 
 func (x *RegenerateMcpTokenResponse) Reset() {
 	*x = RegenerateMcpTokenResponse{}
-	mi := &file_core_v1_mcp_proto_msgTypes[11]
+	mi := &file_core_v1_mcp_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -786,7 +887,7 @@ func (x *RegenerateMcpTokenResponse) String() string {
 func (*RegenerateMcpTokenResponse) ProtoMessage() {}
 
 func (x *RegenerateMcpTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[11]
+	mi := &file_core_v1_mcp_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -799,7 +900,7 @@ func (x *RegenerateMcpTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegenerateMcpTokenResponse.ProtoReflect.Descriptor instead.
 func (*RegenerateMcpTokenResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{11}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RegenerateMcpTokenResponse) GetStatus() *Status {
@@ -810,6 +911,190 @@ func (x *RegenerateMcpTokenResponse) GetStatus() *Status {
 }
 
 func (x *RegenerateMcpTokenResponse) GetMcp() *McpStatus {
+	if x != nil {
+		return x.Mcp
+	}
+	return nil
+}
+
+type BindMcpToCurrentProjectRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BindMcpToCurrentProjectRequest) Reset() {
+	*x = BindMcpToCurrentProjectRequest{}
+	mi := &file_core_v1_mcp_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BindMcpToCurrentProjectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BindMcpToCurrentProjectRequest) ProtoMessage() {}
+
+func (x *BindMcpToCurrentProjectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_mcp_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BindMcpToCurrentProjectRequest.ProtoReflect.Descriptor instead.
+func (*BindMcpToCurrentProjectRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{13}
+}
+
+type BindMcpToCurrentProjectResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Binding       *McpProjectBinding     `protobuf:"bytes,2,opt,name=binding,proto3" json:"binding,omitempty"`
+	Mcp           *McpStatus             `protobuf:"bytes,3,opt,name=mcp,proto3" json:"mcp,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BindMcpToCurrentProjectResponse) Reset() {
+	*x = BindMcpToCurrentProjectResponse{}
+	mi := &file_core_v1_mcp_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BindMcpToCurrentProjectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BindMcpToCurrentProjectResponse) ProtoMessage() {}
+
+func (x *BindMcpToCurrentProjectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_mcp_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BindMcpToCurrentProjectResponse.ProtoReflect.Descriptor instead.
+func (*BindMcpToCurrentProjectResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *BindMcpToCurrentProjectResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *BindMcpToCurrentProjectResponse) GetBinding() *McpProjectBinding {
+	if x != nil {
+		return x.Binding
+	}
+	return nil
+}
+
+func (x *BindMcpToCurrentProjectResponse) GetMcp() *McpStatus {
+	if x != nil {
+		return x.Mcp
+	}
+	return nil
+}
+
+type UnbindMcpFromCurrentProjectRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnbindMcpFromCurrentProjectRequest) Reset() {
+	*x = UnbindMcpFromCurrentProjectRequest{}
+	mi := &file_core_v1_mcp_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnbindMcpFromCurrentProjectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnbindMcpFromCurrentProjectRequest) ProtoMessage() {}
+
+func (x *UnbindMcpFromCurrentProjectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_mcp_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnbindMcpFromCurrentProjectRequest.ProtoReflect.Descriptor instead.
+func (*UnbindMcpFromCurrentProjectRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{15}
+}
+
+type UnbindMcpFromCurrentProjectResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Mcp           *McpStatus             `protobuf:"bytes,2,opt,name=mcp,proto3" json:"mcp,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnbindMcpFromCurrentProjectResponse) Reset() {
+	*x = UnbindMcpFromCurrentProjectResponse{}
+	mi := &file_core_v1_mcp_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnbindMcpFromCurrentProjectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnbindMcpFromCurrentProjectResponse) ProtoMessage() {}
+
+func (x *UnbindMcpFromCurrentProjectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_mcp_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnbindMcpFromCurrentProjectResponse.ProtoReflect.Descriptor instead.
+func (*UnbindMcpFromCurrentProjectResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *UnbindMcpFromCurrentProjectResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *UnbindMcpFromCurrentProjectResponse) GetMcp() *McpStatus {
 	if x != nil {
 		return x.Mcp
 	}
@@ -827,7 +1112,7 @@ type GetMcpDocRequest struct {
 
 func (x *GetMcpDocRequest) Reset() {
 	*x = GetMcpDocRequest{}
-	mi := &file_core_v1_mcp_proto_msgTypes[12]
+	mi := &file_core_v1_mcp_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -839,7 +1124,7 @@ func (x *GetMcpDocRequest) String() string {
 func (*GetMcpDocRequest) ProtoMessage() {}
 
 func (x *GetMcpDocRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[12]
+	mi := &file_core_v1_mcp_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -852,7 +1137,7 @@ func (x *GetMcpDocRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMcpDocRequest.ProtoReflect.Descriptor instead.
 func (*GetMcpDocRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{12}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{17}
 }
 
 type GetMcpDocResponse struct {
@@ -866,7 +1151,7 @@ type GetMcpDocResponse struct {
 
 func (x *GetMcpDocResponse) Reset() {
 	*x = GetMcpDocResponse{}
-	mi := &file_core_v1_mcp_proto_msgTypes[13]
+	mi := &file_core_v1_mcp_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -878,7 +1163,7 @@ func (x *GetMcpDocResponse) String() string {
 func (*GetMcpDocResponse) ProtoMessage() {}
 
 func (x *GetMcpDocResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_mcp_proto_msgTypes[13]
+	mi := &file_core_v1_mcp_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -891,7 +1176,7 @@ func (x *GetMcpDocResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMcpDocResponse.ProtoReflect.Descriptor instead.
 func (*GetMcpDocResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_mcp_proto_rawDescGZIP(), []int{13}
+	return file_core_v1_mcp_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetMcpDocResponse) GetStatus() *Status {
@@ -927,7 +1212,7 @@ const file_core_v1_mcp_proto_rawDesc = "" +
 	"\n" +
 	"risk_level\x18\x04 \x01(\tR\triskLevel\x12\x12\n" +
 	"\x04tier\x18\x05 \x01(\tR\x04tier\x12 \n" +
-	"\vdescription\x18\x06 \x01(\tR\vdescription\"\xb6\x05\n" +
+	"\vdescription\x18\x06 \x01(\tR\vdescription\"\x85\x06\n" +
 	"\tMcpStatus\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1c\n" +
 	"\tlistening\x18\x02 \x01(\bR\tlistening\x12\x14\n" +
@@ -949,7 +1234,19 @@ const file_core_v1_mcp_proto_rawDesc = "" +
 	"\freject_count\x18\x11 \x01(\x03R\vrejectCount\x12&\n" +
 	"\x0flast_denied_utc\x18\x12 \x01(\tR\rlastDeniedUtc\x12(\n" +
 	"\x10last_denied_tool\x18\x13 \x01(\tR\x0elastDeniedTool\x12,\n" +
-	"\x12last_denied_reason\x18\x14 \x01(\tR\x10lastDeniedReason\"\x15\n" +
+	"\x12last_denied_reason\x18\x14 \x01(\tR\x10lastDeniedReason\x12#\n" +
+	"\rproject_bound\x18\x15 \x01(\bR\fprojectBound\x12(\n" +
+	"\x10bound_project_id\x18\x16 \x01(\tR\x0eboundProjectId\"\xc2\x01\n" +
+	"\x11McpProjectBinding\x12\x1d\n" +
+	"\n" +
+	"binding_id\x18\x01 \x01(\tR\tbindingId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x19\n" +
+	"\bscope_id\x18\x03 \x01(\tR\ascopeId\x12\x1b\n" +
+	"\twindow_id\x18\x04 \x01(\tR\bwindowId\x12\x18\n" +
+	"\aservice\x18\x05 \x01(\tR\aservice\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x06 \x01(\tR\tcreatedAt\"\x15\n" +
 	"\x13GetMcpStatusRequest\"e\n" +
 	"\x14GetMcpStatusResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12$\n" +
@@ -972,12 +1269,21 @@ const file_core_v1_mcp_proto_rawDesc = "" +
 	"\x19RegenerateMcpTokenRequest\"k\n" +
 	"\x1aRegenerateMcpTokenResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12$\n" +
+	"\x03mcp\x18\x02 \x01(\v2\x12.core.v1.McpStatusR\x03mcp\" \n" +
+	"\x1eBindMcpToCurrentProjectRequest\"\xa6\x01\n" +
+	"\x1fBindMcpToCurrentProjectResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x124\n" +
+	"\abinding\x18\x02 \x01(\v2\x1a.core.v1.McpProjectBindingR\abinding\x12$\n" +
+	"\x03mcp\x18\x03 \x01(\v2\x12.core.v1.McpStatusR\x03mcp\"$\n" +
+	"\"UnbindMcpFromCurrentProjectRequest\"t\n" +
+	"#UnbindMcpFromCurrentProjectResponse\x12'\n" +
+	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12$\n" +
 	"\x03mcp\x18\x02 \x01(\v2\x12.core.v1.McpStatusR\x03mcp\"\x12\n" +
 	"\x10GetMcpDocRequest\"u\n" +
 	"\x11GetMcpDocResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12\x10\n" +
 	"\x03doc\x18\x02 \x01(\tR\x03doc\x12%\n" +
-	"\x0esuggested_name\x18\x03 \x01(\tR\rsuggestedName2\xfb\x03\n" +
+	"\x0esuggested_name\x18\x03 \x01(\tR\rsuggestedName2\xe3\x05\n" +
 	"\n" +
 	"McpService\x12K\n" +
 	"\fGetMcpStatus\x12\x1c.core.v1.GetMcpStatusRequest\x1a\x1d.core.v1.GetMcpStatusResponse\x12N\n" +
@@ -986,7 +1292,9 @@ const file_core_v1_mcp_proto_rawDesc = "" +
 	"SetMcpPort\x12\x1a.core.v1.SetMcpPortRequest\x1a\x1b.core.v1.SetMcpPortResponse\x12f\n" +
 	"\x15SetMcpHighRiskAllowed\x12%.core.v1.SetMcpHighRiskAllowedRequest\x1a&.core.v1.SetMcpHighRiskAllowedResponse\x12]\n" +
 	"\x12RegenerateMcpToken\x12\".core.v1.RegenerateMcpTokenRequest\x1a#.core.v1.RegenerateMcpTokenResponse\x12B\n" +
-	"\tGetMcpDoc\x12\x19.core.v1.GetMcpDocRequest\x1a\x1a.core.v1.GetMcpDocResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
+	"\tGetMcpDoc\x12\x19.core.v1.GetMcpDocRequest\x1a\x1a.core.v1.GetMcpDocResponse\x12l\n" +
+	"\x17BindMcpToCurrentProject\x12'.core.v1.BindMcpToCurrentProjectRequest\x1a(.core.v1.BindMcpToCurrentProjectResponse\x12x\n" +
+	"\x1bUnbindMcpFromCurrentProject\x12+.core.v1.UnbindMcpFromCurrentProjectRequest\x1a,.core.v1.UnbindMcpFromCurrentProjectResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
 
 var (
 	file_core_v1_mcp_proto_rawDescOnce sync.Once
@@ -1000,54 +1308,68 @@ func file_core_v1_mcp_proto_rawDescGZIP() []byte {
 	return file_core_v1_mcp_proto_rawDescData
 }
 
-var file_core_v1_mcp_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_core_v1_mcp_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_core_v1_mcp_proto_goTypes = []any{
-	(*McpTool)(nil),                       // 0: core.v1.McpTool
-	(*McpStatus)(nil),                     // 1: core.v1.McpStatus
-	(*GetMcpStatusRequest)(nil),           // 2: core.v1.GetMcpStatusRequest
-	(*GetMcpStatusResponse)(nil),          // 3: core.v1.GetMcpStatusResponse
-	(*SetMcpEnabledRequest)(nil),          // 4: core.v1.SetMcpEnabledRequest
-	(*SetMcpEnabledResponse)(nil),         // 5: core.v1.SetMcpEnabledResponse
-	(*SetMcpPortRequest)(nil),             // 6: core.v1.SetMcpPortRequest
-	(*SetMcpPortResponse)(nil),            // 7: core.v1.SetMcpPortResponse
-	(*SetMcpHighRiskAllowedRequest)(nil),  // 8: core.v1.SetMcpHighRiskAllowedRequest
-	(*SetMcpHighRiskAllowedResponse)(nil), // 9: core.v1.SetMcpHighRiskAllowedResponse
-	(*RegenerateMcpTokenRequest)(nil),     // 10: core.v1.RegenerateMcpTokenRequest
-	(*RegenerateMcpTokenResponse)(nil),    // 11: core.v1.RegenerateMcpTokenResponse
-	(*GetMcpDocRequest)(nil),              // 12: core.v1.GetMcpDocRequest
-	(*GetMcpDocResponse)(nil),             // 13: core.v1.GetMcpDocResponse
-	(*Status)(nil),                        // 14: core.v1.Status
+	(*McpTool)(nil),                             // 0: core.v1.McpTool
+	(*McpStatus)(nil),                           // 1: core.v1.McpStatus
+	(*McpProjectBinding)(nil),                   // 2: core.v1.McpProjectBinding
+	(*GetMcpStatusRequest)(nil),                 // 3: core.v1.GetMcpStatusRequest
+	(*GetMcpStatusResponse)(nil),                // 4: core.v1.GetMcpStatusResponse
+	(*SetMcpEnabledRequest)(nil),                // 5: core.v1.SetMcpEnabledRequest
+	(*SetMcpEnabledResponse)(nil),               // 6: core.v1.SetMcpEnabledResponse
+	(*SetMcpPortRequest)(nil),                   // 7: core.v1.SetMcpPortRequest
+	(*SetMcpPortResponse)(nil),                  // 8: core.v1.SetMcpPortResponse
+	(*SetMcpHighRiskAllowedRequest)(nil),        // 9: core.v1.SetMcpHighRiskAllowedRequest
+	(*SetMcpHighRiskAllowedResponse)(nil),       // 10: core.v1.SetMcpHighRiskAllowedResponse
+	(*RegenerateMcpTokenRequest)(nil),           // 11: core.v1.RegenerateMcpTokenRequest
+	(*RegenerateMcpTokenResponse)(nil),          // 12: core.v1.RegenerateMcpTokenResponse
+	(*BindMcpToCurrentProjectRequest)(nil),      // 13: core.v1.BindMcpToCurrentProjectRequest
+	(*BindMcpToCurrentProjectResponse)(nil),     // 14: core.v1.BindMcpToCurrentProjectResponse
+	(*UnbindMcpFromCurrentProjectRequest)(nil),  // 15: core.v1.UnbindMcpFromCurrentProjectRequest
+	(*UnbindMcpFromCurrentProjectResponse)(nil), // 16: core.v1.UnbindMcpFromCurrentProjectResponse
+	(*GetMcpDocRequest)(nil),                    // 17: core.v1.GetMcpDocRequest
+	(*GetMcpDocResponse)(nil),                   // 18: core.v1.GetMcpDocResponse
+	(*Status)(nil),                              // 19: core.v1.Status
 }
 var file_core_v1_mcp_proto_depIdxs = []int32{
 	0,  // 0: core.v1.McpStatus.tools:type_name -> core.v1.McpTool
-	14, // 1: core.v1.GetMcpStatusResponse.status:type_name -> core.v1.Status
+	19, // 1: core.v1.GetMcpStatusResponse.status:type_name -> core.v1.Status
 	1,  // 2: core.v1.GetMcpStatusResponse.mcp:type_name -> core.v1.McpStatus
-	14, // 3: core.v1.SetMcpEnabledResponse.status:type_name -> core.v1.Status
+	19, // 3: core.v1.SetMcpEnabledResponse.status:type_name -> core.v1.Status
 	1,  // 4: core.v1.SetMcpEnabledResponse.mcp:type_name -> core.v1.McpStatus
-	14, // 5: core.v1.SetMcpPortResponse.status:type_name -> core.v1.Status
+	19, // 5: core.v1.SetMcpPortResponse.status:type_name -> core.v1.Status
 	1,  // 6: core.v1.SetMcpPortResponse.mcp:type_name -> core.v1.McpStatus
-	14, // 7: core.v1.SetMcpHighRiskAllowedResponse.status:type_name -> core.v1.Status
+	19, // 7: core.v1.SetMcpHighRiskAllowedResponse.status:type_name -> core.v1.Status
 	1,  // 8: core.v1.SetMcpHighRiskAllowedResponse.mcp:type_name -> core.v1.McpStatus
-	14, // 9: core.v1.RegenerateMcpTokenResponse.status:type_name -> core.v1.Status
+	19, // 9: core.v1.RegenerateMcpTokenResponse.status:type_name -> core.v1.Status
 	1,  // 10: core.v1.RegenerateMcpTokenResponse.mcp:type_name -> core.v1.McpStatus
-	14, // 11: core.v1.GetMcpDocResponse.status:type_name -> core.v1.Status
-	2,  // 12: core.v1.McpService.GetMcpStatus:input_type -> core.v1.GetMcpStatusRequest
-	4,  // 13: core.v1.McpService.SetMcpEnabled:input_type -> core.v1.SetMcpEnabledRequest
-	6,  // 14: core.v1.McpService.SetMcpPort:input_type -> core.v1.SetMcpPortRequest
-	8,  // 15: core.v1.McpService.SetMcpHighRiskAllowed:input_type -> core.v1.SetMcpHighRiskAllowedRequest
-	10, // 16: core.v1.McpService.RegenerateMcpToken:input_type -> core.v1.RegenerateMcpTokenRequest
-	12, // 17: core.v1.McpService.GetMcpDoc:input_type -> core.v1.GetMcpDocRequest
-	3,  // 18: core.v1.McpService.GetMcpStatus:output_type -> core.v1.GetMcpStatusResponse
-	5,  // 19: core.v1.McpService.SetMcpEnabled:output_type -> core.v1.SetMcpEnabledResponse
-	7,  // 20: core.v1.McpService.SetMcpPort:output_type -> core.v1.SetMcpPortResponse
-	9,  // 21: core.v1.McpService.SetMcpHighRiskAllowed:output_type -> core.v1.SetMcpHighRiskAllowedResponse
-	11, // 22: core.v1.McpService.RegenerateMcpToken:output_type -> core.v1.RegenerateMcpTokenResponse
-	13, // 23: core.v1.McpService.GetMcpDoc:output_type -> core.v1.GetMcpDocResponse
-	18, // [18:24] is the sub-list for method output_type
-	12, // [12:18] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	19, // 11: core.v1.BindMcpToCurrentProjectResponse.status:type_name -> core.v1.Status
+	2,  // 12: core.v1.BindMcpToCurrentProjectResponse.binding:type_name -> core.v1.McpProjectBinding
+	1,  // 13: core.v1.BindMcpToCurrentProjectResponse.mcp:type_name -> core.v1.McpStatus
+	19, // 14: core.v1.UnbindMcpFromCurrentProjectResponse.status:type_name -> core.v1.Status
+	1,  // 15: core.v1.UnbindMcpFromCurrentProjectResponse.mcp:type_name -> core.v1.McpStatus
+	19, // 16: core.v1.GetMcpDocResponse.status:type_name -> core.v1.Status
+	3,  // 17: core.v1.McpService.GetMcpStatus:input_type -> core.v1.GetMcpStatusRequest
+	5,  // 18: core.v1.McpService.SetMcpEnabled:input_type -> core.v1.SetMcpEnabledRequest
+	7,  // 19: core.v1.McpService.SetMcpPort:input_type -> core.v1.SetMcpPortRequest
+	9,  // 20: core.v1.McpService.SetMcpHighRiskAllowed:input_type -> core.v1.SetMcpHighRiskAllowedRequest
+	11, // 21: core.v1.McpService.RegenerateMcpToken:input_type -> core.v1.RegenerateMcpTokenRequest
+	17, // 22: core.v1.McpService.GetMcpDoc:input_type -> core.v1.GetMcpDocRequest
+	13, // 23: core.v1.McpService.BindMcpToCurrentProject:input_type -> core.v1.BindMcpToCurrentProjectRequest
+	15, // 24: core.v1.McpService.UnbindMcpFromCurrentProject:input_type -> core.v1.UnbindMcpFromCurrentProjectRequest
+	4,  // 25: core.v1.McpService.GetMcpStatus:output_type -> core.v1.GetMcpStatusResponse
+	6,  // 26: core.v1.McpService.SetMcpEnabled:output_type -> core.v1.SetMcpEnabledResponse
+	8,  // 27: core.v1.McpService.SetMcpPort:output_type -> core.v1.SetMcpPortResponse
+	10, // 28: core.v1.McpService.SetMcpHighRiskAllowed:output_type -> core.v1.SetMcpHighRiskAllowedResponse
+	12, // 29: core.v1.McpService.RegenerateMcpToken:output_type -> core.v1.RegenerateMcpTokenResponse
+	18, // 30: core.v1.McpService.GetMcpDoc:output_type -> core.v1.GetMcpDocResponse
+	14, // 31: core.v1.McpService.BindMcpToCurrentProject:output_type -> core.v1.BindMcpToCurrentProjectResponse
+	16, // 32: core.v1.McpService.UnbindMcpFromCurrentProject:output_type -> core.v1.UnbindMcpFromCurrentProjectResponse
+	25, // [25:33] is the sub-list for method output_type
+	17, // [17:25] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_core_v1_mcp_proto_init() }
@@ -1062,7 +1384,7 @@ func file_core_v1_mcp_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_core_v1_mcp_proto_rawDesc), len(file_core_v1_mcp_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

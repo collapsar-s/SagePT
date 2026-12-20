@@ -4,7 +4,7 @@
 
 ## 这一页的能力边界（2026-09-28 接真，如实写明）
 
-- ✅ **建 · 改 · 运行 · 中止 · 触顶确认 · 看轨迹**，全部是真数据真写入
+- ✅ **建 · 改 · 运行 · 中止 · 触顶确认 · 高危预检确认 · 看轨迹**，全部是真数据真写入
   （核心 `AgentService`，写路径走审计三段式）。
 - ✅ 运行是**流式**的：它每调用一次工具、每吐一段话，运行弹窗里实时可见；
   轨迹随工具结果增量落库，中途关掉弹窗运行照常跑完。
@@ -74,6 +74,7 @@ class AgentsPage(BasePage):
         self.agent_list.agentSelected.connect(self._on_agent_selected)
         self.detail_view.saveRequested.connect(self._on_save)
         self.detail_view.runRequested.connect(self._on_run)
+        self.detail_view.resumeRunRequested.connect(self._on_resume_run)
         self.detail_view.traceRequested.connect(self._on_trace)
         self.detail_view.deleteRequested.connect(self._on_delete)
 
@@ -124,22 +125,47 @@ class AgentsPage(BasePage):
             return
         if not self._require_backend("运行 Agent"):
             return
-        try:
-            projects = services.project.selectable_names()
-        except CoreUnavailable:
-            projects = []
         dialog = dialogs.AgentRunDialog(
             self.window_ref,
             agent={"name": self.detail_view._title.text() or agent_id},
             run_callable=lambda *a, **k: services.agent.run(*a, **k),
             resume_callable=lambda run_id, **k: services.agent.resume(run_id, **k),
             abort_callable=lambda run_id: services.agent.abort(run_id),
-            projects=projects,
+            projects=[],
         )
         dialog.exec()
         if dialog.was_running():
             self.agent_list.reload()
             self.detail_view.load(agent_id)
+            self.detail_view.reload_runs()
+
+    def _on_resume_run(self, run_id: str) -> None:
+        """打开一条等待确认的运行：高危预检必须先点「确认并启动」。"""
+        if not run_id or not self._require_backend("继续运行 Agent"):
+            return
+        try:
+            run = services.agent.trace(run_id)
+        except CoreUnavailable as exc:
+            self.toast(f"读取待确认运行失败：{exc}")
+            return
+        if run is None:
+            self.toast("找不到这次运行的记录")
+            return
+        agent_id = str(run.get("agent_id") or self.detail_view.agent_id() or "")
+        dialog = dialogs.AgentRunDialog(
+            self.window_ref,
+            agent={"name": str(run.get("agent_name") or agent_id)},
+            run_callable=lambda *a, **k: services.agent.run(*a, **k),
+            resume_callable=lambda rid, **k: services.agent.resume(rid, **k),
+            abort_callable=lambda rid: services.agent.abort(rid),
+            projects=[],
+            existing_run=run,
+        )
+        dialog.exec()
+        if dialog.was_running():
+            self.agent_list.reload()
+            if agent_id:
+                self.detail_view.load(agent_id)
             self.detail_view.reload_runs()
 
     def _on_delete(self, agent_id: str, name: str) -> None:
@@ -193,6 +219,10 @@ class AgentsPage(BasePage):
             self.toast("找不到这次运行的记录")
             return
         dialogs.AgentTraceDialog(self.window_ref, run).exec()
+
+    def open_run_trace(self, run_id: str) -> None:
+        """跨页跳转：打开指定智能体运行的轨迹。"""
+        self._on_trace(run_id)
 
     # -----------------------------------------------------------------
     def on_enter(self) -> None:

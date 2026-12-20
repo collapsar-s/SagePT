@@ -20,14 +20,19 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ai.assistant.prompt import SYSTEM_PROMPT
 from ai.core.errors import AIError, TransportError
 from ai.guard import mark_untrusted
 from ai.llm.types import ChatReply, ChatRequest, Message, ToolCall
-from ai.retrieval import build_reference_block, search_knowledge
+from ai.protocols.server import RequestCancelled
+from ai.retrieval import (
+    KNOWLEDGE_CLOSE,
+    KNOWLEDGE_OPEN,
+    build_reference_block,
+)
 
 #: 与核心侧 `aibridge.CodeToolBudget` 同值 —— 刹车是终态，不是重试的理由。
 CODE_TOOL_BUDGET = -32000
@@ -39,6 +44,11 @@ CODE_TOOL_BUDGET = -32000
 #: tests.unit.test_ai_tool_invoke_timeout 钉住）。
 TOOL_INVOKE_TIMEOUT_SECONDS = 660.0
 
+#: capability.invoke 的等待上限：核心侧单个能力外层上限 11 分钟（工作流草稿
+#: 最坏两轮模型调用）。智能体 run_start 只拉起核心后台运行并立即返回，不再
+#: 同步等待整跑。Python 仍留稍长余量，避免核心还在收尾时先报假超时。
+CAPABILITY_INVOKE_TIMEOUT_SECONDS = 720.0
+
 #: tool.invoke 的参数不是合法 JSON 时，回喂给模型的软错误标记
 #: （软错误自纠：参数解析失败回喂模型，不让整个对话崩掉 —— merge 方案 §3.4.1）。
 _INVALID_ARGS = "参数不是合法 JSON，模型给出的 arguments 无法解析"
@@ -46,6 +56,14 @@ _INVALID_ARGS = "参数不是合法 JSON，模型给出的 arguments 无法解�
 #: 可重试失败（429 / 限流类）的重试退避基数：0.5s 起、按尝试次数翻倍、封顶 4s。
 #: 立刻重打只会再撞墙（10-27 bug 审查 #8·中）；模块级变量让单测可以把退避调成 0。
 _RETRY_BACKOFF_BASE = 0.5
+
+#: 单条工具结果进入模型上下文的字符上限。工具详情仍以任务中心为准，
+#: 这里只回填足够让模型判断下一步的摘要，避免一条大输出把整轮上下文挤爆。
+TOOL_RESULT_MAX_CHARS = 8000
+
+#: 一轮对话里所有工具结果的总字符预算。单条封顶仍可能被多次工具调用叠加
+#: （最多 10 轮 × 8K），总预算负责给这一轮一个真正的上界。
+TOOL_RESULTS_TOTAL_MAX_CHARS = 24000
 
 
 @dataclass(frozen=True)
@@ -76,6 +94,35 @@ class ChatLimits:
     finish_on_step_failure: bool = False
 
 
+class ExecutionAuthorizationInvalid(AIError):
+    code = "AI_EXECUTION_AUTH_INVALID"
+
+
+def _check_execution(
+    peer: Any, execution_auth: str, stage: str, *, timeout: float = 10.0
+) -> None:
+    token = str(execution_auth or "").strip()
+    cancelled = getattr(peer, "cancelled", None)
+    if callable(cancelled) and cancelled():
+        raise RequestCancelled("父请求已取消")
+    try:
+        result = peer.call(
+            "execution.check",
+            {"execution_auth": token, "stage": stage},
+            timeout=timeout,
+        )
+    except RequestCancelled:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise ExecutionAuthorizationInvalid(
+            f"执行授权已拒绝：{exc}", what_i_was_doing="校验本轮执行授权"
+        ) from exc
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise ExecutionAuthorizationInvalid(
+            "执行授权未通过核心校验", what_i_was_doing="校验本轮执行授权"
+        )
+
+
 @dataclass(frozen=True)
 class ToolCallRecord:
     """一次工具调用的全程记录（原样落账本，事后可解释）。"""
@@ -87,6 +134,47 @@ class ToolCallRecord:
     status: str = ""
     summary: str = ""
     error: str = ""
+    # 能力返回的结构化数据。技能工具仍以 summary 为主；能力调用需要把
+    # data 一并回填给模型做后续分析（超预算时统一降级为截断文本）。
+    data: Any = None
+    # 能力稳定编号（技能工具为空）。用于结果回填时的信任级别分流：
+    # 知识库 → [KNOWLEDGE]；其他能力/技能 → 不可信外部内容。
+    capability_id: str = ""
+
+
+def _cap_tool_text(text: str, limit: int) -> str:
+    """把工具摘要 / 错误压到指定字符数内，并留下可核对的截断标记。
+
+    只处理回填给模型与账本的展示文本；完整任务结果仍由任务中心保存。
+    """
+    if not isinstance(text, str) or len(text) <= limit:
+        return text
+    omitted = len(text) - limit
+    return text[:limit] + f"\n…（已截断 {omitted} 字；完整结果见任务中心）"
+
+
+def _normalize_tool_record(record: ToolCallRecord, max_chars: int) -> ToolCallRecord:
+    """统一工具结果的唯一落点：模型、事件、账本用同一份截断结果。
+
+    先给 summary，剩余额度再给 error / data；这样单条记录整体不会超过 max_chars
+    （截断标记与 JSON 包装的少量开销除外），也不会出现“模型看到短摘要、
+    界面/账本却还存着完整大文本”的三视图分叉。
+    """
+    summary = _cap_tool_text(record.summary, max_chars)
+    remaining = max(0, max_chars - len(summary))
+    error = _cap_tool_text(record.error, remaining)
+    remaining_data = max(0, remaining - len(error))
+    data = record.data
+    if data is not None:
+        try:
+            data_text = json.dumps(data, ensure_ascii=False)
+        except (TypeError, ValueError):
+            data_text = str(data)
+        if len(data_text) > remaining_data:
+            data = _cap_tool_text(data_text, remaining_data)
+    if summary == record.summary and error == record.error and data == record.data:
+        return record
+    return replace(record, summary=summary, error=error, data=data)
 
 
 @dataclass(frozen=True)
@@ -146,6 +234,14 @@ class Assistant:
         self._model = model
         self._system_prompt = system_prompt
         self._tools = tools
+        # 能力工具名 → 稳定 capability_id。只认构造时由核心下发的映射；
+        # 模型自己改不了 tc.name 的映射关系。
+        self._capability_by_tool = {
+            str(getattr(t, "name", "")).strip(): str(
+                getattr(t, "capability_id", "") or "").strip()
+            for t in tools
+            if str(getattr(t, "capability_id", "") or "").strip()
+        }
         # 通道的「思考」开关（第十一批）：显式参数优先，缺省读 provider 上的
         # 通道配置（endpoint.thinking）—— 两种构造路径都不用各传一遍
         self._thinking = (
@@ -192,14 +288,15 @@ class Assistant:
         self,
         *,
         content: str,
-        session_id: str,
         history: tuple[Message, ...] | list[Message],
         peer: Any,
         limits: ChatLimits | None = None,
+        execution_auth: str = "",
+        session_id: str = "",
         project_id: str = "",
+        user_message_id: str = "",
         on_event: Callable[[str, dict[str, Any]], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
-        use_knowledge: bool = False,
     ) -> ChatOutcome:
         """跑一轮对话。
 
@@ -211,20 +308,16 @@ class Assistant:
         查一次，True 就以 finish_reason="aborted" 如实收尾 —— 已发生的工具调用
         与已生成的文字全部保留，绝不丢弃。传 None 时行为与原来完全一致。
 
-        `use_knowledge`（2026-10-02，知识库二批前置）打开"回答带出处"：开跑前
-        用问题查一次本机知识库，命中就把资料连同出处挂在问题前面。**默认 False**
-        ——只有对话路径（`llm.chat`）打开它；智能体路径不查（目标去查知识库
-        多半是噪声，且"给智能体绑知识库"已由所有者裁定延后）。
+        `user_message_id` 是 Core 已落账的本轮用户消息编号，只用于能力调用审计
+        的原始消息关联；它不是权限凭证，模型参数无法覆盖。
         """
         caps = limits or ChatLimits()
         emit = on_event or (lambda kind, payload: None)
+        auth_token = str(execution_auth or "").strip()
         messages: list[Message] = [Message(role="system",
                                            content=self._system_with_identity())]
         messages.extend(history)
-        messages.append(Message(
-            role="user",
-            content=self._with_references(content, peer, use_knowledge),
-        ))
+        messages.append(Message(role="user", content=content))
 
         records: list[ToolCallRecord] = []
         untrusted = False
@@ -245,6 +338,10 @@ class Assistant:
         # 工具调用计数（二批 P0-2）：运行累计（成功+失败都算 —— 防止用报错刷
         # 免费调用），续跑段从已用量接着数。
         tool_used = caps.tool_calls_used
+        # 本轮工具结果的总字符预算：单条封顶之外的第二道护栏。
+        # 工具越多，单条能拿到的额度越小；到零后仍保留一条截断标记，
+        # 保证 tool_call 与 tool result 始终成对，不会把对话协议弄断。
+        tool_chars_used = 0
 
         for iteration in range(iter_used + 1, iter_cap + 1):
             # 中止检查（每轮开头）：点了「中止」就停，不再发起新一轮模型调用
@@ -259,7 +356,11 @@ class Assistant:
             # 通知方法，会原样忽略 —— 不影响对话链路）
             emit("iteration", {"n": iteration, "max": iter_cap})
             try:
-                reply = self._chat_with_retry(messages, caps, emit, step=iteration)
+                reply = self._chat_with_retry(
+                    messages, caps, emit, step=iteration,
+                    peer=peer, execution_auth=auth_token,
+                    should_stop=should_stop,
+                )
             except AIError as exc:
                 if not caps.finish_on_step_failure:
                     raise  # 对话路径原行为：错误原样回到使用者面前
@@ -335,14 +436,25 @@ class Assistant:
                         thinking="\n\n".join(thinking_parts),
                         tool_calls=tuple(records),
                     )
-                record = self._invoke_tool(tc, peer, project_id, session_id, untrusted,
+                record = self._invoke_tool(tc, peer, auth_token, untrusted,
                                            step_timeout=caps.step_timeout_seconds)
+                remaining = max(0, TOOL_RESULTS_TOTAL_MAX_CHARS - tool_chars_used)
+                record = _normalize_tool_record(
+                    record, min(TOOL_RESULT_MAX_CHARS, remaining))
+                data_chars = 0
+                if record.data is not None:
+                    try:
+                        data_chars = len(json.dumps(record.data, ensure_ascii=False))
+                    except (TypeError, ValueError):
+                        data_chars = len(str(record.data))
+                tool_chars_used += len(record.summary) + len(record.error) + data_chars
                 tool_used += 1
                 records.append(record)
                 emit("tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
                 emit("tool_result", {
                     "id": record.id, "name": record.name, "task_id": record.task_id,
                     "status": record.status, "summary": record.summary, "error": record.error,
+                    "capability_id": record.capability_id, "data": record.data,
                 })
                 if record.status == "tool_budget_exceeded":
                     # 核心的刹车（会话累计触顶）：终态，停止循环如实收尾
@@ -352,13 +464,55 @@ class Assistant:
                         thinking="\n\n".join(thinking_parts),
                         tool_calls=tuple(records),
                     )
-                # 结果回填：外部数据 → 过 L1+L2（结果与错误都不可信地包装）
-                payload = {k: v for k, v in record.__dict__.items() if v}
-                messages.append(Message(
-                    role="tool", content=mark_untrusted(json.dumps(payload, ensure_ascii=False)),
-                    tool_call_id=tc.id,
-                ))
-                untrusted = True
+                # 父对话在能力调用期间被取消时，RequestPeer 已把 cancel 帧发给
+                # Core；这里不再把记录喂给模型，也不继续下一轮。
+                if should_stop is not None and should_stop():
+                    return ChatOutcome(
+                        text=text, finish_reason="aborted",
+                        iterations=iteration, untrusted=untrusted, model=model, **usage,
+                        thinking="\n\n".join(thinking_parts),
+                        tool_calls=tuple(records),
+                    )
+                if record.capability_id.startswith("knowledge."):
+                    # 本机知识库是使用者自己的资料，沿用 [KNOWLEDGE] 信任语义；
+                    # 不计入外部不可信内容（否则一场普通问答就会被 L3 降级）。
+                    if record.error:
+                        content = f"知识库检索失败：{record.error}"
+                    elif record.capability_id in {
+                            "knowledge.search", "knowledge.hybrid_search"}:
+                        hits = (record.data.get("hits")
+                                if isinstance(record.data, dict) else ())
+                        content = (build_reference_block(hits or ())
+                                   or "本机知识库没有检索到相关资料。")
+                    elif record.capability_id == "knowledge.doc.get" and isinstance(
+                            record.data, dict):
+                        title = str(record.data.get("title") or "未命名文档")
+                        hits = []
+                        for chunk in record.data.get("chunks") or []:
+                            if not isinstance(chunk, dict):
+                                continue
+                            hits.append({
+                                "doc_title": title,
+                                "chunk_index": chunk.get("chunk_index"),
+                                "text": chunk.get("text"),
+                            })
+                        content = (build_reference_block(hits)
+                                   or "这份知识文档没有可读切片。")
+                    else:
+                        payload = json.dumps(
+                            record.data, ensure_ascii=False, default=str)
+                        content = f"{KNOWLEDGE_OPEN}\n{payload}\n{KNOWLEDGE_CLOSE}"
+                    messages.append(Message(
+                        role="tool", content=content, tool_call_id=tc.id))
+                else:
+                    # 其他结果回填：外部数据 → 过 L1+L2（结果与错误都不可信地包装）
+                    payload = {k: v for k, v in record.__dict__.items() if v}
+                    messages.append(Message(
+                        role="tool",
+                        content=mark_untrusted(json.dumps(payload, ensure_ascii=False)),
+                        tool_call_id=tc.id,
+                    ))
+                    untrusted = True
 
         return ChatOutcome(
             text=text, finish_reason="iteration_limit", iterations=iter_cap,
@@ -367,28 +521,11 @@ class Assistant:
         )
 
     # ------------------------------------------------------------------
-    def _with_references(self, content: str, peer: Any, enabled: bool) -> str:
-        """把本机知识库的相关资料挂在问题前面；**没命中就原样返回问题**。
-
-        为什么挂在用户消息前面而不是塞进 system：system 是行为边界（相当于
-        "法律"），每轮都变会让它失去"稳定边界"的意义；参考资料是**本轮的事实**，
-        属于用户消息的一部分。
-
-        检索失败与"命中 0 条"在这里走同一条路（都不注入）—— 对使用者来说
-        "没查到资料"是同一个结果，如实照常回答即可，不必把内部原因摊在他面前
-        （原因在 stderr 与核心日志里，排障的人找得到）。
-        """
-        if not enabled:
-            return content
-        block = build_reference_block(search_knowledge(peer, content))
-        if not block:
-            return content
-        return f"{block}\n\n{content}"
-
-    # ------------------------------------------------------------------
     def _chat_with_retry(self, messages: list[Message], caps: ChatLimits,
                          emit: Callable[[str, dict[str, Any]], None],
-                         step: int = 0) -> ChatReply:
+                         step: int = 0, peer: Any = None,
+                         execution_auth: str = "",
+                         should_stop: Callable[[], bool] | None = None) -> ChatReply:
         """流式调模型：增量即推（打字机效果）；按上限重试"可重试"的错误。
 
         ⚠️ 已经吐过增量的尝试**不重试**：重试意味着从头再来，
@@ -405,6 +542,10 @@ class Assistant:
         """
         last: AIError | None = None
         for attempt in range(caps.max_retries + 1):
+            if peer is not None:
+                _check_execution(
+                    peer, execution_auth, f"model_step:{step}:attempt:{attempt + 1}"
+                )
             deltas: list[str] = []
             thinking: list[str] = []
             blocks: list[dict[str, Any]] = []
@@ -416,10 +557,14 @@ class Assistant:
                 # 检查。step_timeout_seconds=0（对话路径）= 不限，行为不变。
                 deadline = (time.monotonic() + caps.step_timeout_seconds
                             ) if caps.step_timeout_seconds else None
+                stopped = False
                 for chunk in self._provider.chat_stream(ChatRequest(
                     messages=tuple(messages), model=self._model, tools=self._tools,
                     thinking=self._thinking,
                 )):
+                    if should_stop is not None and should_stop():
+                        stopped = True
+                        break
                     if deadline is not None and time.monotonic() > deadline:
                         raise TransportError(
                             f"单步超过 {caps.step_timeout_seconds} 秒没有完成",
@@ -445,6 +590,12 @@ class Assistant:
                             slot["name"] = tc_delta.name
                         if tc_delta.arguments_delta:
                             slot["arguments"] += tc_delta.arguments_delta
+                if stopped:
+                    return ChatReply(
+                        text="".join(deltas), thinking="".join(thinking),
+                        thinking_blocks=tuple(blocks), finish_reason="aborted",
+                        tool_calls=(), usage=usage,
+                    )
                 tool_calls = tuple(
                     ToolCall(id=s["id"], name=s["name"], arguments=s["arguments"])
                     for _, s in sorted(slots.items())
@@ -465,27 +616,38 @@ class Assistant:
                 continue
         raise last  # pragma: no cover — 循环内要么 return 要么 raise
 
-    def _invoke_tool(self, tc: ToolCall, peer: Any, project_id: str,
-                     session_id: str, untrusted: bool,
+    def _invoke_tool(self, tc: ToolCall, peer: Any, execution_auth: str,
+                     untrusted: bool,
                      step_timeout: int = 0) -> ToolCallRecord:
-        """把模型的一次工具调用翻译成 tool.invoke。
+        """把模型的一次工具调用翻译成能力调用或技能调用。
 
-        ⚠️ project_id 来自**会话**（核心传进来的），不来自模型 ——
-        "在哪个项目里干活"不是模型能选的。模型只给 target / ports。
+        - 核心下发的工具规格带 `capability_id` → 走 capability.invoke；
+        - 其余（智能体运行的技能）→ 走 tool.invoke。
+
+        ⚠️ 这个分支只看**核心构造时下发的映射**，模型无法通过 arguments 改变
+        自己走哪条路，也无法指定 project_id。项目与调用方由核心按会话判定。
 
         ⚠️ `untrusted` 如实上报"本轮上下文是否已含外部内容"（L3 权限降级的
         轮内判据，设计 §5.10.2）：工具结果回填后、回复落账前，核心查库查不到
         这个状态 —— 这段空窗正是注入攻击的窗口。判据在核心，这里只报事实。
         """
+        capability_id = self._capability_by_tool.get(tc.name, "")
         try:
             args = json.loads(tc.arguments) if tc.arguments.strip() else {}
         except json.JSONDecodeError:
-            # 软错误自纠：不合法的参数原样回喂，模型下一轮自己修
+            # 软错误自纠：不合法的参数原样回喂，模型下一轮自己修。
+            # capability_id 必须照带 —— 否则知识库的失败结果会被当成外部内容。
             return ToolCallRecord(id=tc.id, name=tc.name, arguments=tc.arguments,
-                                  error=_INVALID_ARGS)
+                                  status="failed", error=_INVALID_ARGS,
+                                  capability_id=capability_id)
         if not isinstance(args, dict):
             return ToolCallRecord(id=tc.id, name=tc.name, arguments=tc.arguments,
-                                  error=_INVALID_ARGS)
+                                  status="failed", error=_INVALID_ARGS,
+                                  capability_id=capability_id)
+        _check_execution(peer, execution_auth, f"tool:{tc.name}")
+        if capability_id:
+            return self._invoke_capability(
+                tc, capability_id, args, peer, execution_auth)
         # 其余参数原样递给核心（★ 2026-10-26 tool.invoke 全参数化）：
         # target / ports 走下面的专字段，剩下的（如 httpreq 的 method/headers/body）
         # 打包进 `args`。**只搬运不判形状** —— 每个工具接受什么键由核心登记表的
@@ -499,12 +661,12 @@ class Assistant:
         wait = float(step_timeout) if step_timeout else TOOL_INVOKE_TIMEOUT_SECONDS
         try:
             result = peer.call("tool.invoke", {
-                "project_id": project_id,
+                "execution_auth": execution_auth,
                 "tool": tc.name,
                 "target": args.get("target", ""),
                 "ports": args.get("ports") or [],
                 "args": extra,
-                "session_id": session_id,
+                "tool_call_id": tc.id,
                 "untrusted_context": untrusted,
             }, timeout=wait)
         except Exception as exc:  # noqa: BLE001 —— 核心的拒绝原样成为工具结果
@@ -533,4 +695,73 @@ class Assistant:
             status=str(result.get("status", "")),
             summary=str(result.get("summary", "")),
             error=str(result.get("error", "")) if result.get("error") else "",
+        )
+
+    def _invoke_capability(self, tc: ToolCall, capability_id: str,
+                           args: dict[str, Any], peer: Any,
+                           execution_auth: str) -> ToolCallRecord:
+        """调用核心的统一能力入口。
+
+        这里只送 `capability_id + session_id + arguments`，以及 Core 交给本轮
+        原样带回的 `user_message_id`：项目来自会话，调用方由核心识别，智能体
+        是否存在/可用也由核心判定。Python 侧不补 project_id，也不根据
+        capability_id 自己判权限。
+        """
+        try:
+            params = {
+                "execution_auth": execution_auth,
+                "capability_id": capability_id,
+                "arguments": args,
+            }
+            call_cancellable = getattr(peer, "call_cancellable", None)
+            if callable(call_cancellable):
+                result = call_cancellable(
+                    "capability.invoke", params,
+                    timeout=CAPABILITY_INVOKE_TIMEOUT_SECONDS)
+            else:
+                # 单测桩没有父请求生命周期；保留原调用形状。
+                result = peer.call(
+                    "capability.invoke", params,
+                    timeout=CAPABILITY_INVOKE_TIMEOUT_SECONDS)
+        except RequestCancelled as exc:
+            return ToolCallRecord(
+                id=tc.id, name=tc.name, arguments=tc.arguments,
+                status="cancelled", error=str(exc), capability_id=capability_id)
+        except Exception as exc:  # noqa: BLE001 —— 核心的拒绝原样成为工具结果
+            code = getattr(exc, "code", None)
+            message = getattr(exc, "message", str(exc))
+            if code == CODE_TOOL_BUDGET:
+                return ToolCallRecord(
+                    id=tc.id, name=tc.name, arguments=tc.arguments,
+                    status="tool_budget_exceeded", error=message,
+                    capability_id=capability_id)
+            if isinstance(exc, TimeoutError):
+                message = (
+                    f"能力「{capability_id}」等待超过 "
+                    f"{int(CAPABILITY_INVOKE_TIMEOUT_SECONDS)} 秒仍未返回；"
+                    "如果它是智能体运行，结果可能已写入运行记录 —— "
+                    "不要重复发起同一任务，先让使用者查看运行中心"
+                )
+            return ToolCallRecord(id=tc.id, name=tc.name, arguments=tc.arguments,
+                                  status="failed", error=message,
+                                  capability_id=capability_id)
+        if not isinstance(result, dict):
+            return ToolCallRecord(id=tc.id, name=tc.name, arguments=tc.arguments,
+                                  status="failed", error="能力结果不是约定形状",
+                                  capability_id=capability_id)
+
+        status = str(result.get("status", "")).strip()
+        summary = str(result.get("summary", "") or "").strip()
+        error = str(result.get("error", "")) if result.get("error") else ""
+        # 核心的正常返回应带 status；万一缺了，按有无错误给出诚实结论，
+        # 不能把一次明确失败当成成功回填给模型。
+        if not status:
+            status = "failed" if error else "succeeded"
+        data = result.get("data")
+        if not summary and not error:
+            summary = "能力调用完成"
+        return ToolCallRecord(
+            id=tc.id, name=tc.name, arguments=tc.arguments,
+            status=status, summary=summary, error=error, data=data,
+            capability_id=capability_id,
         )

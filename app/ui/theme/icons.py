@@ -150,6 +150,7 @@ ICONS: dict[str, str] = {
     "minus": '<path d="M5 12h14"/>',
     "close": '<path d="M6.2 6.2 17.8 17.8M17.8 6.2 6.2 17.8"/>',
     "check": '<path d="M4.8 12.6 9.6 17.4 19.2 6.6"/>',
+    "circle": '<circle cx="12" cy="12" r="8.4"/>',
     "check-circle": '<circle cx="12" cy="12" r="9"/><path d="M8.2 12.4 11 15.2l4.9-5.6"/>',
     "x-circle": '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
     "alert-circle": '<circle cx="12" cy="12" r="9"/><path d="M12 7.6v5.2M12 16.4h.01"/>',

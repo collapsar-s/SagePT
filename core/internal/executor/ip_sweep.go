@@ -80,6 +80,11 @@ func (e *Executor) runIpSweep(ctx context.Context, t storage.TaskRow, spec tools
 	}()
 
 	p := pinger(systemPinger{})
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行", nil, nil,
+			[]string{"授权状态已失效，存活探测未发起"})
+		return
+	}
 	if _, err := exec.LookPath("ping"); err != nil {
 		e.finalize(t, false, "系统没有 ping 命令",
 			nil, nil, []string{"系统 PATH 里找不到 ping 命令，存活探测无法执行，任务按失败收尾"})

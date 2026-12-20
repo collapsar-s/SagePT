@@ -84,6 +84,21 @@ class WorkflowServiceStub:
                 request_serializer=core_dot_v1_dot_workflow__pb2.CancelWorkflowRunRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_workflow__pb2.CancelWorkflowRunResponse.FromString,
                 _registered_method=True)
+        self.StopWorkflowRun = channel.unary_unary(
+                '/core.v1.WorkflowService/StopWorkflowRun',
+                request_serializer=core_dot_v1_dot_workflow__pb2.StopWorkflowRunRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_workflow__pb2.StopWorkflowRunResponse.FromString,
+                _registered_method=True)
+        self.PreviewWorkflowResume = channel.unary_unary(
+                '/core.v1.WorkflowService/PreviewWorkflowResume',
+                request_serializer=core_dot_v1_dot_workflow__pb2.PreviewWorkflowResumeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_workflow__pb2.PreviewWorkflowResumeResponse.FromString,
+                _registered_method=True)
+        self.ResumeWorkflowRun = channel.unary_unary(
+                '/core.v1.WorkflowService/ResumeWorkflowRun',
+                request_serializer=core_dot_v1_dot_workflow__pb2.ResumeWorkflowRunRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_workflow__pb2.ResumeWorkflowRunResponse.FromString,
+                _registered_method=True)
         self.DryRunWorkflow = channel.unary_unary(
                 '/core.v1.WorkflowService/DryRunWorkflow',
                 request_serializer=core_dot_v1_dot_workflow__pb2.DryRunWorkflowRequest.SerializeToString,
@@ -178,9 +193,28 @@ class WorkflowServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def CancelWorkflowRun(self, request, context):
-        """CancelWorkflowRun 取消一次运行（已交给执行器的任务仍会自己跑完，
-        可在任务中心单独取消 —— 这句话也出现在前端的提示里）。
+        """CancelWorkflowRun 是兼容入口，等价于 StopWorkflowRun(cancel_tasks=true)。
         """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def StopWorkflowRun(self, request, context):
+        """StopWorkflowRun 明确区分停止后续调度与停止并取消本轮任务。
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PreviewWorkflowResume(self, request, context):
+        """PreviewWorkflowResume / ResumeWorkflowRun 从失败步骤创建一次关联的新运行。
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ResumeWorkflowRun(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -280,6 +314,21 @@ def add_WorkflowServiceServicer_to_server(servicer, server):
                     servicer.CancelWorkflowRun,
                     request_deserializer=core_dot_v1_dot_workflow__pb2.CancelWorkflowRunRequest.FromString,
                     response_serializer=core_dot_v1_dot_workflow__pb2.CancelWorkflowRunResponse.SerializeToString,
+            ),
+            'StopWorkflowRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.StopWorkflowRun,
+                    request_deserializer=core_dot_v1_dot_workflow__pb2.StopWorkflowRunRequest.FromString,
+                    response_serializer=core_dot_v1_dot_workflow__pb2.StopWorkflowRunResponse.SerializeToString,
+            ),
+            'PreviewWorkflowResume': grpc.unary_unary_rpc_method_handler(
+                    servicer.PreviewWorkflowResume,
+                    request_deserializer=core_dot_v1_dot_workflow__pb2.PreviewWorkflowResumeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_workflow__pb2.PreviewWorkflowResumeResponse.SerializeToString,
+            ),
+            'ResumeWorkflowRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.ResumeWorkflowRun,
+                    request_deserializer=core_dot_v1_dot_workflow__pb2.ResumeWorkflowRunRequest.FromString,
+                    response_serializer=core_dot_v1_dot_workflow__pb2.ResumeWorkflowRunResponse.SerializeToString,
             ),
             'DryRunWorkflow': grpc.unary_unary_rpc_method_handler(
                     servicer.DryRunWorkflow,
@@ -577,6 +626,87 @@ class WorkflowService:
             '/core.v1.WorkflowService/CancelWorkflowRun',
             core_dot_v1_dot_workflow__pb2.CancelWorkflowRunRequest.SerializeToString,
             core_dot_v1_dot_workflow__pb2.CancelWorkflowRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StopWorkflowRun(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.WorkflowService/StopWorkflowRun',
+            core_dot_v1_dot_workflow__pb2.StopWorkflowRunRequest.SerializeToString,
+            core_dot_v1_dot_workflow__pb2.StopWorkflowRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PreviewWorkflowResume(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.WorkflowService/PreviewWorkflowResume',
+            core_dot_v1_dot_workflow__pb2.PreviewWorkflowResumeRequest.SerializeToString,
+            core_dot_v1_dot_workflow__pb2.PreviewWorkflowResumeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ResumeWorkflowRun(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.WorkflowService/ResumeWorkflowRun',
+            core_dot_v1_dot_workflow__pb2.ResumeWorkflowRunRequest.SerializeToString,
+            core_dot_v1_dot_workflow__pb2.ResumeWorkflowRunResponse.FromString,
             options,
             channel_credentials,
             insecure,

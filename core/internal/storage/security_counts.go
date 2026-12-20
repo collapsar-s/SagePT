@@ -25,10 +25,10 @@ type SecurityCount struct {
 	High    int64
 }
 
-// SecurityCounts 统计安全数据四指标。
+// SecurityCounts 统计单个项目的安全数据四指标。
 //
-// projectID 为空 = **全平台**（首页「安全数据概览」）；
-// 给了 = **那个项目**（项目详情 `GetProjectStats`）。
+// P5：跨项目/全平台业务统计已退出公开契约与正常构建；projectID 为空时
+// fail-closed 返回 PROJECT_SCOPE_REQUIRED，不再返回全平台聚合。
 //
 // ## 为什么两个数一次查完
 //
@@ -49,29 +49,25 @@ type SecurityCount struct {
 // ⚠️ 这一点与「项目周期 / 资产标签」那类**没有数据源**的字段不同，
 // 那些字段界面显示「—」。
 func (s *Store) SecurityCounts(ctx context.Context, projectID string) (SecurityCount, *status.Error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return SecurityCount{}, serr
+	}
+	if projectID == "" {
+		return SecurityCount{}, status.ProjectScopeRequired("安全数据统计必须绑定项目")
+	}
 	var out SecurityCount
 
 	// ---- 资产总数 ----
-	assetSQL := `SELECT COUNT(*) FROM assets`
-	assetArgs := []any{}
-	if projectID != "" {
-		assetSQL += ` WHERE project_id = ?`
-		assetArgs = append(assetArgs, projectID)
-	}
-	if err := s.reader.QueryRowContext(ctx, assetSQL, assetArgs...).Scan(&out.Assets); err != nil {
+	assetSQL := `SELECT COUNT(*) FROM assets WHERE project_id = ?`
+	if err := s.reader.QueryRowContext(ctx, assetSQL, projectID).Scan(&out.Assets); err != nil {
 		return out, status.Internal("统计资产总数失败: %v", err)
 	}
 
 	// ---- 漏洞：总数 + 严重 / 高危（一次分组查询） ----
-	vulnSQL := `SELECT severity, COUNT(*) FROM vulns`
-	vulnArgs := []any{}
-	if projectID != "" {
-		vulnSQL += ` WHERE project_id = ?`
-		vulnArgs = append(vulnArgs, projectID)
-	}
-	vulnSQL += ` GROUP BY severity`
+	vulnSQL := `SELECT severity, COUNT(*) FROM vulns WHERE project_id = ? GROUP BY severity`
 
-	rows, err := s.reader.QueryContext(ctx, vulnSQL, vulnArgs...)
+	rows, err := s.reader.QueryContext(ctx, vulnSQL, projectID)
 	if err != nil {
 		return out, status.Internal("统计漏洞总数失败: %v", err)
 	}

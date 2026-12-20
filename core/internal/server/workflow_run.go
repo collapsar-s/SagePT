@@ -13,6 +13,7 @@ import (
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/executionauth"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 	"github.com/sagept/sagept/core/internal/task"
@@ -62,17 +63,44 @@ import (
 // 两条路径合起来保证"运行不会永远挂在运行中"。
 type runRegistry struct {
 	mu   sync.Mutex
-	byID map[string]context.CancelFunc
+	byID map[string]*runHandle
 }
 
+type runHandle struct {
+	cancel      context.CancelFunc
+	cancelCause context.CancelCauseFunc
+	stop        chan struct{}
+	stopOnce    sync.Once
+}
+
+// AgentRunRegistry 是核心后台智能体运行的取消句柄表。AI 能力入口与
+// AgentService 共用同一实例，否则智能体页的中止找不到对话发起的运行。
+type AgentRunRegistry = runRegistry
+
 func newRunRegistry() *runRegistry {
-	return &runRegistry{byID: map[string]context.CancelFunc{}}
+	return &runRegistry{byID: map[string]*runHandle{}}
+}
+
+// NewAgentRunRegistry 构造一张可共享的智能体运行控制表。
+func NewAgentRunRegistry() *AgentRunRegistry {
+	return newRunRegistry()
+}
+
+// NewWorkflowRunRegistry 构造一张可共享的工作流运行控制表。
+func NewWorkflowRunRegistry() *runRegistry {
+	return newRunRegistry()
 }
 
 func (r *runRegistry) add(id string, cancel context.CancelFunc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.byID[id] = cancel
+	r.byID[id] = &runHandle{cancel: cancel}
+}
+
+func (r *runRegistry) addWorkflow(id string, cancel context.CancelCauseFunc, stop chan struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.byID[id] = &runHandle{cancelCause: cancel, stop: stop}
 }
 
 func (r *runRegistry) remove(id string) {
@@ -85,12 +113,45 @@ func (r *runRegistry) remove(id string) {
 // （已结束 / 进程重启过）—— 调用方要如实告诉使用者，而不是假装取消成功。
 func (r *runRegistry) cancel(id string) bool {
 	r.mu.Lock()
-	cancel, ok := r.byID[id]
+	handle, ok := r.byID[id]
 	r.mu.Unlock()
 	if !ok {
 		return false
 	}
-	cancel()
+	if handle.cancelCause != nil {
+		handle.cancelCause(workflow.ErrStopFlow)
+	} else if handle.cancel != nil {
+		handle.cancel()
+	}
+	return true
+}
+
+func (r *runRegistry) signalStop(id string) bool {
+	r.mu.Lock()
+	handle, ok := r.byID[id]
+	r.mu.Unlock()
+	if !ok || handle.stop == nil {
+		return false
+	}
+	handle.stopOnce.Do(func() { close(handle.stop) })
+	return true
+}
+
+func (r *runRegistry) has(id string) bool {
+	r.mu.Lock()
+	_, ok := r.byID[id]
+	r.mu.Unlock()
+	return ok
+}
+
+func (r *runRegistry) cancelCause(id string, cause error) bool {
+	r.mu.Lock()
+	handle, ok := r.byID[id]
+	r.mu.Unlock()
+	if !ok || handle.cancelCause == nil {
+		return false
+	}
+	handle.cancelCause(cause)
 	return true
 }
 
@@ -106,6 +167,9 @@ func (r *runRegistry) cancel(id string) bool {
 type workflowToolRunner struct {
 	deps      Deps
 	projectID string
+	authToken string
+	onTask    func(workflow.ToolRequest, string)
+	onResult  func(workflow.ToolRequest, string, workflow.ToolOutcome, error)
 }
 
 // toolPollInterval 是等任务终态的轮询间隔（与参考实现的 hitl_wait 同款手法）。
@@ -113,7 +177,26 @@ const toolPollInterval = 500 * time.Millisecond
 
 func (r *workflowToolRunner) RunTool(
 	ctx context.Context, req workflow.ToolRequest,
-) (workflow.ToolOutcome, error) {
+) (result workflow.ToolOutcome, runErr error) {
+	auth, authCtx, serr := validateExecutionAuthorization(
+		runLifecycleContext(r.projectID), r.deps, r.authToken,
+		executionauth.KindWorkflowRun, req.RunID,
+	)
+	if serr != nil {
+		return workflow.ToolOutcome{}, workflow.Errorf(
+			workflow.CodeRuntime, "工作流执行授权已失效，停止后续任务派发：%s", serr.Message)
+	}
+	if !auth.AllowsTool(req.Tool) {
+		return workflow.ToolOutcome{}, workflow.Errorf(
+			workflow.CodeRuntime, "工具「%s」不在本次工作流执行授权允许的集合里", req.Tool)
+	}
+	ctx = authCtx
+	var taskID string
+	defer func() {
+		if r.onResult != nil && taskID != "" {
+			r.onResult(req, taskID, result, runErr)
+		}
+	}()
 	// ① 建任务：与界面建任务**共用同一道门**（工具是否登记、项目是否归档、
 	//    审计三段式全在里面）。来源记 `workflow`，配置里留下"是哪次运行的哪个节点"。
 	//    技能节点发起的再把来源技能记上（技能批）—— "这条任务是工作流里
@@ -131,7 +214,24 @@ func (r *workflowToolRunner) RunTool(
 		cfgMap[k] = v
 	}
 	cfg, _ := json.Marshal(cfgMap)
-	t, serr := createTaskCore(ctx, r.deps, createTaskArgs{
+	stepID := ""
+	if step, ok, err := r.deps.Store.GetWorkflowRunStepByKey(
+		ctx, nil, req.RunID, stepInstanceKey(req.NodeID, req.IterationIndex),
+	); err == nil && ok {
+		stepID = step.ID
+	} else if req.IterationIndex >= 0 {
+		if parentStep, ok, err := r.deps.Store.GetWorkflowRunStepByKey(
+			ctx, nil, req.RunID, stepInstanceKey(req.NodeID, -1),
+		); err == nil && ok {
+			stepID = parentStep.ID
+		}
+	}
+	originLabel := fmt.Sprintf("工作流节点 %s", req.NodeID)
+	if req.IterationIndex >= 0 {
+		originLabel += fmt.Sprintf(" · 第 %d 项", req.IterationIndex+1)
+	}
+	lifecycle := newTaskLifecycle(r.deps)
+	t, submitErr := lifecycle.submit(ctx, createTaskArgs{
 		ProjectID: r.projectID,
 		Type:      taskTypeForTool(req.Tool),
 		Tool:      req.Tool,
@@ -139,22 +239,34 @@ func (r *workflowToolRunner) RunTool(
 		Source:    "workflow",
 		Ports:     req.Ports,
 		Config:    string(cfg),
-		Purpose:   "在工作流里使用",
+		Origin: storage.TaskOriginRow{
+			Channel:   "workflow",
+			RootRef:   req.RunID,
+			ParentRef: req.NodeID,
+			ItemRef:   stepID,
+			Label:     originLabel,
+		},
+		Purpose: "在工作流里使用",
 		// 归档项目那句用"运行工作流"：工作流这条路上，使用者看到的动作是"跑流程"，
 		// 不是"建任务"（建任务是它的副产物）。
 		ArchivePurpose: "运行工作流",
 	})
-	if serr != nil {
+	if submitErr != nil {
 		// 未登记 / 已禁用 / 项目已归档 —— **原话带上来**，不吞成"执行失败"。
-		return workflow.ToolOutcome{}, workflow.Errorf(workflow.CodeRuntime, "%s", serr.Message)
+		return workflow.ToolOutcome{}, workflow.Errorf(workflow.CodeRuntime, "%s", submitErr.Message)
 	}
 	publishTaskEvent(r.deps, t.ProjectID, t.ID, t.Status, t.Progress, "")
+	taskID = t.ID
+	if r.onTask != nil {
+		r.onTask(req, t.ID)
+	}
 
 	// ② 起任务。执行器内部会**再校验一次**工具（纵深防御），并做自己的审计三段式 ——
 	//    工作流这边不重复审计（同一件事不记两条）。
-	started, serr := r.deps.Executor.Start(ctx, t.ID)
-	if serr != nil {
-		return workflow.ToolOutcome{}, workflow.Errorf(workflow.CodeRuntime, "%s", serr.Message)
+	started, startErr := lifecycle.start(ctx, t.ID)
+	if startErr != nil {
+		return workflow.ToolOutcome{}, workflow.Errorf(
+			workflow.CodeRuntime, "%s（任务编号 %s）", startErr.Message, t.ID)
 	}
 	publishTaskEvent(r.deps, started.ProjectID, started.ID, started.Status, started.Progress, "")
 
@@ -384,22 +496,18 @@ func (s *workflowServer) RunWorkflow(
 	if id == "" {
 		return &pb.RunWorkflowResponse{Status: ToPB(status.InvalidArgument("工作流编号不能为空"))}, nil
 	}
-	projectID := trimEmpty(req.GetProjectId())
-	if projectID == "" {
-		return &pb.RunWorkflowResponse{Status: ToPB(status.InvalidArgument(
-			"运行工作流必须选一个项目（工具节点产生的任务要挂在项目下）"))}, nil
-	}
-	proj, perr := s.deps.Store.GetProject(ctx, projectID)
-	if perr != nil {
-		return &pb.RunWorkflowResponse{Status: ToPB(perr)}, nil
-	}
-	if proj.Status == "archived" {
-		return &pb.RunWorkflowResponse{Status: ToPB(status.ProjectArchived(proj.ID, "运行工作流"))}, nil
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.RunWorkflowResponse{Status: ToPB(pserr)}, nil
 	}
 
 	w, gerr := s.deps.Store.GetWorkflow(ctx, id)
 	if gerr != nil {
 		return &pb.RunWorkflowResponse{Status: ToPB(gerr)}, nil
+	}
+	if w.Status != storage.WorkflowStatusEnabled {
+		return &pb.RunWorkflowResponse{Status: ToPB(status.InvalidArgument(
+			"只有已启用的工作流可以正式运行；草稿和停用状态请先启用"))}, nil
 	}
 	def, derr := parseDefinition(w.Definition)
 	if derr != nil {
@@ -440,23 +548,30 @@ func (s *workflowServer) RunWorkflow(
 		loopOverrides[nodeID] = items
 	}
 
-	inputs := map[string]any{}
-	if t := trimEmpty(req.GetTarget()); t != "" {
-		inputs["target"] = t
-	}
-	if ports := req.GetPorts(); len(ports) > 0 {
-		list := make([]any, 0, len(ports))
-		for _, p := range ports {
-			list = append(list, int(p))
-		}
-		inputs["ports"] = list
+	inputs, ierr := s.normalizeRunInputs(ctx, w, def, projectID,
+		req.GetInputJson(), req.GetTarget(), req.GetPorts())
+	if ierr != nil {
+		return &pb.RunWorkflowResponse{Status: ToPB(ierr)}, nil
 	}
 	inputJSON, _ := json.Marshal(inputs)
 
+	triggerType := s.runTrigger
+	if triggerType == "" {
+		triggerType = storage.WorkflowTriggerManual
+	}
 	run, serr := storage.NewWorkflowRun(w.ID, w.Definition, projectID,
-		storage.WorkflowTriggerManual, string(inputJSON))
+		triggerType, string(inputJSON))
 	if serr != nil {
 		return &pb.RunWorkflowResponse{Status: ToPB(serr)}, nil
+	}
+	allowedTools := workflowRunAllowedTools(ctx, s.deps, def)
+	auth, aerr := issueExecutionAuthorization(ctx, s.deps, executionauth.IssueRequest{
+		Kind: executionauth.KindWorkflowRun, ProjectID: projectID, RunID: run.ID,
+		Caller: "workflow", Tools: allowedTools,
+	})
+	if aerr != nil {
+		s.deps.ExecAuth.Revoke(auth.Token)
+		return &pb.RunWorkflowResponse{Status: ToPB(aerr)}, nil
 	}
 
 	detail, _ := json.Marshal(map[string]any{
@@ -465,22 +580,35 @@ func (s *workflowServer) RunWorkflow(
 		// 续跑的痕迹（§5.6.4②）：审计链上答得出"这是一次分批续跑"。
 		"loop_override_nodes": len(loopOverrides),
 	})
+	actor := s.runActor
+	if actor == "" {
+		actor = audit.ActorUser
+	}
+	source := s.runSource
+	if source == "" {
+		source = "workflow"
+	}
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "workflow_run_intent",
-		Actor:     audit.ActorUser,
-		Source:    "workflow",
+		Actor:     actor,
+		Source:    source,
 		ProjectID: projectID,
 		Target:    w.Name,
 		Detail:    string(detail),
 	})
 	if aerr != nil {
+		s.deps.ExecAuth.Revoke(auth.Token)
 		return &pb.RunWorkflowResponse{Status: ToPB(aerr)}, nil
 	}
 
 	werr := s.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		return s.deps.Store.CreateWorkflowRunTx(ctx, tx, run)
+		if err := s.deps.Store.CreateWorkflowRunTx(ctx, tx, run); err != nil {
+			return err
+		}
+		return s.saveInitialSteps(ctx, tx, buildInitialRunSteps(def, run.ID))
 	})
 	if werr != nil {
+		s.deps.ExecAuth.Revoke(auth.Token)
 		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
 		return &pb.RunWorkflowResponse{Status: ToPB(status.As(werr))}, nil
 	}
@@ -488,25 +616,63 @@ func (s *workflowServer) RunWorkflow(
 		s.publishAuditDegraded("工作流运行的 committed 标记失败，将由启动自愈补记")
 	}
 
-	// 后台调度用的 ctx **不继承** RPC 的 ctx：RPC 一返回，请求 ctx 就被取消了，
-	// 挂在它上面会让运行刚开始就被掐断（这是异步任务最经典的一个坑）。
-	runCtx, cancel := context.WithCancel(context.Background())
-	s.runs.add(run.ID, cancel)
-	s.publishRunEvent(event.WorkflowStarted, run, "", run.Status, "")
-
-	go func() {
-		defer s.runs.remove(run.ID)
-		defer cancel()
-		s.executeRun(runCtx, w, run, inputs, loopOverrides)
-	}()
+	s.startWorkflowRun(w, run, inputs, loopOverrides, nil, auth.Token)
 
 	return &pb.RunWorkflowResponse{Run: toPBWorkflowRun(run, 0, 0), Status: OK()}, nil
+}
+
+func (s *workflowServer) startWorkflowRun(
+	w storage.WorkflowRow, run storage.WorkflowRunRow, inputs map[string]any,
+	loopOverrides map[string][]any, resume *workflow.ResumePlan, authToken string,
+) {
+	runCtx, cancel := context.WithCancelCause(context.Background())
+	stopCh := make(chan struct{})
+	s.runs.addWorkflow(run.ID, cancel, stopCh)
+	s.publishRunEvent(event.WorkflowStarted, run, "", run.Status, "")
+	go func() {
+		defer s.runs.remove(run.ID)
+		defer cancel(nil)
+		defer s.deps.ExecAuth.Revoke(authToken)
+		s.executeRun(runCtx, w, run, inputs, loopOverrides, stopCh, resume, authToken)
+	}()
+}
+
+func workflowRunAllowedTools(
+	ctx context.Context, deps Deps, def *workflow.Definition,
+) []string {
+	if def == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name = strings.TrimSpace(name); name != "" {
+			seen[name] = true
+		}
+	}
+	for _, node := range def.Nodes {
+		switch node.Type {
+		case workflow.NodeTool, workflow.NodeLoop:
+			add(node.ConfigString("tool"))
+		case workflow.NodeHTTP:
+			add(tools.BuiltinHTTPRequest)
+		case workflow.NodeSkill:
+			if skill, err := deps.Store.GetSkill(ctx, node.ConfigString("skill")); err == nil {
+				add(skill.Tool)
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	return out
 }
 
 // executeRun 是后台的调度入口（**运行的所有副作用都在这里收尾**）。
 func (s *workflowServer) executeRun(
 	ctx context.Context, w storage.WorkflowRow, run storage.WorkflowRunRow,
 	inputs map[string]any, loopOverrides map[string][]any,
+	stopCh <-chan struct{}, resume *workflow.ResumePlan, authToken string,
 ) {
 	// 只读**定义快照**（设计 §5.6.6）：运行期间有人改工作流，这次运行也不受影响。
 	def, issues := workflow.ParseDefinition(run.WorkflowDef)
@@ -521,36 +687,44 @@ func (s *workflowServer) executeRun(
 		return
 	}
 	st := workflow.NewRunState(run.ID, run.ProjectID, inputs)
+	engineCtx := runLifecycleContext(run.ProjectID)
 	engine := workflow.NewEngine(workflow.Deps{
-		Tools:  s.toolChecker(context.Background()),
-		Skills: s.skillChecker(context.Background()),
-		Runner: &workflowToolRunner{deps: s.deps, projectID: run.ProjectID},
+		Tools:  s.toolChecker(engineCtx),
+		Skills: s.skillChecker(engineCtx),
+		Runner: &workflowToolRunner{
+			deps: s.deps, projectID: run.ProjectID, authToken: authToken,
+			onTask: s.linkRunTask, onResult: s.finishRunTask,
+		},
+		BeforeNode: func(_ context.Context, _ workflow.Node) error {
+			if _, _, serr := validateExecutionAuthorization(
+				runLifecycleContext(run.ProjectID), s.deps, authToken,
+				executionauth.KindWorkflowRun, run.ID,
+			); serr != nil {
+				return fmt.Errorf("项目执行授权已失效，停止后续节点派发：%s", serr.Message)
+			}
+			return nil
+		},
 		// 分批续跑的清单覆盖（§5.6.4②）：随引擎走，循环节点渲染完 over 后替换。
-		Options: workflow.Options{LoopOverrides: loopOverrides},
+		Options: workflow.Options{
+			LoopOverrides: loopOverrides, Stop: stopCh, Resume: resume,
+		},
 	})
 	hooks := workflow.Hooks{
 		OnNodeStarted: func(ns workflow.NodeState) {
-			s.publishRunEvent(event.WorkflowNodeSettled, run, ns.NodeID, ns.Status, "")
+			s.persistStepFromNode(run.ID, def, ns, true)
+			if projectStillActive(s.deps, run.ProjectID) {
+				s.publishRunEvent(event.WorkflowNodeSettled, run, ns.NodeID, ns.Status, "")
+			}
 		},
 		OnNodeSettled: func(ns workflow.NodeState, all []workflow.NodeState) {
-			// 逐节点痕迹**边跑边落库**：执行记录页的进度才是真的
-			//（不是"跑完了才一次性写进去"）。写失败不影响运行本身（痕迹是过程数据）。
-			s.persistNodeStates(run.ID, all)
-			s.publishRunEvent(event.WorkflowNodeSettled, run, ns.NodeID, ns.Status, ns.Error)
+			s.persistStepFromNode(run.ID, def, ns, false)
+			if projectStillActive(s.deps, run.ProjectID) {
+				s.publishRunEvent(event.WorkflowNodeSettled, run, ns.NodeID, ns.Status, ns.Error)
+			}
 		},
 	}
 	res := engine.Run(ctx, def, st, hooks)
 	s.finishRun(run, res)
-}
-
-// persistNodeStates 落库逐节点痕迹（运行进行中也要能看见进度）。
-func (s *workflowServer) persistNodeStates(runID string, states []workflow.NodeState) {
-	raw := workflow.EncodeNodeStates(states)
-	// ⚠️ 用**不带取消的 ctx**：请求 ctx 早就结束了，这里是一次短写。
-	ctx := context.Background()
-	_ = s.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		return s.deps.Store.SaveRunNodeStatesTx(ctx, tx, runID, raw)
-	})
 }
 
 // finishRun 收尾：终态 + 汇总输出 + 逐节点痕迹**同一事务**写成，然后发事件。
@@ -560,7 +734,12 @@ func (s *workflowServer) persistNodeStates(runID string, states []workflow.NodeS
 // 「状态转入进行中就算入账」。若改成"跑完再结账"，一次长运行会让审计链上
 // 挂着一条几分钟不结账的 intent，而链的完整性校验（启动自愈）会把它当成异常。
 func (s *workflowServer) finishRun(run storage.WorkflowRunRow, res workflow.RunResult) {
-	nodesJSON := workflow.EncodeNodeStates(res.Nodes)
+	if def, _ := workflow.ParseDefinition(run.WorkflowDef); def != nil {
+		for _, ns := range res.Nodes {
+			s.persistStepFromNode(run.ID, def, ns, false)
+		}
+		s.persistJoinDecisions(run.ID, def)
+	}
 	outputJSON := ""
 	if res.Status == workflow.RunSucceeded {
 		if b, err := json.Marshal(res.Output); err == nil {
@@ -576,9 +755,17 @@ func (s *workflowServer) finishRun(run storage.WorkflowRunRow, res workflow.RunR
 		}
 	}
 	ctx := context.Background()
+	if cur, err := s.deps.Store.GetWorkflowRun(ctx, run.ID); err == nil {
+		if cur.Status == workflow.RunCancelling {
+			return
+		}
+		if workflow.RunIsTerminal(cur.Status) {
+			return
+		}
+	}
 	werr := s.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := s.deps.Store.FinishWorkflowRunTx(
-			ctx, tx, run.ID, res.Status, outputJSON, nodesJSON, errJSON)
+		_, err := s.deps.Store.FinishWorkflowRunWithStepsTx(
+			ctx, tx, run.ID, res.Status, outputJSON, errJSON)
 		return err
 	})
 	if werr != nil {
@@ -592,7 +779,9 @@ func (s *workflowServer) finishRun(run storage.WorkflowRunRow, res workflow.RunR
 		})
 		return
 	}
-	s.publishRunEvent(eventTypeForRunStatus(res.Status), run, "", res.Status, res.ErrText)
+	if projectStillActive(s.deps, run.ProjectID) {
+		s.publishRunEvent(eventTypeForRunStatus(res.Status), run, "", res.Status, res.ErrText)
+	}
 }
 
 // publishRunEvent 发运行相关事件。
@@ -632,13 +821,46 @@ func (s *workflowServer) GetWorkflowRun(
 	if err != nil {
 		return &pb.GetWorkflowRunResponse{Status: ToPB(err)}, nil
 	}
-	settled, total := runProgress(r.NodeStates)
-	detail := &pb.WorkflowRunDetail{Output: r.Output, Error: r.Error}
-	for _, ns := range workflow.DecodeNodeStates(r.NodeStates) {
-		detail.Nodes = append(detail.Nodes, nodeStateToPB(ns))
+	steps, serr := s.deps.Store.ListWorkflowRunSteps(ctx, id)
+	links, _ := s.deps.Store.ListWorkflowRunStepTasks(ctx, id)
+	active, _ := activeTasksForRun(ctx, s.deps.Store, id)
+	detail := &pb.WorkflowRunDetail{
+		Output: r.Output, Error: r.Error, ActiveTaskCount: active,
+		AllowedActions: allowedRunActions(r),
 	}
+	settled, total := runProgress(r.NodeStates)
+	if serr == nil && len(steps) > 0 {
+		detail.Output = compatibilityOutputFromSteps(steps)
+		for _, step := range steps {
+			detail.Steps = append(detail.Steps, stepToPB(step, links))
+		}
+		states := nodeStatesFromSteps(steps)
+		settled, total = 0, 0
+		for _, ns := range states {
+			total++
+			if workflow.NodeIsTerminal(ns.Status) {
+				settled++
+			}
+			for _, link := range links {
+				if link.Relation == storage.StepTaskExecuted {
+					for _, step := range steps {
+						if step.ID == link.StepID && step.NodeID == ns.NodeID && step.IterationIndex == nil {
+							ns.TaskID = link.TaskID
+						}
+					}
+				}
+			}
+			detail.Nodes = append(detail.Nodes, nodeStateToPB(ns))
+		}
+	} else {
+		for _, ns := range workflow.DecodeNodeStates(r.NodeStates) {
+			detail.Nodes = append(detail.Nodes, nodeStateToPB(ns))
+		}
+	}
+	runPB := toPBWorkflowRun(r, settled, total)
+	runPB.ActiveTaskCount = active
 	return &pb.GetWorkflowRunResponse{
-		Run:    toPBWorkflowRun(r, settled, total),
+		Run:    runPB,
 		Detail: detail,
 		Status: OK(),
 	}, nil
@@ -661,13 +883,7 @@ func nodeStateToPB(ns workflow.NodeState) *pb.WorkflowNodeState {
 	}
 }
 
-// CancelWorkflowRun 取消一次运行。
-//
-// 实现是"两段"：① 打断在跑的调度（内存里的取消句柄）；
-// ② 等它自己收尾（最多 3 秒）。
-//
-// ⚠️ **不在本 RPC 里直接改状态**：状态由运行自己的收尾逻辑写（唯一写者），
-// 这里抢着写会造出"状态说已取消、调度器还在派发节点"的窗口。
+// CancelWorkflowRun 是兼容入口，等价于停止并取消本轮任务。
 func (s *workflowServer) CancelWorkflowRun(
 	ctx context.Context, req *pb.CancelWorkflowRunRequest,
 ) (*pb.CancelWorkflowRunResponse, error) {
@@ -675,43 +891,14 @@ func (s *workflowServer) CancelWorkflowRun(
 	if id == "" {
 		return &pb.CancelWorkflowRunResponse{Status: ToPB(status.InvalidArgument("执行编号不能为空"))}, nil
 	}
-	run, err := s.deps.Store.GetWorkflowRun(ctx, id)
+	run, err := s.stopRun(ctx, id, true, audit.ActorUser, audit.SourceUI)
 	if err != nil {
 		return &pb.CancelWorkflowRunResponse{Status: ToPB(err)}, nil
 	}
-	if workflow.RunIsTerminal(run.Status) {
-		// 已经结束的运行：如实说，**不假装取消成功**（"取消成功了，其实早就跑完了"
-		// 会让人以为取消有用，下一次他会更晚才去点）。
-		return &pb.CancelWorkflowRunResponse{
-			Run: toPBWorkflowRun(run, 0, 0),
-			Status: ToPB(status.InvalidArgument(
-				"这次运行已经是「%s」，不用再取消了", run.Status))}, nil
-	}
-	if !s.runs.cancel(id) {
-		return &pb.CancelWorkflowRunResponse{
-			Run: toPBWorkflowRun(run, 0, 0),
-			Status: ToPB(status.InvalidArgument(
-				"这次运行的调度不在本进程里（核心重启过）—— 请刷新查看它的最终状态"))}, nil
-	}
-
-	// 等它自己收尾（调度循环一收到取消就立刻落终态，通常几毫秒内）
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		cur, gerr := s.deps.Store.GetWorkflowRun(ctx, id)
-		if gerr == nil && workflow.RunIsTerminal(cur.Status) {
-			settled, total := runProgress(cur.NodeStates)
-			return &pb.CancelWorkflowRunResponse{
-				Run: toPBWorkflowRun(cur, settled, total), Status: OK()}, nil
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	after, aerr := s.deps.Store.GetWorkflowRun(ctx, id)
-	if aerr != nil {
-		return &pb.CancelWorkflowRunResponse{Status: ToPB(aerr)}, nil
-	}
-	settled, total := runProgress(after.NodeStates)
+	steps, _ := s.deps.Store.ListWorkflowRunSteps(ctx, id)
+	settled, total := runProgressFromSteps(steps)
 	return &pb.CancelWorkflowRunResponse{
-		Run: toPBWorkflowRun(after, settled, total), Status: OK()}, nil
+		Run: toPBWorkflowRun(run, settled, total), Status: OK()}, nil
 }
 
 // DryRunWorkflow 试运行一张图（**同步**、**零副作用**）。
@@ -750,25 +937,24 @@ func (s *workflowServer) DryRunWorkflow(
 			"这张图现在跑不起来：%s", first.Message))}, nil
 	}
 
-	inputs := map[string]any{}
-	if t := trimEmpty(req.GetTarget()); t != "" {
-		inputs["target"] = t
+	rawInputs, ierr := decodeRunInputs(req.GetInputJson(), req.GetTarget(), req.GetPorts())
+	if ierr != nil {
+		return &pb.DryRunWorkflowResponse{Status: ToPB(ierr)}, nil
 	}
-	if ports := req.GetPorts(); len(ports) > 0 {
-		list := make([]any, 0, len(ports))
-		for _, p := range ports {
-			list = append(list, int(p))
-		}
-		inputs["ports"] = list
+	inputs, nerr := workflow.NormalizeRunInputs(def, rawInputs)
+	if nerr != nil {
+		return &pb.DryRunWorkflowResponse{Status: ToPB(status.InvalidArgument("%s", nerr.Message))}, nil
 	}
 
 	detail, _ := json.Marshal(map[string]any{
 		"workflow_id": w.ID, "workflow_name": w.Name, "target": inputs["target"],
 	})
+	dryProjectID, _ := projectIDFromContext(ctx)
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "workflow_dry_run",
 		Actor:     audit.ActorUser,
 		Source:    "workflow",
+		ProjectID: dryProjectID,
 		Target:    w.Name,
 		Detail:    string(detail),
 	})
@@ -816,5 +1002,8 @@ func toPBWorkflowRun(r storage.WorkflowRunRow, settled, total int) *pb.WorkflowR
 		// 项目与入参是**运行期的事实**（工作流本身不绑项目）：界面靠它们
 		// 支撑「重跑此流程」（照上次的项目与目标再来一次）。
 		ProjectId: r.ProjectID, Input: r.Input,
+		ResumedFromRunId:   r.ResumedFromRunID,
+		ResumedFromStepId:  r.ResumedFromStepID,
+		ResumeTargetNodeId: r.ResumeTargetNodeID,
 	}
 }

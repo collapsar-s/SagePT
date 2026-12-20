@@ -339,7 +339,7 @@ class KnowledgeSettingsView(ScrollPane):
                 ("已索引文档", f"{int(st.get('registered_docs') or 0)} 篇"),
                 ("已索引切片", f"{int(st.get('registered_chunks') or 0)} 片"),
                 ("最近建成", st.get("registered_at") or "—"),
-                ("向量集合", "kb_chunks"),
+                ("向量集合", "按作用域分区（系统/平台版本/项目）"),
             ], columns=4))
         else:
             card.add(Banner("还没有建立过向量索引 —— 语义检索当前不参与检索结果。",

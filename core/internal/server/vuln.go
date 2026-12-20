@@ -67,13 +67,17 @@ func toPBVuln(v storage.VulnRow) *pb.Vuln {
 }
 
 func (s *vulnServer) ListVulns(ctx context.Context, req *pb.ListVulnsRequest) (*pb.ListVulnsResponse, error) {
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListVulnsResponse{Status: ToPB(pserr)}, nil
+	}
 	page := req.GetPage()
 	limit := int(page.GetPageSize())
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, total, err := s.deps.Store.ListVulns(ctx,
-		req.GetProjectId(), req.GetSeverity(), req.GetStatus(), req.GetKeyword(),
+		projectID, req.GetSeverity(), req.GetStatus(), req.GetKeyword(),
 		limit, cursorOffset(page.GetCursor()))
 	if err != nil {
 		return &pb.ListVulnsResponse{Status: ToPB(err)}, nil
@@ -94,8 +98,9 @@ func (s *vulnServer) ListVulns(ctx context.Context, req *pb.ListVulnsRequest) (*
 // 为什么登记也要留痕：漏洞记录是复测与追责的起点 —— "这条漏洞谁在什么时候报的"
 // 只能从审计链回答。与审批决定同一纪律：登记与留痕同时成立。
 func (s *vulnServer) CreateVuln(ctx context.Context, req *pb.CreateVulnRequest) (*pb.CreateVulnResponse, error) {
-	if trimEmpty(req.GetProjectId()) == "" {
-		return &pb.CreateVulnResponse{Status: ToPB(status.InvalidArgument("项目 id 不能为空"))}, nil
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.CreateVulnResponse{Status: ToPB(pserr)}, nil
 	}
 	if trimEmpty(req.GetTitle()) == "" {
 		return &pb.CreateVulnResponse{Status: ToPB(status.InvalidArgument("漏洞名称不能为空"))}, nil
@@ -104,7 +109,7 @@ func (s *vulnServer) CreateVuln(ctx context.Context, req *pb.CreateVulnRequest) 
 		return &pb.CreateVulnResponse{Status: ToPB(status.InvalidArgument(
 			"严重程度必须是 critical / high / medium / low / info 之一，收到「%s」", req.GetSeverity()))}, nil
 	}
-	proj, err := s.deps.Store.GetProject(ctx, req.GetProjectId())
+	proj, err := s.deps.Store.GetProject(ctx, projectID)
 	if err != nil {
 		return &pb.CreateVulnResponse{Status: ToPB(err)}, nil
 	}
@@ -113,7 +118,7 @@ func (s *vulnServer) CreateVuln(ctx context.Context, req *pb.CreateVulnRequest) 
 		return &pb.CreateVulnResponse{Status: ToPB(status.ProjectArchived(proj.ID, "登记漏洞"))}, nil
 	}
 
-	v := storage.NewVuln(req.GetProjectId(), req.GetTitle(), req.GetVulnType(),
+	v := storage.NewVuln(projectID, req.GetTitle(), req.GetVulnType(),
 		req.GetSeverity(), req.GetCveId(), req.GetAffectedAsset(), req.GetDescription())
 
 	detail, _ := json.Marshal(map[string]any{

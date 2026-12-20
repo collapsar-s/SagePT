@@ -363,9 +363,8 @@ type UpsertPlanRequest struct {
 	// 空 = 新建（id 由核心生成）；非空 = 更新该条。
 	Id            string  `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name          string  `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	ProjectId     string  `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 必填；归档项目拒收（到期也建不了任务）
-	Tool          string  `protobuf:"bytes,4,opt,name=tool,proto3" json:"tool,omitempty"`                            // 必填；未登记的工具当场拒（fail-closed 提前到保存时）
-	Target        string  `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"`                        // 必填
+	Tool          string  `protobuf:"bytes,4,opt,name=tool,proto3" json:"tool,omitempty"`     // 必填；未登记的工具当场拒（fail-closed 提前到保存时）
+	Target        string  `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"` // 必填
 	Ports         []int32 `protobuf:"varint,6,rep,packed,name=ports,proto3" json:"ports,omitempty"`
 	ScheduleKind  string  `protobuf:"bytes,7,opt,name=schedule_kind,json=scheduleKind,proto3" json:"schedule_kind,omitempty"`    // daily / interval_hours
 	ScheduleValue string  `protobuf:"bytes,8,opt,name=schedule_value,json=scheduleValue,proto3" json:"schedule_value,omitempty"` // "HH:MM" / "N"
@@ -414,13 +413,6 @@ func (x *UpsertPlanRequest) GetId() string {
 func (x *UpsertPlanRequest) GetName() string {
 	if x != nil {
 		return x.Name
-	}
-	return ""
-}
-
-func (x *UpsertPlanRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
 	}
 	return ""
 }
@@ -660,12 +652,10 @@ const file_core_v1_plan_proto_rawDesc = "" +
 	"\x11ListPlansResponse\x12'\n" +
 	"\x06status\x18\x01 \x01(\v2\x0f.core.v1.StatusR\x06status\x12,\n" +
 	"\x05plans\x18\x02 \x03(\v2\x16.core.v1.ScheduledPlanR\x05plans\x12)\n" +
-	"\x04page\x18\x03 \x01(\v2\x15.core.v1.PageResponseR\x04page\"\xfe\x01\n" +
+	"\x04page\x18\x03 \x01(\v2\x15.core.v1.PageResponseR\x04page\"\xdf\x01\n" +
 	"\x11UpsertPlanRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x03 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04tool\x18\x04 \x01(\tR\x04tool\x12\x16\n" +
 	"\x06target\x18\x05 \x01(\tR\x06target\x12\x14\n" +
 	"\x05ports\x18\x06 \x03(\x05R\x05ports\x12#\n" +

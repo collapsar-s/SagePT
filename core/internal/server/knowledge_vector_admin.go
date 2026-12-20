@@ -13,7 +13,7 @@ package server
 //
 // ⚠️ 三条红线在本文件里的落点：
 //   - **GUI 不做执行 / 向量库由 Python 独占**：核心不碰 ChromaDB，全部经
-//     `deps.AIBridge.Request` 转发专线（vector.rebuild / vector.reconcile /
+//     `deps.AIBridge.Request` 转发专线（vector.scope_index / vector.scope_reconcile /
 //     vector.status / vector.place_model）。核心自己只读写 **SQLite 的向量状态表**
 //     （vector_status / vector_collections），那是它作为唯一写者的份内事。
 //   - **AI 对知识库内容只读**：本文件没有任何写知识库**内容**的路径 ——
@@ -27,13 +27,11 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
-	"github.com/sagept/sagept/core/internal/aibridge"
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
@@ -41,7 +39,6 @@ import (
 
 // 专线预算。全是本地操作，给足余量只为防对端卡住。
 const (
-	aiVectorRebuildTimeout    = 15 * time.Second  // 异步回执，秒回
 	aiVectorReconcileTimeout  = 60 * time.Second  // 对账要问核心要全量 id，稍宽
 	aiVectorStatusTimeout     = 8 * time.Second   // 浅查：只做存在性 / 大小
 	aiVectorStatusDeepTimeout = 60 * time.Second  // 深查：570MB 逐字节 sha256
@@ -50,164 +47,88 @@ const (
 	aiVectorDeleteTimeout     = 60 * time.Second  // 删 570MB + 清向量集合
 )
 
-// errVectorAIBridgeAbsent 专线未接线 —— 与"调用失败"分开：前者是**预期状态**
-// （AI 没起），导入后触发不该为它打日志；后者才是要留痕的意外。
-var errVectorAIBridgeAbsent = errors.New("AI 进程未接线")
-
-// vectorRebuildRequest —— 「叫 AI 建索引」的**唯一出口**。
-//
-// 两处调用它：① 设置页「重建索引」（RebuildVectorIndex）；② 导入成功后的自动
-// 触发（payload.go::triggerIndexAfterImport）。本仓库红线：**同一件事只留一个
-// 入口**（工具解析已因此出过两次漏洞）。这里只管"发请求 + 解析回执"，不碰
-// SQLite 状态重置、不记审计 —— 那些是调用方各自的语义（手动重建要重置 + 记
-// 审计；导入后触发都不要，它只是把新数据交给 AI 补算）。
-//
-// ⚠️ 这是**包级变量**（不是普通函数）：它是这条链路唯一的测试接缝 ——
-//
-//	`AIBridge` 是具体类型 `*aibridge.Supervisor`、塞不进假实现，测试只能把它
-//	换成替身来断言"触发被调 / 未被调"。测试里换过记得 `defer` 还原。
-var vectorRebuildRequest = func(ctx context.Context, bridge *aibridge.Supervisor,
-	fresh bool) (bool, string, error) {
-	if bridge == nil {
-		return false, "AI 进程未接线，无法触发建索引", errVectorAIBridgeAbsent
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, aiVectorRebuildTimeout)
-	defer cancel()
-	raw, rerr := bridge.Request(reqCtx, "vector.rebuild", map[string]any{"fresh": fresh})
-	if rerr != nil {
-		return false, "AI 进程当前不可用，未触发建索引：" + rerr.Error(), rerr
-	}
-	var out struct {
-		Started bool   `json:"started"`
-		Detail  string `json:"detail"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return false, "建索引回执解析失败：" + err.Error(), err
-	}
-	detail := out.Detail
-	if detail == "" {
-		if out.Started {
-			detail = "后台建索引已启动，进度见索引健康度"
-		} else {
-			detail = "建索引未启动"
-		}
-	}
-	return out.Started, detail, nil
-}
-
 // RebuildVectorIndex 触发一轮建索引。
 //
-// fresh=true 时先做 SQLite 侧的强制重置（ResetVectorStates + 撤销集合指纹登记），
-// 再让 AI 清空向量库并重跑 —— 三步合起来才是 D-17「换模型强制全量重建」。
+// fresh=true 时先做当前项目作用域的强制重置（向量状态 + 本项目的集合登记），
+// 再由 AI 清空对应集合重跑；不触碰其他项目或旧全局集合。
 func (s *knowledgeServer) RebuildVectorIndex(ctx context.Context,
 	req *pb.RebuildVectorIndexRequest) (*pb.RebuildVectorIndexResponse, error) {
+	projectID, serr := projectIDFromContext(ctx)
+	if serr != nil {
+		return &pb.RebuildVectorIndexResponse{Status: ToPB(serr)}, nil
+	}
 	fresh := req.GetFresh()
-
-	// 普通重建 = "只补没算完的"。一份待处理的都没有 → 空转：AI 那边 run_cycle
-	// 会立刻返回 idle，界面却先收到一句"后台建索引已启动"，点了像没反应
-	// （2026-10-05 所有者截图查实：库里 42 篇全 done、待处理 0）。
-	// 与其让它静默无事发生，不如当场说清 —— 并且**不记审计**：什么都没做，
-	// 没有"谁在什么时候要求重算"这个事实可留。
-	//
-	// ⚠️ 这条判据放在 **AIBridge 检查之前**：它是"这份数据本来就没活可干"，
-	//    与 AI 在不在无关 —— 哪怕 AI 掉线，最该先告诉用户的也是"这次点击本来
-	//    就不会有动作"（AI 掉线本身在设置页的模型卡上另有如实提示，不丢信息）。
-	// ⚠️ fresh（强制重建）不走这条：它的语义是"整库作废重算"，哪怕库里暂时没有
-	//    文档，重置状态表 + 撤销指纹登记本身就是有意义的动作。
-	if !fresh {
-		dist, derr := s.deps.Store.CountKnowledgeDocsByVectorStatus(ctx)
-		if derr != nil {
-			return &pb.RebuildVectorIndexResponse{Status: ToPB(status.As(derr))}, nil
-		}
-		todo := dist[storage.VectorStatusPending] + dist[storage.VectorStatusInProgress]
-		if todo == 0 {
-			return &pb.RebuildVectorIndexResponse{Status: OK(), Started: false,
-				Detail: "没有待处理的文档，索引已是最新 —— 要整库重算请用「强制重建」"}, nil
-		}
-	}
-
-	// AI 进程不在 → 不重置（见文件头 fail-closed 说明），如实说。
-	if s.deps.AIBridge == nil {
+	if s.deps.AIBridge == nil || !aiBridgeReady(s.deps) {
 		return &pb.RebuildVectorIndexResponse{Status: OK(), Started: false,
-			Detail: "AI 进程未接线，无法触发建索引"}, nil
+			Detail: "AI 进程未接线，无法触发建索引（未重置任何状态）"}, nil
 	}
-
 	if fresh {
-		if _, err := s.deps.Store.ResetVectorStates(ctx); err != nil {
-			return &pb.RebuildVectorIndexResponse{Status: ToPB(status.As(err))}, nil
-		}
-		if err := s.deps.Store.DeleteVectorCollectionInfo(ctx,
-			storage.KnowledgeVectorCollection); err != nil {
+		if _, err := s.deps.Store.ResetProjectVectorStates(ctx, projectID); err != nil {
 			return &pb.RebuildVectorIndexResponse{Status: ToPB(status.As(err))}, nil
 		}
 	}
+	docs, derr := s.deps.Store.ListProjectDocsPendingVector(ctx, projectID)
+	if derr != nil {
+		return &pb.RebuildVectorIndexResponse{Status: ToPB(status.As(derr))}, nil
+	}
+	if len(docs) == 0 {
+		detail := "当前项目没有待处理的文档，索引已是最新"
+		if fresh {
+			detail = "当前项目没有需要重建的项目自有文档（系统与平台共享版本由平台维护）"
+		}
+		return &pb.RebuildVectorIndexResponse{Status: OK(), Started: false, Detail: detail}, nil
+	}
+	started, detail := s.rebuildScopedDocs(ctx, docs)
 	s.auditVectorAdmin(ctx, "knowledge_vector_rebuild_intent",
-		storage.KnowledgeVectorCollection, fmt.Sprintf(`{"fresh":%t}`, fresh))
-
-	// 唯一出口：与"导入后自动触发"共用同一个调用点（见 vectorRebuildRequest）。
-	started, detail, _ := vectorRebuildRequest(ctx, s.deps.AIBridge, fresh)
-	return &pb.RebuildVectorIndexResponse{Status: OK(), Started: started,
-		Detail: detail}, nil
+		storage.KnowledgeVectorCollectionForProject(projectID),
+		fmt.Sprintf(`{"fresh":%t,"project_id":%q}`, fresh, projectID))
+	return &pb.RebuildVectorIndexResponse{Status: OK(), Started: started, Detail: detail}, nil
 }
 
-// ReconcileVectorIndex 手动对账：请 AI 清掉向量库里"文档已不存在"的残留向量。
-// 未完成项（正在算的）由 AI 侧 protect 保护，核心不重复实现那份逻辑。
 func (s *knowledgeServer) ReconcileVectorIndex(ctx context.Context,
 	_ *pb.ReconcileVectorIndexRequest) (*pb.ReconcileVectorIndexResponse, error) {
-	if s.deps.AIBridge == nil {
-		return &pb.ReconcileVectorIndexResponse{Status: OK(), Removed: 0,
-			Detail: "AI 进程未接线，无法对账"}, nil
+	projectID, serr := projectIDFromContext(ctx)
+	if serr != nil {
+		return &pb.ReconcileVectorIndexResponse{Status: ToPB(serr)}, nil
 	}
-	s.auditVectorAdmin(ctx, "knowledge_vector_reconcile_intent",
-		storage.KnowledgeVectorCollection, `{}`)
-
-	reqCtx, cancel := context.WithTimeout(ctx, aiVectorReconcileTimeout)
-	defer cancel()
-	raw, rerr := s.deps.AIBridge.Request(reqCtx, "vector.reconcile", map[string]any{})
-	if rerr != nil {
-		return &pb.ReconcileVectorIndexResponse{Status: OK(), Removed: 0,
-			Detail: "AI 进程当前不可用，未对账：" + rerr.Error()}, nil
+	removed, detail := s.reconcileProjectVectors(ctx, projectID)
+	if removed > 0 || !strings.Contains(detail, "不可用") {
+		s.auditVectorAdmin(ctx, "knowledge_vector_reconcile_intent",
+			storage.KnowledgeVectorCollectionForProject(projectID),
+			fmt.Sprintf(`{"project_id":%q,"removed":%d}`, projectID, removed))
 	}
-	var out struct {
-		Removed int64  `json:"removed"`
-		Detail  string `json:"detail"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return &pb.ReconcileVectorIndexResponse{Status: OK(), Removed: 0,
-			Detail: "对账回执解析失败：" + err.Error()}, nil
-	}
-	detail := out.Detail
-	if detail == "" {
-		detail = fmt.Sprintf("对账完成，清理孤儿向量 %d 条", out.Removed)
-	}
-	return &pb.ReconcileVectorIndexResponse{Status: OK(), Removed: out.Removed,
-		Detail: detail}, nil
+	return &pb.ReconcileVectorIndexResponse{Status: OK(), Removed: removed, Detail: detail}, nil
 }
 
-// GetVectorIndexStatus 索引健康度：登记面（vector_collections）+ 本地面（问 AI）
-// + 文档状态分布。D-27 第④道的判据 consistent 在这里算好交给界面。
+// GetVectorIndexStatus returns strictly scoped index status: only the current
+// project's allowed set (current system release + selected platform versions +
+// project docs) is counted. Other projects, unselected platform versions and
+// global registry totals are never exposed.
 func (s *knowledgeServer) GetVectorIndexStatus(ctx context.Context,
 	req *pb.GetVectorIndexStatusRequest) (*pb.GetVectorIndexStatusResponse, error) {
+	projectID, serr := projectIDFromContext(ctx)
+	if serr != nil {
+		return &pb.GetVectorIndexStatusResponse{Status: ToPB(serr)}, nil
+	}
 	out := &pb.GetVectorIndexStatusResponse{Status: OK()}
-
-	// ① 登记面：索引是用哪个模型建的（没建过 → registered=false，如实）。
-	row, err := s.deps.Store.GetVectorCollectionInfo(ctx, storage.KnowledgeVectorCollection)
-	if err != nil {
-		return &pb.GetVectorIndexStatusResponse{Status: ToPB(status.As(err))}, nil
+	docs, derr := s.deps.Store.AllowedKnowledgeDocs(ctx, projectID)
+	if derr != nil {
+		return &pb.GetVectorIndexStatusResponse{Status: ToPB(status.As(derr))}, nil
 	}
-	if row != nil {
-		out.Registered = true
-		out.RegisteredModel = row.EmbedModel
-		out.RegisteredDim = row.EmbedDim
-		out.RegisteredDocs = row.DocCount
-		out.RegisteredChunks = row.ChunkCount
-		out.RegisteredAt = row.UpdatedAt
-	}
-
-	// ② 文档向量状态分布（健康度面板）。
-	dist, err := s.deps.Store.CountKnowledgeDocsByVectorStatus(ctx)
-	if err != nil {
-		return &pb.GetVectorIndexStatusResponse{Status: ToPB(status.As(err))}, nil
+	dist := map[string]int64{}
+	var chunksDone int64
+	collectionSeen := map[string]bool{}
+	var allowedCollections []string
+	for _, d := range docs {
+		dist[d.VectorStatus]++
+		if d.VectorStatus == storage.VectorStatusDone {
+			chunksDone += d.ChunkCount
+		}
+		name := storage.KnowledgeVectorCollectionForDoc(d)
+		if name != "" && !collectionSeen[name] {
+			collectionSeen[name] = true
+			allowedCollections = append(allowedCollections, name)
+		}
 	}
 	out.DocsPending = dist[storage.VectorStatusPending]
 	out.DocsInProgress = dist[storage.VectorStatusInProgress]
@@ -216,12 +137,37 @@ func (s *knowledgeServer) GetVectorIndexStatus(ctx context.Context,
 	for _, n := range dist {
 		out.DocsTotal += n
 	}
-
-	// ③ 本地面：本机模型能不能用 + 建索引这一轮跑到哪了
-	// （AI 不在 → 如实"语义未启用 / 没在算"，不猜）。
+	// Registration is derived ONLY from collections belonging to the allowed
+	// set; global/legacy registry rows and other projects are never consulted.
+	var regModel string
+	var regDim int64
+	var regAt string
+	registeredCount := 0
+	for _, name := range allowedCollections {
+		info, ierr := s.deps.Store.GetVectorCollectionInfo(ctx, name)
+		if ierr != nil {
+			return &pb.GetVectorIndexStatusResponse{Status: ToPB(status.As(ierr))}, nil
+		}
+		if info == nil {
+			continue
+		}
+		registeredCount++
+		if regModel == "" {
+			regModel, regDim, regAt = info.EmbedModel, info.EmbedDim, info.UpdatedAt
+		}
+		if info.UpdatedAt > regAt {
+			regAt = info.UpdatedAt
+		}
+	}
+	if registeredCount > 0 {
+		out.Registered = true
+		out.RegisteredModel = regModel
+		out.RegisteredDim = regDim
+		out.RegisteredDocs = out.DocsDone
+		out.RegisteredChunks = chunksDone
+		out.RegisteredAt = regAt
+	}
 	s.fillLocalVectorState(ctx, req.GetDeep(), out)
-
-	// ④ D-27 第④道：登记与本地都在、且 model/dim 一致才算一致。
 	out.Consistent = out.Registered && out.ModelAvailable &&
 		out.RegisteredModel == out.LocalModel && out.RegisteredDim == out.LocalDim
 	return out, nil
@@ -349,7 +295,7 @@ func (s *knowledgeServer) PlaceVectorModel(ctx context.Context,
 	}
 	if out.OK {
 		s.auditVectorAdmin(ctx, "knowledge_vector_model_placed_intent",
-			storage.KnowledgeVectorCollection, fmt.Sprintf(`{"source":%q}`, src))
+			"vector_model", fmt.Sprintf(`{"source":%q}`, src))
 	}
 	return &pb.PlaceVectorModelResponse{Status: OK(), Ok: out.OK,
 		Problems: out.Problems, Detail: detail}, nil
@@ -367,7 +313,7 @@ func (s *knowledgeServer) DownloadVectorModel(ctx context.Context,
 			Detail: "AI 进程未接线，无法下载模型"}, nil
 	}
 	s.auditVectorAdmin(ctx, "knowledge_vector_download_intent",
-		storage.KnowledgeVectorCollection, `{}`)
+		"vector_model", `{}`)
 
 	reqCtx, cancel := context.WithTimeout(ctx, aiVectorDownloadTimeout)
 	defer cancel()
@@ -400,7 +346,7 @@ func (s *knowledgeServer) DownloadVectorModel(ctx context.Context,
 // **破坏性动作**：模型文件 + 向量库内容一并删（界面二次确认 + 审计留底）。
 //
 // 顺序是本条的关键：**AI 先删**（它拒绝 = 什么都没动），成功后**核心才收尾**
-// （ResetVectorStates 全库打回 pending + DeleteVectorCollectionInfo 撤销登记）
+// （平台维护：全部作用域向量状态打回 pending + 清空按作用域登记的集合指纹）
 // —— 反过来就是「重置了没人重算」的半截态（RebuildVectorIndex 同款教训）。
 // AI 删完、核心收尾失败属可恢复的中间态（界面如实标"不一致"，重下载即闭环），
 // 所以 deleted=false 但文件已删时 detail 里要说清"文件已删"这个事实。
@@ -436,17 +382,12 @@ func (s *knowledgeServer) DeleteVectorModel(ctx context.Context,
 		}
 		return &pb.DeleteVectorModelResponse{Status: OK(), Deleted: false, Detail: detail}, nil
 	}
-	if _, err := s.deps.Store.ResetVectorStates(ctx); err != nil {
+	if _, err := s.deps.Store.ResetAllVectorStatesMaintenance(ctx); err != nil {
 		return &pb.DeleteVectorModelResponse{Status: OK(), Deleted: false,
 			Detail: "模型文件已删除，但重置文档状态失败：" + err.Error()}, nil
 	}
-	if err := s.deps.Store.DeleteVectorCollectionInfo(ctx,
-		storage.KnowledgeVectorCollection); err != nil {
-		return &pb.DeleteVectorModelResponse{Status: OK(), Deleted: false,
-			Detail: "模型文件已删除，但撤销索引登记失败：" + err.Error()}, nil
-	}
 	s.auditVectorAdmin(ctx, "knowledge_vector_delete_intent",
-		storage.KnowledgeVectorCollection, `{}`)
+		"vector_model", `{}`)
 	detail := out.Detail
 	if detail == "" {
 		detail = "模型已删除，语义检索退回未启用（关键词检索与 AI 引用出处照常）"

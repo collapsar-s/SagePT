@@ -8,7 +8,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class KnowledgeDoc(_message.Message):
-    __slots__ = ("id", "collection", "source_type", "source_id", "title", "content_hash", "chunk_count", "meta", "vector_status", "tokenizer_version", "updated_at")
+    __slots__ = ("id", "collection", "source_type", "source_id", "title", "content_hash", "chunk_count", "meta", "vector_status", "tokenizer_version", "updated_at", "owner_kind", "logical_id", "version_no", "system_version", "origin_kind", "origin_logical_id", "origin_version_no", "origin_title", "origin_doc_id", "withdrawn_at", "withdrawn_reason")
     ID_FIELD_NUMBER: _ClassVar[int]
     COLLECTION_FIELD_NUMBER: _ClassVar[int]
     SOURCE_TYPE_FIELD_NUMBER: _ClassVar[int]
@@ -20,6 +20,17 @@ class KnowledgeDoc(_message.Message):
     VECTOR_STATUS_FIELD_NUMBER: _ClassVar[int]
     TOKENIZER_VERSION_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    OWNER_KIND_FIELD_NUMBER: _ClassVar[int]
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    SYSTEM_VERSION_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_KIND_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_TITLE_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_DOC_ID_FIELD_NUMBER: _ClassVar[int]
+    WITHDRAWN_AT_FIELD_NUMBER: _ClassVar[int]
+    WITHDRAWN_REASON_FIELD_NUMBER: _ClassVar[int]
     id: str
     collection: str
     source_type: str
@@ -31,7 +42,18 @@ class KnowledgeDoc(_message.Message):
     vector_status: str
     tokenizer_version: str
     updated_at: str
-    def __init__(self, id: _Optional[str] = ..., collection: _Optional[str] = ..., source_type: _Optional[str] = ..., source_id: _Optional[str] = ..., title: _Optional[str] = ..., content_hash: _Optional[str] = ..., chunk_count: _Optional[int] = ..., meta: _Optional[str] = ..., vector_status: _Optional[str] = ..., tokenizer_version: _Optional[str] = ..., updated_at: _Optional[str] = ...) -> None: ...
+    owner_kind: str
+    logical_id: str
+    version_no: int
+    system_version: str
+    origin_kind: str
+    origin_logical_id: str
+    origin_version_no: int
+    origin_title: str
+    origin_doc_id: str
+    withdrawn_at: str
+    withdrawn_reason: str
+    def __init__(self, id: _Optional[str] = ..., collection: _Optional[str] = ..., source_type: _Optional[str] = ..., source_id: _Optional[str] = ..., title: _Optional[str] = ..., content_hash: _Optional[str] = ..., chunk_count: _Optional[int] = ..., meta: _Optional[str] = ..., vector_status: _Optional[str] = ..., tokenizer_version: _Optional[str] = ..., updated_at: _Optional[str] = ..., owner_kind: _Optional[str] = ..., logical_id: _Optional[str] = ..., version_no: _Optional[int] = ..., system_version: _Optional[str] = ..., origin_kind: _Optional[str] = ..., origin_logical_id: _Optional[str] = ..., origin_version_no: _Optional[int] = ..., origin_title: _Optional[str] = ..., origin_doc_id: _Optional[str] = ..., withdrawn_at: _Optional[str] = ..., withdrawn_reason: _Optional[str] = ...) -> None: ...
 
 class KnowledgeChunk(_message.Message):
     __slots__ = ("id", "chunk_index", "text", "token_count")
@@ -46,7 +68,7 @@ class KnowledgeChunk(_message.Message):
     def __init__(self, id: _Optional[str] = ..., chunk_index: _Optional[int] = ..., text: _Optional[str] = ..., token_count: _Optional[int] = ...) -> None: ...
 
 class KnowledgeHit(_message.Message):
-    __slots__ = ("chunk_id", "doc_id", "doc_title", "collection", "chunk_index", "text", "rank", "source_type", "source_id", "meta")
+    __slots__ = ("chunk_id", "doc_id", "doc_title", "collection", "chunk_index", "text", "rank", "source_type", "source_id", "meta", "owner_kind", "logical_id", "version_no", "system_version", "content_hash")
     CHUNK_ID_FIELD_NUMBER: _ClassVar[int]
     DOC_ID_FIELD_NUMBER: _ClassVar[int]
     DOC_TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -57,6 +79,11 @@ class KnowledgeHit(_message.Message):
     SOURCE_TYPE_FIELD_NUMBER: _ClassVar[int]
     SOURCE_ID_FIELD_NUMBER: _ClassVar[int]
     META_FIELD_NUMBER: _ClassVar[int]
+    OWNER_KIND_FIELD_NUMBER: _ClassVar[int]
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    SYSTEM_VERSION_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
     chunk_id: str
     doc_id: str
     doc_title: str
@@ -67,7 +94,12 @@ class KnowledgeHit(_message.Message):
     source_type: str
     source_id: str
     meta: str
-    def __init__(self, chunk_id: _Optional[str] = ..., doc_id: _Optional[str] = ..., doc_title: _Optional[str] = ..., collection: _Optional[str] = ..., chunk_index: _Optional[str] = ..., text: _Optional[str] = ..., rank: _Optional[float] = ..., source_type: _Optional[str] = ..., source_id: _Optional[str] = ..., meta: _Optional[str] = ...) -> None: ...
+    owner_kind: str
+    logical_id: str
+    version_no: int
+    system_version: str
+    content_hash: str
+    def __init__(self, chunk_id: _Optional[str] = ..., doc_id: _Optional[str] = ..., doc_title: _Optional[str] = ..., collection: _Optional[str] = ..., chunk_index: _Optional[str] = ..., text: _Optional[str] = ..., rank: _Optional[float] = ..., source_type: _Optional[str] = ..., source_id: _Optional[str] = ..., meta: _Optional[str] = ..., owner_kind: _Optional[str] = ..., logical_id: _Optional[str] = ..., version_no: _Optional[int] = ..., system_version: _Optional[str] = ..., content_hash: _Optional[str] = ...) -> None: ...
 
 class ListKnowledgeDocsRequest(_message.Message):
     __slots__ = ("page", "keyword", "file_type")
@@ -106,16 +138,14 @@ class GetKnowledgeDocResponse(_message.Message):
     def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., doc: _Optional[_Union[KnowledgeDoc, _Mapping]] = ..., chunks: _Optional[_Iterable[_Union[KnowledgeChunk, _Mapping]]] = ...) -> None: ...
 
 class UpsertKnowledgeDocRequest(_message.Message):
-    __slots__ = ("title", "file_type", "content", "project_id")
+    __slots__ = ("title", "file_type", "content")
     TITLE_FIELD_NUMBER: _ClassVar[int]
     FILE_TYPE_FIELD_NUMBER: _ClassVar[int]
     CONTENT_FIELD_NUMBER: _ClassVar[int]
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     title: str
     file_type: str
     content: str
-    project_id: str
-    def __init__(self, title: _Optional[str] = ..., file_type: _Optional[str] = ..., content: _Optional[str] = ..., project_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, title: _Optional[str] = ..., file_type: _Optional[str] = ..., content: _Optional[str] = ...) -> None: ...
 
 class UpsertKnowledgeDocResponse(_message.Message):
     __slots__ = ("status", "doc")
@@ -540,3 +570,491 @@ class PlaceVectorModelResponse(_message.Message):
     problems: _containers.RepeatedScalarFieldContainer[str]
     detail: str
     def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., ok: _Optional[bool] = ..., problems: _Optional[_Iterable[str]] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class PlatformKnowledgeVersion(_message.Message):
+    __slots__ = ("logical_id", "version_no", "doc_id", "title", "collection", "content_hash", "meta", "source_kind", "source_ref", "created_at", "withdrawn_at", "withdrawn_reason", "in_use", "selectable")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    DOC_ID_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
+    META_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_KIND_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_REF_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    WITHDRAWN_AT_FIELD_NUMBER: _ClassVar[int]
+    WITHDRAWN_REASON_FIELD_NUMBER: _ClassVar[int]
+    IN_USE_FIELD_NUMBER: _ClassVar[int]
+    SELECTABLE_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    version_no: int
+    doc_id: str
+    title: str
+    collection: str
+    content_hash: str
+    meta: str
+    source_kind: str
+    source_ref: str
+    created_at: str
+    withdrawn_at: str
+    withdrawn_reason: str
+    in_use: bool
+    selectable: bool
+    def __init__(self, logical_id: _Optional[str] = ..., version_no: _Optional[int] = ..., doc_id: _Optional[str] = ..., title: _Optional[str] = ..., collection: _Optional[str] = ..., content_hash: _Optional[str] = ..., meta: _Optional[str] = ..., source_kind: _Optional[str] = ..., source_ref: _Optional[str] = ..., created_at: _Optional[str] = ..., withdrawn_at: _Optional[str] = ..., withdrawn_reason: _Optional[str] = ..., in_use: _Optional[bool] = ..., selectable: _Optional[bool] = ...) -> None: ...
+
+class PlatformKnowledgeDraft(_message.Message):
+    __slots__ = ("logical_id", "collection", "title", "content", "meta", "updated_at")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    META_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    collection: str
+    title: str
+    content: str
+    meta: str
+    updated_at: str
+    def __init__(self, logical_id: _Optional[str] = ..., collection: _Optional[str] = ..., title: _Optional[str] = ..., content: _Optional[str] = ..., meta: _Optional[str] = ..., updated_at: _Optional[str] = ...) -> None: ...
+
+class PlatformKnowledgeEntry(_message.Message):
+    __slots__ = ("logical_id", "collection", "title", "created_at", "updated_at", "draft", "versions")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    VERSIONS_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    collection: str
+    title: str
+    created_at: str
+    updated_at: str
+    draft: PlatformKnowledgeDraft
+    versions: _containers.RepeatedCompositeFieldContainer[PlatformKnowledgeVersion]
+    def __init__(self, logical_id: _Optional[str] = ..., collection: _Optional[str] = ..., title: _Optional[str] = ..., created_at: _Optional[str] = ..., updated_at: _Optional[str] = ..., draft: _Optional[_Union[PlatformKnowledgeDraft, _Mapping]] = ..., versions: _Optional[_Iterable[_Union[PlatformKnowledgeVersion, _Mapping]]] = ...) -> None: ...
+
+class ListPlatformKnowledgeRequest(_message.Message):
+    __slots__ = ("keyword", "limit", "offset")
+    KEYWORD_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    OFFSET_FIELD_NUMBER: _ClassVar[int]
+    keyword: str
+    limit: int
+    offset: int
+    def __init__(self, keyword: _Optional[str] = ..., limit: _Optional[int] = ..., offset: _Optional[int] = ...) -> None: ...
+
+class ListPlatformKnowledgeResponse(_message.Message):
+    __slots__ = ("status", "entries", "total", "catalog_projection_docs")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_FIELD_NUMBER: _ClassVar[int]
+    CATALOG_PROJECTION_DOCS_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    entries: _containers.RepeatedCompositeFieldContainer[PlatformKnowledgeEntry]
+    total: int
+    catalog_projection_docs: int
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., entries: _Optional[_Iterable[_Union[PlatformKnowledgeEntry, _Mapping]]] = ..., total: _Optional[int] = ..., catalog_projection_docs: _Optional[int] = ...) -> None: ...
+
+class SavePlatformKnowledgeDraftRequest(_message.Message):
+    __slots__ = ("logical_id", "collection", "title", "content", "meta")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    META_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    collection: str
+    title: str
+    content: str
+    meta: str
+    def __init__(self, logical_id: _Optional[str] = ..., collection: _Optional[str] = ..., title: _Optional[str] = ..., content: _Optional[str] = ..., meta: _Optional[str] = ...) -> None: ...
+
+class SavePlatformKnowledgeDraftResponse(_message.Message):
+    __slots__ = ("status", "draft")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    draft: PlatformKnowledgeDraft
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., draft: _Optional[_Union[PlatformKnowledgeDraft, _Mapping]] = ...) -> None: ...
+
+class PublishPlatformKnowledgeRequest(_message.Message):
+    __slots__ = ("logical_id", "idem_key")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    IDEM_KEY_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    idem_key: str
+    def __init__(self, logical_id: _Optional[str] = ..., idem_key: _Optional[str] = ...) -> None: ...
+
+class PublishPlatformKnowledgeResponse(_message.Message):
+    __slots__ = ("status", "version")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    version: PlatformKnowledgeVersion
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., version: _Optional[_Union[PlatformKnowledgeVersion, _Mapping]] = ...) -> None: ...
+
+class WithdrawPlatformKnowledgeVersionRequest(_message.Message):
+    __slots__ = ("logical_id", "version_no", "reason")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    version_no: int
+    reason: str
+    def __init__(self, logical_id: _Optional[str] = ..., version_no: _Optional[int] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class WithdrawPlatformKnowledgeVersionResponse(_message.Message):
+    __slots__ = ("status", "version")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    version: PlatformKnowledgeVersion
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., version: _Optional[_Union[PlatformKnowledgeVersion, _Mapping]] = ...) -> None: ...
+
+class DeletePlatformKnowledgeVersionRequest(_message.Message):
+    __slots__ = ("logical_id", "version_no")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    version_no: int
+    def __init__(self, logical_id: _Optional[str] = ..., version_no: _Optional[int] = ...) -> None: ...
+
+class DeletePlatformKnowledgeVersionResponse(_message.Message):
+    __slots__ = ("status", "deleted")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    DELETED_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    deleted: bool
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., deleted: _Optional[bool] = ...) -> None: ...
+
+class GetPlatformKnowledgeVersionRequest(_message.Message):
+    __slots__ = ("logical_id", "version_no")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    version_no: int
+    def __init__(self, logical_id: _Optional[str] = ..., version_no: _Optional[int] = ...) -> None: ...
+
+class GetPlatformKnowledgeVersionResponse(_message.Message):
+    __slots__ = ("status", "version", "content", "chunks")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    CHUNKS_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    version: PlatformKnowledgeVersion
+    content: str
+    chunks: _containers.RepeatedCompositeFieldContainer[KnowledgeChunk]
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., version: _Optional[_Union[PlatformKnowledgeVersion, _Mapping]] = ..., content: _Optional[str] = ..., chunks: _Optional[_Iterable[_Union[KnowledgeChunk, _Mapping]]] = ...) -> None: ...
+
+class RebuildPlatformKnowledgeIndexRequest(_message.Message):
+    __slots__ = ("fresh",)
+    FRESH_FIELD_NUMBER: _ClassVar[int]
+    fresh: bool
+    def __init__(self, fresh: _Optional[bool] = ...) -> None: ...
+
+class RebuildPlatformKnowledgeIndexResponse(_message.Message):
+    __slots__ = ("status", "started", "detail")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    STARTED_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    started: bool
+    detail: str
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., started: _Optional[bool] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class ListSelectablePlatformKnowledgeRequest(_message.Message):
+    __slots__ = ("page", "keyword")
+    PAGE_FIELD_NUMBER: _ClassVar[int]
+    KEYWORD_FIELD_NUMBER: _ClassVar[int]
+    page: _common_pb2.PageRequest
+    keyword: str
+    def __init__(self, page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., keyword: _Optional[str] = ...) -> None: ...
+
+class ListSelectablePlatformKnowledgeResponse(_message.Message):
+    __slots__ = ("status", "versions", "page")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    VERSIONS_FIELD_NUMBER: _ClassVar[int]
+    PAGE_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    versions: _containers.RepeatedCompositeFieldContainer[PlatformKnowledgeVersion]
+    page: _common_pb2.PageResponse
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., versions: _Optional[_Iterable[_Union[PlatformKnowledgeVersion, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageResponse, _Mapping]] = ...) -> None: ...
+
+class KnowledgeSelection(_message.Message):
+    __slots__ = ("logical_id", "version_no", "title", "collection", "content_hash", "selected_at", "withdrawn", "upgrade_available", "latest_version_no")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_HASH_FIELD_NUMBER: _ClassVar[int]
+    SELECTED_AT_FIELD_NUMBER: _ClassVar[int]
+    WITHDRAWN_FIELD_NUMBER: _ClassVar[int]
+    UPGRADE_AVAILABLE_FIELD_NUMBER: _ClassVar[int]
+    LATEST_VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    version_no: int
+    title: str
+    collection: str
+    content_hash: str
+    selected_at: str
+    withdrawn: bool
+    upgrade_available: bool
+    latest_version_no: int
+    def __init__(self, logical_id: _Optional[str] = ..., version_no: _Optional[int] = ..., title: _Optional[str] = ..., collection: _Optional[str] = ..., content_hash: _Optional[str] = ..., selected_at: _Optional[str] = ..., withdrawn: _Optional[bool] = ..., upgrade_available: _Optional[bool] = ..., latest_version_no: _Optional[int] = ...) -> None: ...
+
+class ListKnowledgeSelectionsRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ListKnowledgeSelectionsResponse(_message.Message):
+    __slots__ = ("status", "selections")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    SELECTIONS_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    selections: _containers.RepeatedCompositeFieldContainer[KnowledgeSelection]
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., selections: _Optional[_Iterable[_Union[KnowledgeSelection, _Mapping]]] = ...) -> None: ...
+
+class SetKnowledgeSelectionRequest(_message.Message):
+    __slots__ = ("logical_id", "version_no", "action")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    version_no: int
+    action: str
+    def __init__(self, logical_id: _Optional[str] = ..., version_no: _Optional[int] = ..., action: _Optional[str] = ...) -> None: ...
+
+class SetKnowledgeSelectionResponse(_message.Message):
+    __slots__ = ("status", "selection")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    SELECTION_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    selection: KnowledgeSelection
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., selection: _Optional[_Union[KnowledgeSelection, _Mapping]] = ...) -> None: ...
+
+class CopyPlatformKnowledgeRequest(_message.Message):
+    __slots__ = ("logical_id", "version_no", "idem_key", "title")
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    IDEM_KEY_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    logical_id: str
+    version_no: int
+    idem_key: str
+    title: str
+    def __init__(self, logical_id: _Optional[str] = ..., version_no: _Optional[int] = ..., idem_key: _Optional[str] = ..., title: _Optional[str] = ...) -> None: ...
+
+class CopyPlatformKnowledgeResponse(_message.Message):
+    __slots__ = ("status", "doc")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    DOC_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    doc: KnowledgeDoc
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., doc: _Optional[_Union[KnowledgeDoc, _Mapping]] = ...) -> None: ...
+
+class PublishProjectKnowledgeRequest(_message.Message):
+    __slots__ = ("doc_id", "preview", "title", "collection", "idem_key")
+    DOC_ID_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    IDEM_KEY_FIELD_NUMBER: _ClassVar[int]
+    doc_id: str
+    preview: bool
+    title: str
+    collection: str
+    idem_key: str
+    def __init__(self, doc_id: _Optional[str] = ..., preview: _Optional[bool] = ..., title: _Optional[str] = ..., collection: _Optional[str] = ..., idem_key: _Optional[str] = ...) -> None: ...
+
+class PublishProjectKnowledgeResponse(_message.Message):
+    __slots__ = ("status", "preview", "sanitized_title", "sanitized_content", "sanitized_meta", "redacted_fields", "logical_id", "version_no", "version")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_FIELD_NUMBER: _ClassVar[int]
+    SANITIZED_TITLE_FIELD_NUMBER: _ClassVar[int]
+    SANITIZED_CONTENT_FIELD_NUMBER: _ClassVar[int]
+    SANITIZED_META_FIELD_NUMBER: _ClassVar[int]
+    REDACTED_FIELDS_FIELD_NUMBER: _ClassVar[int]
+    LOGICAL_ID_FIELD_NUMBER: _ClassVar[int]
+    VERSION_NO_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    preview: bool
+    sanitized_title: str
+    sanitized_content: str
+    sanitized_meta: str
+    redacted_fields: _containers.RepeatedScalarFieldContainer[str]
+    logical_id: str
+    version_no: int
+    version: PlatformKnowledgeVersion
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., preview: _Optional[bool] = ..., sanitized_title: _Optional[str] = ..., sanitized_content: _Optional[str] = ..., sanitized_meta: _Optional[str] = ..., redacted_fields: _Optional[_Iterable[str]] = ..., logical_id: _Optional[str] = ..., version_no: _Optional[int] = ..., version: _Optional[_Union[PlatformKnowledgeVersion, _Mapping]] = ...) -> None: ...
+
+class GetKnowledgeScopeRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class KnowledgeScope(_message.Message):
+    __slots__ = ("system_release", "system_manifest_hash", "system_docs", "selected_platform_docs", "project_docs", "selected_versions")
+    SYSTEM_RELEASE_FIELD_NUMBER: _ClassVar[int]
+    SYSTEM_MANIFEST_HASH_FIELD_NUMBER: _ClassVar[int]
+    SYSTEM_DOCS_FIELD_NUMBER: _ClassVar[int]
+    SELECTED_PLATFORM_DOCS_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_DOCS_FIELD_NUMBER: _ClassVar[int]
+    SELECTED_VERSIONS_FIELD_NUMBER: _ClassVar[int]
+    system_release: str
+    system_manifest_hash: str
+    system_docs: int
+    selected_platform_docs: int
+    project_docs: int
+    selected_versions: _containers.RepeatedCompositeFieldContainer[PlatformKnowledgeVersion]
+    def __init__(self, system_release: _Optional[str] = ..., system_manifest_hash: _Optional[str] = ..., system_docs: _Optional[int] = ..., selected_platform_docs: _Optional[int] = ..., project_docs: _Optional[int] = ..., selected_versions: _Optional[_Iterable[_Union[PlatformKnowledgeVersion, _Mapping]]] = ...) -> None: ...
+
+class GetKnowledgeScopeResponse(_message.Message):
+    __slots__ = ("status", "scope")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    scope: KnowledgeScope
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., scope: _Optional[_Union[KnowledgeScope, _Mapping]] = ...) -> None: ...
+
+class QuarantineItem(_message.Message):
+    __slots__ = ("id", "kind", "legacy_id", "reason", "status", "title", "summary", "created_at", "updated_at", "disposition", "disposition_ref")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    LEGACY_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    DISPOSITION_FIELD_NUMBER: _ClassVar[int]
+    DISPOSITION_REF_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    kind: str
+    legacy_id: str
+    reason: str
+    status: str
+    title: str
+    summary: str
+    created_at: str
+    updated_at: str
+    disposition: str
+    disposition_ref: str
+    def __init__(self, id: _Optional[int] = ..., kind: _Optional[str] = ..., legacy_id: _Optional[str] = ..., reason: _Optional[str] = ..., status: _Optional[str] = ..., title: _Optional[str] = ..., summary: _Optional[str] = ..., created_at: _Optional[str] = ..., updated_at: _Optional[str] = ..., disposition: _Optional[str] = ..., disposition_ref: _Optional[str] = ...) -> None: ...
+
+class ListQuarantineItemsRequest(_message.Message):
+    __slots__ = ("page", "kind", "status")
+    PAGE_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    page: _common_pb2.PageRequest
+    kind: str
+    status: str
+    def __init__(self, page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., kind: _Optional[str] = ..., status: _Optional[str] = ...) -> None: ...
+
+class ListQuarantineItemsResponse(_message.Message):
+    __slots__ = ("status", "items", "page")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    PAGE_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    items: _containers.RepeatedCompositeFieldContainer[QuarantineItem]
+    page: _common_pb2.PageResponse
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., items: _Optional[_Iterable[_Union[QuarantineItem, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageResponse, _Mapping]] = ...) -> None: ...
+
+class GetQuarantineItemRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    def __init__(self, id: _Optional[int] = ...) -> None: ...
+
+class GetQuarantineItemResponse(_message.Message):
+    __slots__ = ("status", "item", "preview", "preview_format", "preview_meta", "available_actions")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    ITEM_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_FORMAT_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_META_FIELD_NUMBER: _ClassVar[int]
+    AVAILABLE_ACTIONS_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    item: QuarantineItem
+    preview: str
+    preview_format: str
+    preview_meta: str
+    available_actions: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., item: _Optional[_Union[QuarantineItem, _Mapping]] = ..., preview: _Optional[str] = ..., preview_format: _Optional[str] = ..., preview_meta: _Optional[str] = ..., available_actions: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class DisposeQuarantineItemRequest(_message.Message):
+    __slots__ = ("id", "action", "project_id", "dest_dir", "preview", "confirm", "idem_key", "title", "collection")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    DEST_DIR_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_FIELD_NUMBER: _ClassVar[int]
+    IDEM_KEY_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    COLLECTION_FIELD_NUMBER: _ClassVar[int]
+    id: int
+    action: str
+    project_id: str
+    dest_dir: str
+    preview: bool
+    confirm: bool
+    idem_key: str
+    title: str
+    collection: str
+    def __init__(self, id: _Optional[int] = ..., action: _Optional[str] = ..., project_id: _Optional[str] = ..., dest_dir: _Optional[str] = ..., preview: _Optional[bool] = ..., confirm: _Optional[bool] = ..., idem_key: _Optional[str] = ..., title: _Optional[str] = ..., collection: _Optional[str] = ...) -> None: ...
+
+class DisposeQuarantineItemResponse(_message.Message):
+    __slots__ = ("status", "preview", "action", "result_ref", "message", "preview_title", "preview_content", "preview_meta", "redacted_fields")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    RESULT_REF_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_TITLE_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_CONTENT_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_META_FIELD_NUMBER: _ClassVar[int]
+    REDACTED_FIELDS_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    preview: bool
+    action: str
+    result_ref: str
+    message: str
+    preview_title: str
+    preview_content: str
+    preview_meta: str
+    redacted_fields: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., preview: _Optional[bool] = ..., action: _Optional[str] = ..., result_ref: _Optional[str] = ..., message: _Optional[str] = ..., preview_title: _Optional[str] = ..., preview_content: _Optional[str] = ..., preview_meta: _Optional[str] = ..., redacted_fields: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class QuarantineKindCount(_message.Message):
+    __slots__ = ("kind", "count")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    COUNT_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    count: int
+    def __init__(self, kind: _Optional[str] = ..., count: _Optional[int] = ...) -> None: ...
+
+class GetIsolationStatusRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetIsolationStatusResponse(_message.Message):
+    __slots__ = ("status", "state", "quarantined_items", "by_kind", "updated_at")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    QUARANTINED_ITEMS_FIELD_NUMBER: _ClassVar[int]
+    BY_KIND_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    status: _common_pb2.Status
+    state: str
+    quarantined_items: int
+    by_kind: _containers.RepeatedCompositeFieldContainer[QuarantineKindCount]
+    updated_at: str
+    def __init__(self, status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ..., state: _Optional[str] = ..., quarantined_items: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[QuarantineKindCount, _Mapping]]] = ..., updated_at: _Optional[str] = ...) -> None: ...

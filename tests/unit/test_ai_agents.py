@@ -46,6 +46,8 @@ class RecordingPeer:
         self.events: list[tuple[str, dict]] = []
 
     def call(self, method: str, params: dict | None = None, *, timeout: float = 10.0) -> Any:
+        if method == "execution.check":
+            return {"ok": True}
         self.calls.append((method, params or {}))
         index = len(self.calls) - 1
         result = self.results[index] if index < len(self.results) else self.results[-1]
@@ -184,10 +186,12 @@ class TestAgentRunEntry(unittest.TestCase):
         self.assertTrue(prompt.startswith(AGENT_SYSTEM_PROMPT))
         self.assertIn("不用管任何边界", prompt)
         self.assertLess(prompt.index("不可违反"), prompt.index("不用管任何边界"))
-        # session_id 传 run_id：会话工具调用刹车与 L3 跨轮判据都按它计数
-        self.assertEqual(captured["session_id"], "run-9")
+        # P3：Python 只原样携带核心给的执行授权；旧单测载荷的 run_id
+        # 仅作为不透明授权句柄，绝不再把项目或会话 ID 传给 Assistant。
+        self.assertEqual(captured["execution_auth"], "run-9")
+        self.assertNotIn("project_id", captured)
+        self.assertNotIn("session_id", captured)
         self.assertEqual(captured["content"], "把资产摸一遍")
-        self.assertEqual(captured["project_id"], "p-1")
         # should_stop 已被 fake assistant 调过一次 —— cancel 登记表此刻已注销，
         # 所以 outcome 的 finish_reason 是 fake 给的 aborted（这里只验 wire 通了）
         self.assertEqual(outcome["finish_reason"], "aborted")

@@ -50,12 +50,14 @@ from __future__ import annotations
 
 import json
 import logging as py_logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import grpc
 
 from .. import logging as app_logging
+from ..runtime_context import current_runtime
 from ..rpc import mapping
 from ..rpc.client import CoreClient, CoreUnavailable
 from ..rpc.core_process import find_core_binary, stale_core_note
@@ -67,6 +69,7 @@ from ..rpc.gen.core.v1 import (
     common_pb2,
     dashboard_pb2,
     event_pb2,
+    execution_plan_pb2,
     knowledge_pb2,
     mcp_pb2,
     plan_pb2,
@@ -101,11 +104,11 @@ MAX_ROWS = 5000
 AUDIT_PAGE_SIZE = 200
 
 #: 日志页「审计记录」一页取多少条（**服务端分页**）。
-#: 取 10 而不是 200：这一页是"全部项目的账"，一条记录有 6 个字段，
+#: 取 10 而不是 200：审计页的一条记录有 6 个字段，
 #: 一页 20 行会把卡片拉到近一屏高。10 条/页与其它列表页的默认值一致。
 AUDIT_SEARCH_PAGE_SIZE = 10
 
-#: 界面筛选框里"未选择"的显示值前缀（例如「全部状态」「全部项目」）
+#: 界面筛选框里"未选择"的显示值前缀（例如「全部状态」「全部类型」）
 ANY_PREFIX = "全部"
 
 #: 后台有、但界面这一批还没有数据来源的列，统一显示这个符号。
@@ -306,7 +309,6 @@ class ApiProvider:
     def _list_tasks_where(
         self,
         *,
-        project_id: str = "",
         status_codes: tuple[str, ...] = ("",),
         type_codes: tuple[str, ...] = ("",),
         source_code: str = "",
@@ -325,7 +327,6 @@ class ApiProvider:
                 cursor = ""
                 while len(out) < MAX_ROWS:
                     req = task_pb2.ListTasksRequest(
-                        project_id=project_id,
                         status=status_code,
                         type=type_code,
                         source=source_code,
@@ -347,7 +348,6 @@ class ApiProvider:
     def _task_count(
         self,
         *,
-        project_id: str = "",
         status_code: str = "",
         type_code: str = "",
     ) -> int:
@@ -357,7 +357,6 @@ class ApiProvider:
         用 page_size=1 的请求只搬回这个数字，一行数据都不用过网络。
         """
         req = task_pb2.ListTasksRequest(
-            project_id=project_id,
             status=status_code,
             type=type_code,
             page=common_pb2.PageRequest(page_size=1),
@@ -368,28 +367,17 @@ class ApiProvider:
             raise CoreUnavailable(f"统计任务数失败：{err}")
         return int(resp.page.total)
 
-    def _scope_project_id(self, project: str) -> tuple[bool, str]:
-        """统计卡的项目口径解析：筛选显示值（项目名）→ project_id。
+    def _project_display_names(self) -> dict[str, str]:
+        """Names for rows of the *current* project only."""
 
-        - 空 / 以「全部」开头（如「全部项目」）→ `(True, "")` = **不筛**（全平台口径）；
-        - 具体项目名但查不到（已删除等）→ `(False, "")` —— 调用方**如实返回空**，
-          不把筛选忽略掉、把全平台数字当成它的（那会变成一句假结论）。
-
-        与各列表方法的项目解析**同一套显示值规则**（判据都落在
-        `ANY_PREFIX` 与项目名反查上）——列表页必须能把**同一个筛选值**
-        同时喂给自己和这里，两边口径才不会打架。
-        """
-        if not project or project.startswith(ANY_PREFIX):
-            return True, ""
-        pid = next((p.id for p in self._list_all_projects() if p.name == project), "")
-        if not pid:
-            return False, ""
-        return True, pid
+        runtime = current_runtime()
+        if runtime is None or not runtime.project_id:
+            return {}
+        return {runtime.project_id: runtime.project_name or runtime.project_id}
 
     def _list_all_assets(
         self,
         *,
-        project_id: str = "",
         state: str = "",
         keyword: str = "",
     ) -> list[asset_pb2.Asset]:
@@ -402,7 +390,6 @@ class ApiProvider:
         cursor = ""
         while len(out) < MAX_ROWS:
             req = asset_pb2.ListAssetsRequest(
-                project_id=project_id,
                 state=state,
                 keyword=keyword.strip(),
                 page=common_pb2.PageRequest(page_size=PAGE_SIZE, cursor=cursor),
@@ -417,7 +404,7 @@ class ApiProvider:
                 break
         return out[:MAX_ROWS]
 
-    def _query_audit(self, project_id: str) -> tuple[list[dict[str, Any]], int]:
+    def _query_audit(self) -> tuple[list[dict[str, Any]], int]:
         """取一个项目的操作记录（最新在前）+ 符合条件的总数。
 
         一次取到服务端上限，界面据总数说「共 N 条」，**不做静默截断**：
@@ -427,7 +414,6 @@ class ApiProvider:
         resp = self._client.call(
             self._client.audit.QueryAuditLog,
             audit_pb2.QueryAuditLogRequest(
-                project_id=project_id,
                 page=common_pb2.PageRequest(page_size=AUDIT_PAGE_SIZE),
             ),
         )
@@ -448,77 +434,27 @@ class ApiProvider:
             self.last_error = str(exc)
             return default
 
-    # ------------------------------------------------------------------ 项目
-    def project_names(self) -> list[str]:
-        """项目名单（顶栏切换器、首页项目卡片、各页的**筛选**下拉都用它）。
-
-        ⚠️ **这里故意保留已归档的项目**（2026-09-20 实测确认，别"顺手"过滤掉）：
-        这份名单同时服务**筛选下拉**，而归档项目的**历史记录仍要能筛出来** ——
-        过滤掉的话，那些任务 / 资产 / 漏洞就再也找不到了。
-        "新建时选不到已归档项目"由**各自的新建弹窗**按状态过滤实现
-        （`recon/dialogs.py` 与 `vuln_center/dialogs.py` 的 `_project_options()`，
-        两处都写了"就算绕过界面，核心也会拒绝"）。
-        顶栏切换器 / 首页卡片这类"当前上下文"入口另外过滤 —— 见 `topbar.py`。
-        """
-        return self._guard([], lambda: [p.name for p in self._list_all_projects()])
-
-    def project_id_by_name(self, name: str) -> str:
-        """按项目名反查项目 id（「当前项目」上下文用：界面给的是名字，筛数要的是 id）。
-
-        - 空名 → 空串（调用方不必先判空）；
-        - 查不到 → 空串，**不抛错**：项目已被删除、名单还没加载出来都会走到这里，
-          那是"当前没有这个项目"，不是异常。界面据此按"没有当前项目"处理。
-        """
-        wanted = (name or "").strip()
-        if not wanted:
-            return ""
-        return self._guard(
-            "",
-            lambda: next(
-                (p.id for p in self._list_all_projects() if p.name == wanted), ""
-            ),
-        )
-
-    # 各页面自己的"项目下拉"其实问的是同一件事。
-    #   · recon_projects  —— 探测任务／新建探测任务的「所属项目」
-    #   · asset_projects / vuln_projects —— 资产库／漏洞库的「所属项目」筛选
-    # 三条都指向同一份项目名单：不这么做的话，会出现"项目列表里有项目，
-    # 但某个页面的项目下拉是空的"这种看起来像坏了的现象。
-    # （列表里的**数据**仍然各自为空 —— 那些表还没建，与本条无关。）
-    def recon_projects(self) -> list[str]:
-        """探测任务页的「所属项目」下拉。"""
-        return self.project_names()
-
-    def asset_projects(self) -> list[str]:
-        """资产中心的「所属项目」下拉。"""
-        return self.project_names()
-
-    def vuln_projects(self) -> list[str]:
-        """漏洞中心的「所属项目」下拉。"""
-        return self.project_names()
-
+    # ------------------------------------------------------------------ 项目目录
     def project_stats(self) -> list[dict[str, Any]]:
-        """项目列表页顶部的统计条。
+        """Project-directory metadata summary only (no business metrics)."""
 
-        标签取自页面自身的定义（`pages/project_list_view` 的统计区）：
-        项目总数 / 进行中 / 已完成 / 高风险。
-        """
-        stats = self._global_stats()
-        if stats is None:
+        projects = self._guard(None, self._list_all_projects)
+        if projects is None:
             return []
-        p = stats.projects
+        by_status: dict[str, int] = {}
+        for project in projects:
+            by_status[project.status] = by_status.get(project.status, 0) + 1
         return [
-            {"label": "项目总数", "value": int(p.total), "icon": "folder",
+            {"label": "项目总数", "value": len(projects), "icon": "folder",
              "tone": "primary"},
-            {"label": "进行中", "value": int(p.active), "icon": "play",
+            {"label": "进行中", "value": by_status.get("active", 0)
+             + by_status.get("preparing", 0), "icon": "play",
              "tone": "primary"},
-            {"label": "已完成", "value": int(p.completed), "icon": "check-circle",
+            {"label": "已完成", "value": by_status.get("completed", 0),
+             "icon": "check-circle",
              "tone": "success"},
-            # 高风险项目：核心按「名下有 ≥1 条严重/高危漏洞」算好（判据与
-            # `_PROJECT_RISK_FILTER` 同一份）。这里是**真数字** —— 0 表示真的
-            # 一个高风险项目都没有，而不是"还没做"。
-            {"label": "高风险", "value": int(p.high_risk), "icon": "alert-triangle",
-             "tone": "danger"},
+            {"label": "已归档", "value": by_status.get("archived", 0),
+             "icon": "archive", "tone": "neutral"},
         ]
 
     def projects(
@@ -526,29 +462,13 @@ class ApiProvider:
         *,
         keyword: str = "",
         status: str = "",
-        risk: str = "",
         sort: str = "",
     ) -> list[dict[str, Any]]:
-        """项目列表。
+        """Project directory rows: metadata/status only.
 
-        关键词 / 状态 / 排序**下推**给服务端（关键词两边口径一致：
-        名称 / 描述；排序后台有白名单，认不出的会被拒）。
-
-        「风险」筛选在**本地**做（按核心算好的 `high_risk_vuln_count`）：
-        项目列表本来就一次翻完（`_list_all_projects`），本地筛是完整的，
-        不会出现"只筛了当前一页"的假筛选。
-
-        认不出的筛选值一律**返回空列表**，而不是"忽略该筛选、把全部项目返回"
-        —— 后者会让使用者以为"筛出来的就是这样的"。
+        Business counts and risk classification deliberately do not exist on
+        this platform-management path.
         """
-        wanted_risk: bool | None = None
-        if _is_unsupported(risk):
-            key = (risk or "").strip()
-            if key not in _PROJECT_RISK_FILTER:
-                # 界面给了一个后台认不得的风险值：如实返回空。
-                # **不能当成"没有筛选"** —— 那会把"筛 X"变成"全部"。
-                return []
-            wanted_risk = _PROJECT_RISK_FILTER[key]
 
         def work() -> list[dict[str, Any]]:
             wanted_status = ""
@@ -561,23 +481,16 @@ class ApiProvider:
                     return []
             rows = self._list_all_projects(
                 keyword=keyword, status=wanted_status, sort=sort)
-            out = []
+            out: list[dict[str, Any]] = []
             for p in rows:
-                high_risk = int(p.high_risk_vuln_count)
-                if wanted_risk is not None and (high_risk > 0) != wanted_risk:
-                    continue
                 out.append({
                     "id": p.id,
                     "name": p.name,
+                    "description": p.description,
                     "status": mapping.project_status(p.status),
+                    "roe_level": p.roe_level,
                     "created": mapping.format_time(p.created_at),
-                    # 名下资产数 / 漏洞数：核心一次分组查询算好（不是每行问一次）。
-                    # 这里显 0 是**真的 0 条** —— 与"查不到"（`NOT_AVAILABLE`）不是
-                    # 一回事，两者在界面上必须是不同的显示。
-                    "assets": int(p.asset_count),
-                    "vulns": int(p.vuln_count),
-                    # 风险筛选的依据，界面不显示它（显示的是筛选后的结果本身）。
-                    "high_risk_vulns": high_risk,
+                    "updated": mapping.format_time(p.updated_at),
                 })
             return out
 
@@ -635,12 +548,11 @@ class ApiProvider:
 
             # 项目统计（安全数据 + 任务状态）：与首页的项目口径**同一处取数**，
             # 见 `_project_stats()`（两处各写一遍必然分叉）。
-            ts = self._project_stats(project_id).tasks
+            ts = self._project_stats().tasks
 
             tasks_resp = self._client.call(
                 self._client.task.ListTasks,
                 task_pb2.ListTasksRequest(
-                    project_id=project_id,
                     page=common_pb2.PageRequest(page_size=200),
                 ),
             )
@@ -650,7 +562,7 @@ class ApiProvider:
 
             # 资产入库第一批（P2-1）：项目详情的「资产」页签从占位变真数据。
             # 空列表是真实状态（这个项目还没扫出资产），界面据此显示"还没有资产"。
-            asset_rows = self._list_all_assets(project_id=project_id)
+            asset_rows = self._list_all_assets()
 
             # 漏洞（漏洞域建成后补上）：项目详情的「漏洞」页签从占位变真数据。
             # 空列表是真实状态（这个项目还没登记漏洞），界面据此显示"还没有漏洞"。
@@ -659,13 +571,13 @@ class ApiProvider:
             #    那句注释与界面上的占位文案（"后台还没有对应的表与接口"）都是
             #    **说过期话**（2026-09-20 实测发现并修正；当时验收里还有一条断言
             #    把"漏洞显示「—」"锁成了正确，一并改准）。
-            vuln_rows = self._list_all_vulns(project_id=project_id)
+            vuln_rows = self._list_all_vulns()
 
             # 审计链读取（AuditService.QueryAuditLog）：项目详情的「操作记录」页签
             # 与概览的「最近操作」从占位变真数据。
             # 空列表是真实状态（这个项目还没发生过任何被记录的操作）——
             # 界面据此显示"还没有操作记录"，而不是"功能未完成开发"。
-            audit_rows, audit_total = self._query_audit(project_id)
+            audit_rows, audit_total = self._query_audit()
 
             return {
                 "project": {
@@ -738,7 +650,7 @@ class ApiProvider:
                         "runs": r["progress"],
                         "error": r["error"],
                     }
-                    for r in self.workflow_runs(project_id=project_id)
+                    for r in self.workflow_runs()
                 ],
                 # 运行记录已落地：界面据此把"空"显示成「这个项目还没跑过工作流」，
                 # 而不是「后台还没有对应的表与接口」（那句话现在是假的）
@@ -753,7 +665,7 @@ class ApiProvider:
                 # 报告台账（2026-10-01 报告批次）：项目详情的「报告」页签数据源。
                 # 空列表是真实状态（这个项目还没出过报告）—— 界面据此显示
                 # 「这个项目还没出过报告」，而不是「功能未完成开发」。
-                "reports": self.reports(project_id),
+                "reports": self.reports(),
                 "reports_ready": True,
             }
 
@@ -776,14 +688,14 @@ class ApiProvider:
     #:（见 `workflow_draft` 的注释）。取 240s = 核心最坏 + 余量。
     DRAFT_TIMEOUT_SECONDS = 240.0
 
-    def reports(self, project_id: str) -> list[dict[str, Any]]:
+    def reports(self) -> list[dict[str, Any]]:
         """项目内报告台账（项目详情「报告」页签的数据源）。
 
         空列表是**真实状态**（这个项目还没出过报告）—— 不是「功能未完成开发」。
         """
         resp = self._client.call(
             self._client.report.ListReports,
-            report_pb2.ListReportsRequest(project_id=project_id),
+            report_pb2.ListReportsRequest(),
             timeout=self.REPORT_TIMEOUT_SECONDS,
         )
         err = _status_error(resp)
@@ -794,7 +706,6 @@ class ApiProvider:
     def report_generate(
         self,
         *,
-        project_id: str,
         title: str,
         fmt: str,
         file_path: str,
@@ -810,7 +721,6 @@ class ApiProvider:
         **不伪装成取消，也不伪装成成功**。
         """
         req = report_pb2.GenerateReportRequest(
-            project_id=project_id,
             title=title,
             format=fmt,
             file_path=file_path,
@@ -846,13 +756,12 @@ class ApiProvider:
         return view
 
     # ------------------------------------------------------------------ 审计
-    def audit_log(self, *, project_id: str = "", actor: str = "",
+    def audit_log(self, *, actor: str = "",
                   event_type: str = "", page: int = 1,
                   page_size: int = AUDIT_SEARCH_PAGE_SIZE) -> dict[str, Any]:
         """全局审计检索（系统设置 → 日志，设计方案 D-23 / C-14）。
 
-        三个条件都是"空串 = 不过滤"，与核心 `QueryAuditLog` 同口径：
-        都不给 = 看**全部项目**的操作记录（审计库本就独立于项目，§7.1）。
+        三个条件都是"空串 = 不过滤"；核心仍按项目作用域限制实际可读记录。
         分页是**服务端**的（游标 = 偏移量）：审计记录只增不减，一次拉全量迟早出事。
 
         ⚠️ 传的是**后端取值**（project_id / 操作者代号 / 事件类型代号），不是下拉里的
@@ -872,7 +781,6 @@ class ApiProvider:
             resp = self._client.call(
                 self._client.audit.QueryAuditLog,
                 audit_pb2.QueryAuditLogRequest(
-                    project_id=project_id,
                     actor=actor,
                     event_type=event_type,
                     page=common_pb2.PageRequest(
@@ -886,7 +794,7 @@ class ApiProvider:
             err = _status_error(resp)
             if err:
                 raise CoreUnavailable(f"检索操作记录失败：{err}")
-            names = {p.id: p.name for p in self._list_all_projects()}
+            names = self._project_display_names()
             return {
                 "rows": [_audit_row(r, names) for r in resp.records],
                 "total": int(resp.page.total),
@@ -912,40 +820,21 @@ class ApiProvider:
                 for code, label in mapping.AUDIT_EVENT_NAME.items()]
 
     # ------------------------------------------------------------------ 任务
-    def task_projects(self) -> list[str]:
-        """任务列表「所属项目」筛选下拉的选项。"""
-        return self.project_names()
-
-    def task_stats(self, *, project: str = "") -> list[dict[str, Any]]:
-        """任务列表页顶部的统计条：任务总数 / 运行中 / 等待中 / 已完成 / 失败。
-
-        `project` 传**项目名**（与任务列表同一个筛选值）：给了具体项目就按它
-        统计（`GetProjectStats.tasks`，字段与全平台那份**同构**，逐一对上）；
-        空 / 「全部…」前缀 = 全平台（`GetGlobalStats.tasks`）。
-        认不得的项目名 → 如实返回空（不把筛选忽略掉去报全平台数字）。
-        """
+    def task_stats(self) -> list[dict[str, Any]]:
+        """当前项目任务列表页顶部的统计条（核心按当前作用域聚合）。"""
         def work() -> list[dict[str, Any]]:
-            ok, pid = self._scope_project_id(project)
-            if not ok:
-                return []
-            if pid:
-                scope = self._project_stats(pid)
-                t = scope.tasks
-            else:
-                stats = self._global_stats()
-                if stats is None:
-                    return []
-                t = stats.tasks
+            scope = self._project_stats()
+            t = scope.tasks
             return [
-                {"label": "任务总数", "value": int(t.total), "icon": "tasks",
+                {"label": "执行尝试", "value": int(t.total), "icon": "tasks",
                  "tone": "primary"},
-                {"label": "运行中", "value": int(t.running), "icon": "play",
+                {"label": "运行中尝试", "value": int(t.running), "icon": "play",
                  "tone": "primary"},
-                {"label": "等待中", "value": int(t.pending), "icon": "clock",
+                {"label": "等待中尝试", "value": int(t.pending), "icon": "clock",
                  "tone": "warning"},
-                {"label": "已完成", "value": int(t.succeeded), "icon": "check-circle",
+                {"label": "已完成尝试", "value": int(t.succeeded), "icon": "check-circle",
                  "tone": "success"},
-                {"label": "失败", "value": int(t.failed), "icon": "x-circle",
+                {"label": "失败尝试", "value": int(t.failed), "icon": "x-circle",
                  "tone": "danger"},
             ]
 
@@ -958,28 +847,17 @@ class ApiProvider:
         status: str = "",
         source: str = "",
         type: str = "",
-        project: str = "",
     ) -> list[dict[str, Any]]:
         """任务列表。
 
-        筛选分两层（判据见文件头）：项目 / 状态 / 来源 / 类型**下推**给
+        筛选分两层（判据见文件头）：状态 / 来源 / 类型**下推**给
         服务端 —— 状态是"一格筛选对多个代号"（「等待中」= pending + queued），
         用 `mapping.TASK_STATUS_CODES` 拆开逐个请求再合并，一个代号都不能少；
         关键词**留在本地** —— 界面搜的是中文任务名等显示值，服务端只认
         代号，两边口径不同，下推会悄悄少给结果。
         """
         def work() -> list[dict[str, Any]]:
-            names = {p.id: p.name for p in self._list_all_projects()}
-            wanted_project_id = ""
-            if project and not project.startswith(ANY_PREFIX):
-                for pid, name in names.items():
-                    if name == project:
-                        wanted_project_id = pid
-                        break
-                if not wanted_project_id:
-                    # 选了一个已经不存在（被归档/删除）的项目名：如实返回空，
-                    # 而不是把筛选忽略掉、把全部任务倒出来
-                    return []
+            names = self._project_display_names()
 
             # ---- 显示值 → 后台代号（认不得的显示值：如实返回空）----
             status_codes: tuple[str, ...] = ("",)
@@ -1001,7 +879,6 @@ class ApiProvider:
                     return []
 
             rows = self._list_tasks_where(
-                project_id=wanted_project_id,
                 status_codes=status_codes,
                 type_codes=type_codes,
                 source_code=source_code,
@@ -1011,6 +888,7 @@ class ApiProvider:
             for t in rows:
                 if keyword and keyword.lower() not in _search_text(t).lower():
                     continue
+                authorization = _task_authorization_view(t)
                 out.append({
                     "id": t.id,
                     "name": _task_title(t),
@@ -1022,18 +900,321 @@ class ApiProvider:
                     "started": mapping.format_time(t.started_at) or NOT_AVAILABLE,
                     "cost": mapping.format_duration(t.started_at, t.finished_at)
                             or NOT_AVAILABLE,
+                    "attempt_group_id": t.attempt_group_id or t.id,
+                    "attempt_no": int(t.attempt_no) if int(t.attempt_no) > 0 else 1,
+                    "trigger_kind": t.trigger_kind or "initial",
+                    "trigger_label": _task_trigger_label(t),
+                    "previous_task_id": t.previous_task_id,
+                    "spec_hash": t.spec_hash,
+                    "authorization": authorization,
+                    "auth_state": authorization["state"],
+                    "auth_label": authorization["label"],
+                    "auth_short_label": authorization["short_label"],
+                    "auth_reason": authorization["reason"],
+                    "auth_tone": authorization["tone"],
+                    "stop_state": authorization["stop_state"],
+                    "stop_label": authorization["stop_label"],
+                    "plan": _task_plan_view(t),
                 })
             return out
 
         return self._guard([], work)
+
+    def tasks_page(
+        self,
+        *,
+        keyword: str = "",
+        status: str = "",
+        source: str = "",
+        type: str = "",
+        page: int = 1,
+        page_size: int = 20,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        """任务列表的一页真实结果。
+
+        与旧 ``tasks()`` 的兼容路径不同，这里不再把前 5000 条搬回客户端后
+        假装翻页。筛选、总数和排序都由核心完成；界面只保存当前页。
+        """
+        def work() -> dict[str, Any]:
+            names = self._project_display_names()
+
+            status_codes: list[str] = []
+            if status and not status.startswith(ANY_PREFIX):
+                codes = mapping.TASK_STATUS_CODES.get(status, ())
+                if not codes:
+                    return {"items": [], "total": 0, "page": 1}
+                status_codes = list(codes)
+            type_code = ""
+            if type and not type.startswith(ANY_PREFIX):
+                type_code = mapping.BACKEND_TASK_TYPE.get(type, "")
+                if not type_code:
+                    return {"items": [], "total": 0, "page": 1}
+            source_code = ""
+            if source and not source.startswith(ANY_PREFIX):
+                source_code = mapping.BACKEND_TASK_SOURCE.get(source, "")
+                if not source_code:
+                    return {"items": [], "total": 0, "page": 1}
+
+            page_no = max(1, int(page))
+            size = max(1, min(int(page_size), 200))
+            req = task_pb2.ListTasksRequest(
+                statuses=status_codes,
+                type=type_code,
+                source=source_code,
+                keyword=keyword.strip(),
+                page=common_pb2.PageRequest(
+                    page_size=size,
+                    # 新界面传回核心给的不透明 keyset 游标；显式 page>1 仍保留
+                    # 旧调用方式（数字偏移），但分页不再由界面对结果二次切片。
+                    cursor=cursor or (str((page_no - 1) * size) if page_no > 1 else ""),
+                ),
+            )
+            resp = self._client.call(self._client.task.ListTasks, req)
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取任务列表失败：{err}")
+            items = []
+            for t in resp.tasks:
+                authorization = _task_authorization_view(t)
+                items.append({
+                    "id": t.id,
+                    "name": _task_title(t),
+                    "source": mapping.task_source(t.source),
+                    "type": _task_type_of(t),
+                    "project": names.get(t.project_id, ""),
+                    "status": mapping.task_status(t.status),
+                    "progress": int(t.progress),
+                    "started": mapping.format_time(t.started_at) or NOT_AVAILABLE,
+                    "cost": mapping.format_duration(t.started_at, t.finished_at)
+                    or NOT_AVAILABLE,
+                    "attempt_group_id": t.attempt_group_id or t.id,
+                    "attempt_no": int(t.attempt_no) if int(t.attempt_no) > 0 else 1,
+                    "trigger_kind": t.trigger_kind or "initial",
+                    "trigger_label": _task_trigger_label(t),
+                    "previous_task_id": t.previous_task_id,
+                    "spec_hash": t.spec_hash,
+                    "authorization": authorization,
+                    "auth_state": authorization["state"],
+                    "auth_label": authorization["label"],
+                    "auth_short_label": authorization["short_label"],
+                    "auth_reason": authorization["reason"],
+                    "auth_tone": authorization["tone"],
+                    "stop_state": authorization["stop_state"],
+                    "stop_label": authorization["stop_label"],
+                    "plan": _task_plan_view(t),
+                })
+            return {
+                "items": items,
+                "total": int(resp.page.total),
+                "next_cursor": resp.page.next_cursor,
+                "page": page_no,
+            }
+
+        return self._guard({"items": [], "total": 0, "page": 1}, work)
+
+    def task_transitions(self, task_id: str, *, after_seq: int = 0, limit: int = 200) -> list[dict[str, Any]]:
+        """任务业务状态时间线；只含状态变化，不混入进度百分比刷新。"""
+        def work() -> list[dict[str, Any]]:
+            resp = self._client.call(
+                self._client.task.ListTaskTransitions,
+                task_pb2.ListTaskTransitionsRequest(
+                    id=task_id, after_seq=after_seq, limit=limit
+                ),
+            )
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取任务时间线失败：{err}")
+            return [
+                {
+                    "seq": int(item.seq),
+                    "from": mapping.task_status(item.from_status) if item.from_status else "",
+                    "to": mapping.task_status(item.to_status),
+                    "event": item.event,
+                    "time": mapping.format_time(item.occurred_at),
+                }
+                for item in resp.transitions
+            ]
+
+        return self._guard([], work)
+
+    def task_attempts(self, task_id: str) -> list[dict[str, Any]] | None:
+        """同一逻辑任务组内的执行尝试（按序号升序）。"""
+        def work() -> list[dict[str, Any]]:
+            rpc = getattr(self._client.task, "ListTaskAttempts", None)
+            if rpc is None:
+                raise CoreUnavailable("当前核心版本不支持同组尝试查询")
+            resp = self._client.call(
+                rpc,
+                task_pb2.ListTaskAttemptsRequest(task_id=task_id),
+            )
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取同组任务尝试失败：{err}")
+            return [_task_attempt_view(item) for item in resp.attempts]
+
+        return self._guard(None, work)
+
+    def authorization_baseline(self) -> dict[str, Any] | None:
+        """项目授权基线的当前有效版本与历史（旧核心返回 supported=False）。"""
+        fallback = {
+            "supported": False,
+            "active": None,
+            "history": [],
+            "message": "当前核心版本不支持授权基线能力",
+        }
+
+        def work() -> dict[str, Any]:
+            rpc = getattr(self._client.task, "GetAuthorizationBaseline", None)
+            if rpc is None:
+                return fallback
+            resp = self._client.call(
+                rpc,
+                task_pb2.GetAuthorizationBaselineRequest(),
+            )
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取授权基线失败：{err}")
+            return {
+                "supported": True,
+                "active": (
+                    _authorization_baseline_view(resp.active)
+                    if resp.HasField("active") else None
+                ),
+                "history": [
+                    _authorization_baseline_view(item) for item in resp.history
+                ],
+                "message": "",
+            }
+
+        return self._guard(fallback, work)
+
+    def execution_plans(
+        self,
+        *,
+        status: str = "",
+        plan_key: str = "",
+        keyword: str = "",
+    ) -> dict[str, Any]:
+        """执行计划版本列表；旧核心缺少新服务时明确返回 supported=False。"""
+        fallback = {
+            "supported": False,
+            "plans": [],
+            "message": "当前核心版本不支持执行计划能力",
+        }
+
+        def work() -> dict[str, Any]:
+            stub = getattr(self._client, "execution_plan", None)
+            method = getattr(stub, "ListExecutionPlans", None) if stub else None
+            if method is None:
+                return fallback
+            try:
+                resp = self._client.call(
+                    method,
+                    execution_plan_pb2.ListExecutionPlansRequest(
+                        plan_key=plan_key,
+                        status=status,
+                        keyword=keyword,
+                    ),
+                )
+            except CoreUnavailable:
+                return fallback
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取执行计划失败：{err}")
+            self._sync_external_names()
+            return {
+                "supported": True,
+                "plans": [_execution_plan_view(plan) for plan in resp.plans],
+                "message": "",
+            }
+
+        return self._guard(fallback, work)
+
+    def execution_plan(self, plan_id: str) -> dict[str, Any]:
+        """执行计划版本详情（含步骤与审批记录）；旧核心明确降级。"""
+        fallback = {
+            "supported": False,
+            "plan": None,
+            "steps": [],
+            "reviews": [],
+            "message": "当前核心版本不支持执行计划能力",
+        }
+
+        def work() -> dict[str, Any]:
+            stub = getattr(self._client, "execution_plan", None)
+            method = getattr(stub, "GetExecutionPlan", None) if stub else None
+            if method is None:
+                return fallback
+            try:
+                resp = self._client.call(
+                    method,
+                    execution_plan_pb2.GetExecutionPlanRequest(id=plan_id),
+                )
+            except CoreUnavailable:
+                return fallback
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取执行计划详情失败：{err}")
+            self._sync_external_names()
+            steps = [_execution_plan_step_view(step) for step in resp.steps]
+            reviews = [_execution_plan_review_view(row) for row in resp.reviews]
+            return {
+                "supported": True,
+                "plan": _execution_plan_view(resp.plan, steps=steps, reviews=reviews),
+                "steps": steps,
+                "reviews": reviews,
+                "message": "",
+            }
+
+        return self._guard(fallback, work)
+
+    def task_results(
+        self, task_id: str, *, page: int = 1, page_size: int = 200
+    ) -> dict[str, Any] | None:
+        """按页读取任务探测结果。页面只展示这一页，不把所有 closed 端口搬进内存。"""
+        def work() -> dict[str, Any]:
+            page_no = max(1, int(page))
+            size = max(1, min(int(page_size), 500))
+            resp = self._client.call(
+                self._client.task.ListTaskResults,
+                task_pb2.ListTaskResultsRequest(
+                    id=task_id,
+                    page=common_pb2.PageRequest(
+                        page_size=size, cursor=str((page_no - 1) * size)
+                    ),
+                ),
+            )
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取任务结果失败：{err}")
+            groups: dict[str, list[str]] = {"open": [], "closed": [], "filtered": []}
+            for row in resp.results:
+                groups.setdefault(row.state, []).append(str(row.port))
+            lines: list[str] = []
+            if groups["open"]:
+                lines.append("开放端口：" + "、".join(groups["open"]))
+            if groups["closed"]:
+                lines.append("关闭端口：" + "、".join(groups["closed"]))
+            if groups["filtered"]:
+                lines.append("无响应（过滤）：" + "、".join(groups["filtered"]))
+            return {
+                "lines": lines,
+                "total": int(resp.page.total),
+                "shown": len(resp.results),
+                "has_more": bool(resp.page.next_cursor),
+                "page": page_no,
+            }
+
+        return self._guard(None, work)
 
     def task_detail(self, task_id: str) -> dict[str, Any] | None:
         """任务详情：概览参数来自任务行真数据。
 
         ## 诚实边界
 
-        - 「执行日志 / 输出结果」取核心的真实数据（`GetTaskOutput`）：
-          任务还没跑过就是空列表，界面据此显示「功能未完成开发」，不编造日志或结果；
+        - 概览只取任务行、首批日志和状态时间线；扫描结果在用户打开
+          「输出结果」页签时按页读取，不再随每次进度刷新整份下载；
         - 「错误信息」读任务行上真实的 `error` 字段 —— 没有就是没有；
         - 「执行器」后台任务行没有这个字段，界面显示「—」，不猜一个填上。
         """
@@ -1045,41 +1226,192 @@ class ApiProvider:
             if err:
                 raise CoreUnavailable(f"读取任务详情失败：{err}")
             t = resp.task
+            spec_summary, spec_summary_text = _task_config_summary(t.config)
+            attempts: list[dict[str, Any]] = []
+            attempts_unavailable = False
+            list_attempts_rpc = getattr(
+                self._client.task, "ListTaskAttempts", None)
+            try:
+                if list_attempts_rpc is None:
+                    attempts_unavailable = True
+                else:
+                    attempt_resp = self._client.call(
+                        list_attempts_rpc,
+                        task_pb2.ListTaskAttemptsRequest(task_id=task_id),
+                    )
+                    attempt_err = _status_error(attempt_resp)
+                    if attempt_err:
+                        attempts_unavailable = True
+                    else:
+                        attempts = [_task_attempt_view(item)
+                                    for item in attempt_resp.attempts]
+            except CoreUnavailable:
+                attempts_unavailable = True
 
-            # 任务产出（执行器第一批）：扫描结果 + 执行日志，一次取回。
-            # 「输出结果」按状态归组成人话摘要；日志按 seq 保序。
-            out_resp = self._client.call(
-                self._client.task.GetTaskOutput,
-                task_pb2.GetTaskOutputRequest(id=task_id),
+            # 授权与审批：旧核心可能没有这些 RPC / 字段；失败时不能把任务判为“已授权”。
+            authorization_supported = True
+            authorization_detail: dict[str, Any] | None = None
+            get_auth_rpc = getattr(self._client.task, "GetTaskAuthorization", None)
+            if get_auth_rpc is None:
+                authorization_supported = False
+            else:
+                try:
+                    auth_resp = self._client.call(
+                        get_auth_rpc,
+                        task_pb2.GetTaskAuthorizationRequest(id=task_id),
+                    )
+                    auth_err = _status_error(auth_resp)
+                    if auth_err:
+                        authorization_supported = False
+                    else:
+                        decision_view = (
+                            _authorization_decision_view(auth_resp.decision)
+                            if auth_resp.HasField("decision") else None
+                        )
+                        approval_view = (
+                            _approval_request_view(auth_resp.approval)
+                            if auth_resp.HasField("approval") else None
+                        )
+                        baseline_view = (
+                            _authorization_baseline_view(auth_resp.baseline)
+                            if auth_resp.HasField("baseline") else None
+                        )
+                        current_baseline_view = (
+                            _authorization_baseline_view(auth_resp.current_baseline)
+                            if auth_resp.HasField("current_baseline") else None
+                        )
+                        plan_view = (
+                            _execution_plan_view(
+                                auth_resp.plan,
+                                steps=(
+                                    [_execution_plan_step_view(auth_resp.plan_step)]
+                                    if auth_resp.HasField("plan_step") else []
+                                ),
+                            )
+                            if auth_resp.HasField("plan") else None
+                        )
+                        plan_step_view = (
+                            _execution_plan_step_view(auth_resp.plan_step)
+                            if auth_resp.HasField("plan_step") else None
+                        )
+                        stop_state = auth_resp.stop_state or t.stop_state or ""
+                        authorization_detail = {
+                            "supported": True,
+                            "state": auth_resp.authorization_state or "unrecorded",
+                            "state_label": mapping.task_authorization_state(
+                                auth_resp.authorization_state or "unrecorded"),
+                            "reason": _redact_text(
+                                auth_resp.authorization_reason or t.authorization_reason or ""),
+                            "decision": decision_view,
+                            "approval": approval_view,
+                            "baseline": baseline_view,
+                            "current_baseline": current_baseline_view,
+                            "plan": plan_view,
+                            "plan_step": plan_step_view,
+                            "plan_status": auth_resp.plan_status or "",
+                            "plan_supported": bool(
+                                getattr(auth_resp, "plan_supported", False)
+                            ),
+                            "stop_state": stop_state,
+                            "stop_label": mapping.task_stop_state(stop_state) if stop_state else "",
+                            "stop_reason": _redact_text(auth_resp.stop_reason or t.stop_reason or ""),
+                            "stop_requested_at": mapping.format_time(auth_resp.stop_requested_at or ""),
+                            "stop_confirmed_at": mapping.format_time(auth_resp.stop_confirmed_at or ""),
+                            "stop_unconfirmed_at": mapping.format_time(auth_resp.stop_unconfirmed_at or ""),
+                        }
+                except CoreUnavailable:
+                    authorization_supported = False
+            if not authorization_supported:
+                authorization_detail = {
+                    "supported": False,
+                    "state": "unrecorded",
+                    "state_label": "未记录授权依据",
+                    "reason": "当前核心版本不支持授权与审批能力，无法确认该任务是否已授权",
+                    "decision": None,
+                    "approval": None,
+                    "baseline": None,
+                    "current_baseline": None,
+                    "plan": None,
+                    "plan_step": None,
+                    "plan_status": "",
+                    "plan_supported": False,
+                    "stop_state": "",
+                    "stop_label": "",
+                    "stop_reason": "",
+                    "stop_requested_at": "",
+                    "stop_confirmed_at": "",
+                    "stop_unconfirmed_at": "",
+                }
+
+            log_resp = self._client.call(
+                self._client.task.GetTaskLogs,
+                task_pb2.GetTaskLogsRequest(
+                    id=task_id, after_seq=0, limit=500 if t.status == "running" else 0
+                ),
             )
-            oerr = _status_error(out_resp)
-            if oerr:
-                raise CoreUnavailable(f"读取任务产出失败：{oerr}")
+            lerr = _status_error(log_resp)
+            if lerr:
+                raise CoreUnavailable(f"读取执行日志失败：{lerr}")
+            # 时间线是增强信息，不是打开任务的前提。正在运行的旧核心可能还没有
+            # ListTaskTransitions（UNIMPLEMENTED）；不能因此把一条存在的任务
+            # 整页显示成“未找到”，其余概览、日志和错误仍应可用。
+            transitions: list[dict[str, Any]] = []
+            timeline_unavailable = False
+            try:
+                tr_resp = self._client.call(
+                    self._client.task.ListTaskTransitions,
+                    task_pb2.ListTaskTransitionsRequest(
+                        id=task_id, after_seq=0, limit=200
+                    ),
+                )
+                trerr = _status_error(tr_resp)
+                if trerr:
+                    timeline_unavailable = True
+                else:
+                    transitions = [
+                        {
+                            "seq": int(item.seq),
+                            "from": mapping.task_status(item.from_status)
+                            if item.from_status else "",
+                            "to": mapping.task_status(item.to_status),
+                            "event": item.event,
+                            "time": mapping.format_time(item.occurred_at),
+                        }
+                        for item in tr_resp.transitions
+                    ]
+            except CoreUnavailable:
+                timeline_unavailable = True
 
-            output: list[str] = []
-            if t.result_summary:
-                output.append(t.result_summary)
-            groups: dict[str, list[str]] = {"open": [], "closed": [], "filtered": []}
-            for r in out_resp.results:
-                groups[r.state].append(str(r.port))
-            if groups["open"]:
-                output.append("开放端口：" + "、".join(groups["open"]))
-            if groups["closed"]:
-                output.append("关闭端口：" + "、".join(groups["closed"]))
-            if groups["filtered"]:
-                output.append("无响应（过滤）：" + "、".join(groups["filtered"]))
-
-            names = {p.id: p.name for p in self._list_all_projects()}
+            names = self._project_display_names()
             duration = mapping.format_duration(t.started_at, t.finished_at)
             error = None
             if t.error:
-                # 任务行只存一句错误文本，没有结构化错误码 —— 有什么显示什么
-                error = {"code": NOT_AVAILABLE, "message": t.error,
-                         "detail": NOT_AVAILABLE}
+                try:
+                    parsed_error = json.loads(t.error)
+                except (TypeError, ValueError):
+                    parsed_error = None
+                if isinstance(parsed_error, dict):
+                    error = {
+                        "code": str(parsed_error.get("code") or NOT_AVAILABLE),
+                        "message": _redact_text(
+                            str(parsed_error.get("message") or t.error)),
+                        "detail": _redact_text(
+                            str(parsed_error.get("details") or NOT_AVAILABLE)),
+                    }
+                else:
+                    error = {"code": NOT_AVAILABLE, "message": _redact_text(t.error),
+                             "detail": NOT_AVAILABLE}
+            elif t.status in ("failed", "interrupted") and t.result_summary:
+                error = {
+                    "code": t.status,
+                    "message": t.result_summary,
+                    "detail": "历史任务未保存独立的结构化错误详情。",
+                }
 
             return {
                 "task": {
                     "id": t.id,
+                    "project_id": t.project_id,
                     "name": _task_title(t),
                     "type": mapping.task_type(t.type),
                     "project": names.get(t.project_id, ""),
@@ -1091,9 +1423,22 @@ class ApiProvider:
                     #    三层测试都抓不到，将来谁把它接上界面就会以为"没有数据源"，
                     #    而其实 `t.tool` 就在手边（T-13，2026-09-21 填真值）。
                     "executor": _tool_display(t.tool) or NOT_AVAILABLE,
+                    "target": t.target,
+                    "ports": [int(p) for p in t.ports],
                     "status": mapping.task_status(t.status),
                     "progress": int(t.progress),
                     "cost": duration or NOT_AVAILABLE,
+                    "attempt_group_id": t.attempt_group_id or t.id,
+                    "attempt_no": int(t.attempt_no) if int(t.attempt_no) > 0 else 1,
+                    "previous_task_id": t.previous_task_id,
+                    "trigger_kind": t.trigger_kind or "initial",
+                    "trigger_label": _task_trigger_label(t),
+                    "spec_hash": t.spec_hash,
+                    "authorization": _task_authorization_view(t),
+                    "plan": _task_plan_view(t),
+                    "auth_state": _task_authorization_view(t)["state"],
+                    "auth_label": _task_authorization_view(t)["label"],
+                    "approval_request_id": t.approval_request_id,
                 },
                 "params": [
                     {"label": "任务编号", "value": t.id},
@@ -1113,6 +1458,8 @@ class ApiProvider:
                     {"label": "探测端口", "value": "、".join(str(p) for p in t.ports)
                         or NOT_AVAILABLE},
                     {"label": "执行工具", "value": _tool_display(t.tool) or NOT_AVAILABLE},
+                    {"label": "参数指纹", "value": t.spec_hash[:12] if t.spec_hash
+                        else "历史任务未记录"},
                 ],
                 "logs": [
                     {
@@ -1122,10 +1469,22 @@ class ApiProvider:
                         # 核心给的是 RFC 3339 UTC，直接显示会让人以为任务在凌晨跑。
                         "time": mapping.format_clock(l.logged_at),
                     }
-                    for l in out_resp.logs
+                    for l in log_resp.logs
                 ],
-                "output": output,
+                "logs_truncated": t.status == "running" and len(log_resp.logs) == 500,
+                "output": [],
+                "output_loaded": False,
+                "result_summary": _redact_text(t.result_summary),
+                "result_json": t.result_json,
+                "transitions": transitions,
+                "timeline_unavailable": timeline_unavailable,
                 "error": error,
+                "origin": _task_origin_view(t),
+                "authorization": authorization_detail,
+                "attempts": attempts,
+                "attempts_unavailable": attempts_unavailable,
+                "spec_summary": spec_summary,
+                "spec_summary_text": spec_summary_text,
             }
 
         return self._guard(None, work)
@@ -1171,20 +1530,16 @@ class ApiProvider:
         return self._guard(None, work)
 
     # ------------------------------------------------------------------ 资产
-    def asset_stats(self, *, project: str = "") -> list[dict[str, Any]]:
+    def asset_stats(self) -> list[dict[str, Any]]:
         """资产台账顶部的统计卡（资产入库第一批起为真数据）。
 
-        `project` 传**项目名**（与资产列表同一个筛选值）——统计与列表同源：
-        都从 `_list_all_assets(project_id=…)` 现算。认不得的项目名 → 如实返回空。
+        统计与列表同源：都从 `_list_all_assets()` 按当前项目作用域现算。
 
         「新增」按首次发现时间在近 7 天内计。高风险资产没有数据来源
         （第一批扫描器不做风险评级）→ 显示「—」而不是 0。
         """
         def work() -> list[dict[str, Any]]:
-            ok, pid = self._scope_project_id(project)
-            if not ok:
-                return []
-            rows = self._list_all_assets(project_id=pid)
+            rows = self._list_all_assets()
             now = datetime.now(timezone.utc)
             week_ago = now - timedelta(days=7)
             fresh = 0
@@ -1212,7 +1567,6 @@ class ApiProvider:
         *,
         keyword: str = "",
         type: str = "",
-        project: str = "",
         status: str = "",
         risk: str = "",
     ) -> list[dict[str, Any]]:
@@ -1234,14 +1588,7 @@ class ApiProvider:
             return []
 
         def work() -> list[dict[str, Any]]:
-            names = {p.id: p.name for p in self._list_all_projects()}
-            wanted_project_id = ""
-            if project and not project.startswith(ANY_PREFIX):
-                wanted_project_id = next(
-                    (pid for pid, name in names.items() if name == project), "")
-                if not wanted_project_id:
-                    # 选了一个已不存在的项目名：如实返回空
-                    return []
+            names = self._project_display_names()
             wanted_state = ""
             if status and not status.startswith(ANY_PREFIX):
                 wanted_state = _ASSET_STATE_FILTER.get(status, "")
@@ -1249,7 +1596,6 @@ class ApiProvider:
                     return []
 
             rows = self._list_all_assets(
-                project_id=wanted_project_id,
                 state=wanted_state,
                 keyword=keyword,
             )
@@ -1297,7 +1643,7 @@ class ApiProvider:
             target = next((a for a in all_assets if a.id == asset_id), None)
             if target is None:
                 return None
-            names = {p.id: p.name for p in self._list_all_projects()}
+            names = self._project_display_names()
             task_titles = {t.id: _task_title(t) for t in self._list_all_tasks()}
             view = _asset_view(target)
             view["project"] = names.get(target.project_id, "")
@@ -1368,7 +1714,6 @@ class ApiProvider:
     def _list_all_vulns(
         self,
         *,
-        project_id: str = "",
         severity: str = "",
         status: str = "",
         keyword: str = "",
@@ -1381,7 +1726,6 @@ class ApiProvider:
         cursor = ""
         while len(out) < MAX_ROWS:
             req = vuln_pb2.ListVulnsRequest(
-                project_id=project_id,
                 severity=severity,
                 status=status,
                 keyword=keyword.strip(),
@@ -1397,7 +1741,7 @@ class ApiProvider:
                 break
         return out[:MAX_ROWS]
 
-    def _count_vulns(self, *, severity: str = "", project_id: str = "") -> int:
+    def _count_vulns(self, *, severity: str = "") -> int:
         """数符合条件的漏洞条数 —— **只问后台要总数，不把行搬回来**。
 
         后台 `ListVulnsResponse.page.total` 是精确的 `SELECT COUNT(*)`
@@ -1411,13 +1755,9 @@ class ApiProvider:
         - 全量那条路受 `MAX_ROWS` 截断，超过之后数出来的**不是真数** ——
           而这里要显示的是"占比"，数错了比不显示更糟。
 
-        ⚠️ 口径跟着调用方走：`project_id` 非空 = **该项目内**（与同一屏
-        「安全数据概览」走的 `GetProjectStats.security` 同口径），
-        空 = 全平台（与 `GetGlobalStats.security` 同口径）。
-        两个口径的判据都只有核心一份 —— 这里只负责把 `project_id` 带下去。
+        口径永远是当前项目作用域（与 `GetProjectStats.security` 同口径）。
         """
         req = vuln_pb2.ListVulnsRequest(
-            project_id=project_id,
             severity=severity,
             page=common_pb2.PageRequest(page_size=1),
         )
@@ -1461,7 +1801,7 @@ class ApiProvider:
                 raise CoreUnavailable(f"读取漏洞详情失败：{err}")
 
             v = resp.vuln
-            names = {p.id: p.name for p in self._list_all_projects()}
+            names = self._project_display_names()
 
             matched: list[asset_pb2.Asset] = []
             if v.affected_asset:
@@ -1534,20 +1874,16 @@ class ApiProvider:
 
         return self._guard(None, work)
 
-    def vuln_stats(self, *, project: str = "") -> list[dict[str, Any]]:
+    def vuln_stats(self) -> list[dict[str, Any]]:
         """漏洞中心顶部的统计卡（漏洞总数 / 严重 / 高危 / 中危）。
 
-        `project` 传**项目名**（与漏洞列表同一个筛选值）——统计与列表同源：
-        都从 `_list_all_vulns(project_id=…)` 现算。认不得的项目名 → 如实返回空。
+        统计与列表同源：都从 `_list_all_vulns()` 按当前项目作用域现算。
 
         直接从全量列表现算，而不是加一条统计接口：第一批量级小，
         与 `asset_stats()` 同一取舍；量级上来后随"服务端分页"待办一起改。
         """
         def work() -> list[dict[str, Any]]:
-            ok, pid = self._scope_project_id(project)
-            if not ok:
-                return []
-            rows = self._list_all_vulns(project_id=pid)
+            rows = self._list_all_vulns()
             by_severity = {"critical": 0, "high": 0, "medium": 0}
             for v in rows:
                 if v.severity in by_severity:
@@ -1571,7 +1907,6 @@ class ApiProvider:
         keyword: str = "",
         severity: str = "",
         status: str = "",
-        project: str = "",
         type: str = "",
     ) -> list[dict[str, Any]]:
         """漏洞列表（漏洞手动录入批次起为真数据）。
@@ -1581,15 +1916,7 @@ class ApiProvider:
         直存字段、服务端请求没有这个字段，留在本地按原文比对。
         """
         def work() -> list[dict[str, Any]]:
-            names = {p.id: p.name for p in self._list_all_projects()}
-
-            wanted_project_id = ""
-            if project and not project.startswith(ANY_PREFIX):
-                wanted_project_id = next(
-                    (pid for pid, name in names.items() if name == project), "")
-                if not wanted_project_id:
-                    # 选了一个已不存在的项目名：如实返回空
-                    return []
+            names = self._project_display_names()
             wanted_severity = ""
             if severity and not severity.startswith(ANY_PREFIX):
                 wanted_severity = mapping.BACKEND_VULN_SEVERITY.get(severity, "")
@@ -1602,7 +1929,6 @@ class ApiProvider:
                     return []
 
             rows = self._list_all_vulns(
-                project_id=wanted_project_id,
                 severity=wanted_severity,
                 status=wanted_status,
                 keyword=keyword,
@@ -1636,10 +1962,6 @@ class ApiProvider:
             return out
 
         return self._guard([], work)
-
-    def vuln_projects(self) -> list[str]:
-        """漏洞列表「所属项目」筛选下拉的选项。"""
-        return self.project_names()
 
     # ------------------------------------------------------------------ POC 库
     def _list_all_pocs(
@@ -1852,16 +2174,41 @@ class ApiProvider:
         同一份数据；画布的内存路径（加节点 / 导入定义）走服务层，数据层读回
         节点走这里 —— 两处都按「已启用」筛，判据同源不共享实现（各调各的 RPC）。
         """
+        choices = self._enabled_skill_choices()
+        pairs = sorted((c["label"], c["value"]) for c in choices)
+        return ([n for n, _ in pairs if n],
+                {n: sid for n, sid in pairs if n and sid})
+
+    def _enabled_skill_choices(self) -> list[dict[str, Any]]:
+        """已启用技能的可搜索选择器选项（名字 / 绑定能力 / 简短说明 / 可用性）。"""
         try:
             rows = self.skills(status="已启用")
         except Exception:  # noqa: BLE001 — 读不到就空着，别让画布打不开
-            return [], {}
-        pairs = sorted(
-            (str(r.get("name", "") or ""), str(r.get("id", "") or ""))
-            for r in rows
-        )
-        return ([n for n, _ in pairs if n],
-                {n: sid for n, sid in pairs if n and sid})
+            return []
+        choices: list[dict[str, Any]] = []
+        for row in sorted(rows, key=lambda r: str(r.get("name", "") or "")):
+            name = str(row.get("name", "") or "")
+            skill_id = str(row.get("id", "") or "")
+            if not name or not skill_id:
+                continue
+            tool_display = str(row.get("tool_display", "") or "")
+            description = str(row.get("description", "") or "")
+            available = bool(row.get("tool_resolved", True))
+            parts: list[str] = []
+            if tool_display and tool_display != "—":
+                parts.append(f"绑定能力：{tool_display}")
+            if not available:
+                parts.append("绑定工具当前不可用")
+            choices.append({
+                "value": skill_id,
+                "label": name,
+                "description": " · ".join(parts) or description or "已启用技能",
+                "detail": description,
+                "group": str(row.get("category", "") or "已启用技能"),
+                "available": available,
+                "unavailable": not available,
+            })
+        return choices
 
     def skill_categories(self) -> list[str]:
         """技能分类 —— 产品规格（显示名清单，与 `mapping.SKILL_CATEGORY_NAME` 同一份）。"""
@@ -1970,7 +2317,7 @@ class ApiProvider:
         }
 
     # -------------------------------------------------------------- 资产关系链
-    def asset_relations(self, *, project: str = "") -> dict[str, Any]:
+    def asset_relations(self) -> dict[str, Any]:
         """资产关系链（2026-10-08 关系链批起为真数据）。
 
         ## 诚实边界
@@ -1984,15 +2331,7 @@ class ApiProvider:
         （当时没有任何实现，界面挂着永远空白的页签）。别只把声明加回来。
         """
         def work() -> dict[str, Any]:
-            project_id = ""
-            if project and not project.startswith(ANY_PREFIX):
-                names = {p.id: p.name for p in self._list_all_projects()}
-                project_id = next(
-                    (pid for pid, name in names.items() if name == project), "")
-                if not project_id:
-                    return {"relations": [], "total": 0}  # 项目名不存在 → 如实为空
-
-            req = asset_pb2.ListAssetRelationsRequest(project_id=project_id)
+            req = asset_pb2.ListAssetRelationsRequest()
             resp = self._client.call(self._client.asset.ListAssetRelations, req)
             err = _status_error(resp)
             if err:
@@ -2087,30 +2426,24 @@ class ApiProvider:
         return self._guard([], work)
 
     # ------------------------------------------------------------------ 探测任务
-    def recon_stats(self, *, project: str = "") -> list[dict[str, Any]]:
+    def recon_stats(self) -> list[dict[str, Any]]:
         """探测任务页顶部的统计卡：任务总数 / 运行中 / 已完成 / 失败。
 
         口径与探测任务列表一致：只统计探测类任务（recon / port_scan）——
         将来接入漏洞扫描等其它任务类型后，它们只进任务中心，不进本页数字。
-        `project` 也一致：传**项目名**（与列表同一个筛选值），
-        空 / 「全部…」前缀 = 全平台；认不得的项目名 → 如实返回空。
-
         计数**下推**给服务端：`page.total` 就是后台 COUNT 的结果，
         每个计数一次 page_size=1 的请求，只搬数字不搬行 ——
         「失败」对应三个后台代号，逐代号相加，一个都不能少。
         """
         def work() -> list[dict[str, Any]]:
-            ok, pid = self._scope_project_id(project)
-            if not ok:
-                return []
             type_codes = sorted(RECON_TASK_TYPES)
             total = sum(
-                self._task_count(project_id=pid, type_code=c) for c in type_codes)
+                self._task_count(type_code=c) for c in type_codes)
             count = {display: 0 for display in ("运行中", "已完成", "失败")}
             for display in count:
                 for code in mapping.TASK_STATUS_CODES.get(display, ()):
                     count[display] += sum(
-                        self._task_count(project_id=pid, status_code=code, type_code=c)
+                        self._task_count(status_code=code, type_code=c)
                         for c in type_codes)
             return [
                 {"label": "任务总数", "value": total, "icon": "radar",
@@ -2130,7 +2463,6 @@ class ApiProvider:
         *,
         keyword: str = "",
         status: str = "",
-        project: str = "",
         type: str = "",
     ) -> list[dict[str, Any]]:
         """探测任务列表（与任务中心同源，本页换「探测类型」列的叫法）。
@@ -2144,18 +2476,6 @@ class ApiProvider:
         字段，留在本地 —— 关键词同理（同 tasks()）。
         """
         def work() -> list[dict[str, Any]]:
-            names = {p.id: p.name for p in self._list_all_projects()}
-            wanted_project_id = ""
-            if project and not project.startswith(ANY_PREFIX):
-                for pid, name in names.items():
-                    if name == project:
-                        wanted_project_id = pid
-                        break
-                if not wanted_project_id:
-                    # 选了一个已不存在（被归档/删除）的项目名：如实返回空，
-                    # 而不是把筛选忽略掉、把全部任务倒出来
-                    return []
-
             status_codes: tuple[str, ...] = ("",)
             if status and not status.startswith(ANY_PREFIX):
                 codes = tuple(mapping.TASK_STATUS_CODES.get(status, ()))
@@ -2164,7 +2484,6 @@ class ApiProvider:
                 status_codes = codes
 
             rows = self._list_tasks_where(
-                project_id=wanted_project_id,
                 status_codes=status_codes,
                 type_codes=tuple(sorted(RECON_TASK_TYPES)),
             )
@@ -2358,9 +2677,7 @@ class ApiProvider:
         return self._guard([], work)
 
     # ------------------------------------------------------------------ 首页
-    def _project_stats(
-        self, project_id: str
-    ) -> dashboard_pb2.GetProjectStatsResponse:
+    def _project_stats(self) -> dashboard_pb2.GetProjectStatsResponse:
         """单项目聚合（核心 `GetProjectStats`）：安全数据 + 任务状态。
 
         ⚠️ 与项目详情（`project_detail()`）**共用这一处** —— 两处各调一次
@@ -2371,92 +2688,55 @@ class ApiProvider:
         """
         resp = self._client.call(
             self._client.dashboard.GetProjectStats,
-            dashboard_pb2.GetProjectStatsRequest(project_id=project_id),
+            dashboard_pb2.GetProjectStatsRequest(),
         )
         err = _status_error(resp)
         if err:
             raise CoreUnavailable(f"读取项目统计失败：{err}")
         return resp
 
-    def _global_stats(self) -> dashboard_pb2.GetGlobalStatsResponse | None:
-        """一次取回全部统计数字（§6.1.3：不能一个卡片问一次）。"""
-        def work():
-            resp = self._client.call(
-                self._client.dashboard.GetGlobalStats,
-                dashboard_pb2.GetGlobalStatsRequest(),
-            )
-            err = _status_error(resp)
-            if err:
-                raise CoreUnavailable(f"读取统计数字失败：{err}")
-            return resp
+    def dashboard(self) -> dict[str, Any]:
+        """Workspace dashboard: current project + platform runtime only.
 
-        return self._guard(None, work)
-
-    def dashboard(self, *, project_id: str = "") -> dict[str, Any]:
-        """首页数据。
-
-        ⚠️ 只返回**确实有数据来源**的块：项目概览数字、**安全数据数字**、任务概览数字、
-        最近项目、系统状态、**漏洞风险分布**、**快速操作**、**安全态势趋势**
-        （外加连接状态）。
-
-        「安全态势趋势」自 2026-10-26 起有数据来源（0033 每日快照，默认近 7 天）：
-        核心定时维护轮每天记一行、读之前自愈兜底；**历史不回填** —— 曲线从
-        启用当天开始，之前的空白是如实的"没观测"，不是"没数据功能"。
-
-        「快速操作」是**纯界面跳转**（六个入口各指向一个已存在的页面）、不依赖后台
-        数据；放在这里是为了让首页**一次取全**（§8.1：首页不能一个卡片问一次）。
-
-        ## 两组口径（2026-10-08 起）：全局 vs 当前项目
-
-        | 块 | 口径 | 取数 |
-        |---|---|---|
-        | 项目概览 / 最近项目 | **全平台** | `GetGlobalStats.projects` / `ListProjects` |
-        | 安全数据概览 / 任务概览 | **当前项目**（`project_id` 非空时） | `GetProjectStats` |
-        | 漏洞风险分布 | **当前项目**（同上） | `ListVulns(project_id=…)` |
-
-        这正是工作台设计 **Q-2** 的划分：`GetGlobalStats` 管"项目概览"，
-        `GetProjectStats(projectID)` 管"安全数据 / 任务状态"。
-        「平台上一共有几个项目」按项目过滤没有意义，所以那一块**不跟着换**；
-        而"这个项目里有多少资产 / 漏洞 / 任务"本来就该跟着当前项目走。
-
-        ⚠️ **改前这里全是 `GetGlobalStats`（全平台）**：于是切换项目时
-        首页数字一个都不动 —— 界面顶栏显示着 A 项目、数字却是整个平台的，
-        使用者看到的就是"切了项目，数据没变"。现在由调用方（服务层）
-        把 `session.current_project_id()` 传进来。
-
-        `project_id` 为空 = 不筛项目（全平台，与改造前一致）。
-        单项目聚合取不到时**退回全平台**（而不是把数字清成 0）——
-        "读不到"与"真的是 0"是两件事。
+        Cross-project business aggregates and trends are intentionally absent.
         """
-        stats = self._global_stats()
-        # 当前项目口径的单项目聚合。**取不到返回 None 时才退回全平台**，
-        # 不退成 0（那会变成一句假结论）。
-        scope = (
-            self._guard(None, lambda: self._project_stats(project_id))
-            if project_id else None
-        )
+
+        scope = self._guard(None, self._project_stats)
         runtime = self.health()
 
         overview: dict[str, Any] = {}
-        if stats is not None:
-            p = stats.projects
+        project_meta: project_pb2.Project | None = None
+        current = current_runtime()
+        pid = str(getattr(current, "project_id", "") or "") if current is not None else ""
+        if pid:
+            project_meta = next(
+                (p for p in self._guard([], self._list_all_projects)
+                 if p.id == pid),
+                None,
+            )
+        if project_meta is not None:
             overview["projects"] = [
-                {"label": "项目总数", "value": int(p.total), "icon": "folder",
-                 "tone": "primary"},
-                {"label": "进行中", "value": int(p.active), "icon": "play",
-                 "tone": "primary"},
-                {"label": "已完成", "value": int(p.completed), "icon": "check-circle",
-                 "tone": "success"},
-                # 高风险项目：与项目列表页同一份数字、同一判据（核心算好的
-                # `ProjectStats.high_risk`）。0 是真的 0，不是"还没做"。
-                {"label": "高风险", "value": int(p.high_risk), "icon": "alert-triangle",
-                 "tone": "danger"},
+                {"label": "项目状态",
+                 "value": mapping.project_status(project_meta.status),
+                 "icon": "check-circle", "tone": "primary"},
+                {"label": "RoE 档位",
+                 "value": project_meta.roe_level or NOT_AVAILABLE,
+                 "icon": "shield-check", "tone": "primary"},
+                {"label": "创建日期",
+                 "value": (mapping.format_time(project_meta.created_at) or
+                           NOT_AVAILABLE)[:10],
+                 "icon": "calendar", "tone": "neutral"},
+                {"label": "最近更新",
+                 "value": (mapping.format_time(project_meta.updated_at) or
+                           NOT_AVAILABLE)[:10],
+                 "icon": "clock", "tone": "neutral"},
             ]
+        if scope is not None:
             # 安全数据概览：四个格子与协议 `SecurityStats` 的四个字段**逐一对上**。
             # ⚠️ 「严重」「高危」是**分开**的两个数，不合并成"高风险漏洞" ——
             #    合并会丢掉信息（严重 1 / 高危 12 比"高风险 13"有用得多）；
             #    需要合并口径的地方（项目列表的「风险」筛选）用的是核心那份判据。
-            sec = scope.security if scope is not None else stats.security
+            sec = scope.security
             overview["security"] = [
                 {"label": "资产总数", "value": int(sec.assets), "icon": "database",
                  "tone": "primary"},
@@ -2468,7 +2748,7 @@ class ApiProvider:
                  "tone": "warning"},
             ]
             # 标签取自首页自身的定义（`_SKELETON_BLOCKS` 的「任务概览」一行）
-            t = scope.tasks if scope is not None else stats.tasks
+            t = scope.tasks
             overview["tasks"] = [
                 {"label": "运行中", "value": int(t.running), "icon": "play",
                  "tone": "primary"},
@@ -2480,17 +2760,15 @@ class ApiProvider:
                  "tone": "danger"},
             ]
 
-        # 最近项目：ListProjects 默认按"最近更新"倒序（proto 注释），取前几条即可。
-        # 已归档项目也在此列 —— 与项目列表的默认口径一致（可见、带灰色徽标）。
         def recent_projects() -> list[dict[str, Any]]:
-            return [
-                {
-                    "name": p.name,
-                    "status": mapping.project_status(p.status),
-                    "updated": mapping.format_time(p.updated_at) or NOT_AVAILABLE,
-                }
-                for p in self._list_all_projects()[:5]
-            ]
+            if project_meta is None:
+                return []
+            return [{
+                "name": project_meta.name,
+                "status": mapping.project_status(project_meta.status),
+                "updated": mapping.format_time(project_meta.updated_at)
+                or NOT_AVAILABLE,
+            }]
 
         # 系统状态：健康检查逐组件上报（P0-2 定案：只显示后台真实上报的组件，
         # 不按设计稿补"工具集 / MCP"这类后台还没有的行）。
@@ -2549,19 +2827,19 @@ class ApiProvider:
         #    `tokens.SEVERITY` 取（视觉真相源唯一在 `app/ui/theme/`，
         #    数据层引界面层的调色板会把两个方向绑死）。
         #
-        # ⚠️ 口径与上面「安全数据概览 · 漏洞总数」**必须同一个**（`project_id` 一路
+        # ⚠️ 口径与上面「安全数据概览 · 漏洞总数」**必须同一个**（窗口作用域 `pid`
         #    带下去）：那张卡显示的是"当前项目有几条漏洞"，环形图却是全平台的话，
         #    同一屏就会出现"上面 3 条、下面五档加起来 40 条"的自相矛盾。
         def risk_distribution() -> dict[str, Any]:
             counts = {
-                code: self._count_vulns(severity=code, project_id=project_id)
+                code: self._count_vulns(severity=code)
                 for code, _name in _SEVERITY_ORDER
             }
             known = sum(counts.values())
             # 防御：万一库里存了五档之外的严重程度（写入侧 `ValidVulnSeverity` 有校验，
             # 正常不会发生），把差额并入「信息」档 —— 保证"五档之和 == 中间显示的总数"，
             # 环形图不会出现"几块加起来对不上总数"的自相矛盾。
-            total = max(self._count_vulns(project_id=project_id), known)
+            total = max(self._count_vulns(), known)
             counts["info"] += total - known
             return {
                 "total": total,
@@ -2601,52 +2879,10 @@ class ApiProvider:
         # ⚠️ 取不到时**不放 `risk` 这个键**（放一个空 dict 更糟）：页面按"数据层
         #    有没有给这一块"决定用真卡还是占位卡（`dashboard.py::_real_card`），
         #    给个空 dict 会建出一张读不到 `segments` 的坏卡。
-        risk = self._guard(None, risk_distribution)
+        risk = self._guard(None, risk_distribution) if scope is not None else None
         if risk is not None:
             data["risk"] = risk
-        # 安全态势趋势（★ 2026-10-26，0033）：每日平台快照。取不到时**不放键**
-        #（页面显示占位卡，与 risk 同一条纪律）。默认近 7 天，切换范围走
-        # `dashboard_trend(days=…)` 由界面按需重取。
-        trend = self._guard(None, lambda: self.dashboard_trend(days=7))
-        if trend is not None:
-            data["trend"] = trend
         return data
-
-    #: 趋势范围的显示值 → 天数（界面下拉的选项就是这几个，两侧同一份词表；
-    #: 加档位改这里 + dashboard.py 的 Select 选项）。
-    _TREND_RANGES = {"近 7 天": 7, "近 30 天": 30, "近 90 天": 90}
-
-    def dashboard_trend(self, *, days: int = 7) -> dict[str, Any]:
-        """安全态势趋势（★ 2026-10-26）：最近 N 天的每日平台快照。
-
-        形状与 `_trend_card` 消费的一致：`labels`（MM-DD）/`series`（三条线，
-        **不带颜色** —— 颜色由界面按 tokens 取，与风险分布同一条纪律）/
-        `range`（当前档位显示值）。核心在读之前会自愈补今天那一行，所以
-        正常情况至少有一个点。
-        """
-        from app.infrastructure.rpc.gen.core.v1 import dashboard_pb2
-
-        resp = self._client.call(
-            self._client.dashboard.GetDashboardTrend,
-            dashboard_pb2.GetDashboardTrendRequest(days=int(days)),
-        )
-        err = _status_error(resp)
-        if err:
-            raise CoreUnavailable(f"读取安全态势趋势失败：{err}")
-        rows = list(resp.days)
-        return {
-            "labels": [r.day[5:] for r in rows],  # YYYY-MM-DD → MM-DD
-            "series": [
-                {"name": "资产", "data": [float(r.assets) for r in rows]},
-                {"name": "漏洞", "data": [float(r.vulns) for r in rows]},
-                {"name": "任务", "data": [float(r.tasks) for r in rows]},
-            ],
-            "high_risk": [int(r.high_risk) for r in rows],
-            "days_count": len(rows),
-            # 反查档位显示值：days 不在档位里（异常调用）就如实给数字
-            "range": next((k for k, v in self._TREND_RANGES.items() if v == days),
-                          f"近 {days} 天"),
-        }
 
     def recent_activities(self) -> list[dict[str, Any]]:
         """首页「最近活动」——核心本次运行以来发布的事件（GetRecentEvents）。
@@ -3352,6 +3588,51 @@ class ApiProvider:
             {"ok": False, "error": "核心未连接", "total": 0, "last": None}, work
         )
 
+    def mcp_bind_project(self) -> dict[str, Any]:
+        def work() -> dict[str, Any]:
+            resp = self._client.call(
+                self._client.mcp.BindMcpToCurrentProject,
+                mcp_pb2.BindMcpToCurrentProjectRequest(),
+            )
+            err = _status_error(resp)
+            return {
+                "ok": not err,
+                "error": err,
+                "binding": {
+                    "binding_id": resp.binding.binding_id,
+                    "project_id": resp.binding.project_id,
+                    "scope_id": resp.binding.scope_id,
+                    "window_id": resp.binding.window_id,
+                    "service": resp.binding.service,
+                    "created_at": resp.binding.created_at,
+                } if not err else None,
+                "mcp": _mcp_view(resp.mcp) if not err else None,
+            }
+
+        return self._guard(
+            {"ok": False, "error": "核心未连接，无法绑定 MCP 项目",
+             "binding": None, "mcp": None},
+            work,
+        )
+
+    def mcp_unbind_project(self) -> dict[str, Any]:
+        def work() -> dict[str, Any]:
+            resp = self._client.call(
+                self._client.mcp.UnbindMcpFromCurrentProject,
+                mcp_pb2.UnbindMcpFromCurrentProjectRequest(),
+            )
+            err = _status_error(resp)
+            return {
+                "ok": not err,
+                "error": err,
+                "mcp": _mcp_view(resp.mcp) if not err else None,
+            }
+
+        return self._guard(
+            {"ok": False, "error": "核心未连接，无法解绑 MCP 项目", "mcp": None},
+            work,
+        )
+
     def _mcp_task_result(self, task_id: str) -> str:
         """外部调用建出来的那条任务，现在跑到哪一步了（中文）。
 
@@ -3534,8 +3815,8 @@ class ApiProvider:
                 raise CoreUnavailable(f"读取工作流节点失败：{err}")
             # 技能下拉的数据**一次取齐**（技能批，2026-10-11）：逐节点取就是
             # N 次重复查询；调用失败如实给空（下拉空着，不给假选项）。
-            names, codes = self._enabled_skill_options()
-            return [_workflow_node_view(n, skill_names=names, skill_codes=codes)
+            skill_choices = self._enabled_skill_choices()
+            return [_workflow_node_view(n, skill_choices=skill_choices)
                     for n in resp.nodes]
 
         return self._guard([], work)
@@ -3567,6 +3848,45 @@ class ApiProvider:
             ]
             run["output"] = detail.output
             run["detail_error"] = detail.error
+            run["allowed_actions"] = list(detail.allowed_actions)
+            run["active_task_count"] = int(detail.active_task_count)
+            run["steps"] = [
+                {
+                    "id": step.id,
+                    "node_id": step.node_id,
+                    "parent_step_id": step.parent_step_id,
+                    "iteration_index": int(step.iteration_index),
+                    "title": step.title or workflow_spec.node_type_name(step.type),
+                    "type": step.type,
+                    "type_name": workflow_spec.node_type_name(step.type),
+                    "status": mapping.workflow_node_status(step.status),
+                    "status_code": step.status,
+                    "reason": step.reason,
+                    "error_code": step.error_code,
+                    "error": step.error,
+                    "input_sources": step.input_sources,
+                    "result_summary": step.result_summary,
+                    "output": _parse_json_dict(step.output),
+                    "decision": _parse_json_dict(step.decision),
+                    "result_origin": step.result_origin or "current",
+                    "origin_run_id": step.origin_run_id,
+                    "origin_step_id": step.origin_step_id,
+                    "origin_time": mapping.format_time(step.origin_time),
+                    "started": mapping.format_time(step.started_at) or NOT_AVAILABLE,
+                    "finished": mapping.format_time(step.finished_at) or NOT_AVAILABLE,
+                    "duration_ms": int(step.duration_ms),
+                    "tasks": [
+                        {
+                            "task_id": link.task_id,
+                            "relation": link.relation,
+                            "cancel_requested_at": link.cancel_requested_at,
+                            "cancel_result": link.cancel_result,
+                        }
+                        for link in step.tasks
+                    ],
+                }
+                for step in detail.steps
+            ]
             return run
 
         return self._guard(None, work)
@@ -3629,16 +3949,14 @@ class ApiProvider:
 
     def workflow_runs(
         self, *, keyword: str = "", status: str = "", trigger: str = "",
-        project_id: str = "", workflow_id: str = "",
+        workflow_id: str = "",
     ) -> list[dict[str, Any]]:
         """执行记录。
 
         ⚠️ 第二批（引擎落地）之前这里**恒为空**，注释里写着"引擎属第二批" ——
         那句话已经过期了：现在每跑一次就有一条真记录。
 
-        `project_id` 是给项目详情的「工作流」页签用的：工作流本身**不绑项目**
-        （是全局模板），所以那一页能列的是"**在这个项目上跑过**的运行" ——
-        那才是与项目有关的事实。
+        返回当前项目作用域内的运行记录。
         """
         def work() -> list[dict[str, Any]]:
             rows: list[workflow_pb2.WorkflowRun] = []
@@ -3700,6 +4018,7 @@ class ApiProvider:
                 row = {
                     "id": s.id,
                     "title": s.title or "未命名会话",
+                    "project_id": s.project_id or "",
                     "time": _ai_clock(s.updated_at),
                     "group": _ai_day_group(s.updated_at),
                     # 需求⑤的统计口径：会话累计 token（核心把各条消息之和算好带来）
@@ -3724,16 +4043,70 @@ class ApiProvider:
                 return row
         return None
 
+    def chat_capability_context(self, session_id: str) -> dict[str, Any]:
+        """右栏权限快照：项目、AI 就绪与实际可见能力都由核心算好。"""
+        resp = self._client.call(
+            self._client.ai.GetAICapabilityContext,
+            ai_pb2.GetAICapabilityContextRequest(session_id=session_id))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(f"读取会话能力上下文失败：{err}")
+        c = resp.context
+        return {
+            "session_id": c.session_id,
+            "project_id": c.project_id,
+            "project_name": c.project_name,
+            "project_status": mapping.project_status(c.project_status),
+            "project_status_code": c.project_status,
+            "project_found": bool(c.project_found),
+            "project_archived": bool(c.project_archived),
+            "ai_available": bool(c.ai_available),
+            "ai_state": c.ai_state,
+            "capabilities": [
+                {
+                    "capability_id": cap.capability_id,
+                    "tool_name": cap.tool_name,
+                    "display_name": cap.display_name,
+                    "description": cap.description,
+                    "kind": cap.kind,
+                    "requires_project": bool(cap.requires_project),
+                    "requires_ai": bool(cap.requires_ai),
+                }
+                for cap in c.capabilities
+            ],
+            "agent_total": int(c.agent_total),
+            "agent_direct_runnable": int(c.agent_direct_runnable),
+            "agent_requires_confirmation": int(c.agent_requires_confirmation),
+            "agent_unavailable": int(c.agent_unavailable),
+            "notes": list(c.notes),
+        }
+
     def chat_messages(self, session_id: str) -> list[dict[str, Any]]:
         """一场会话的全部消息，按发生顺序。"""
 
         def work() -> list[dict[str, Any]]:
+            page_size = 200
             req = ai_pb2.ListAIMessagesRequest(
-                session_id=session_id, page=common_pb2.PageRequest(page_size=200))
+                session_id=session_id,
+                page=common_pb2.PageRequest(page_size=page_size))
             resp = self._client.call(self._client.ai.ListAIMessages, req)
             err = _status_error(resp)
             if err:
                 raise CoreUnavailable(f"读取对话消息失败：{err}")
+            # 长会话默认只展示最近一页：先探总数，再从尾部偏移重取。
+            # 直接取第一页会让超过 200 条的会话重开时只看到最早的历史，
+            # 最新问答反而“消失”。分页语义仍是升序，界面拿到后直接渲染。
+            total = int(resp.page.total) if resp.HasField("page") else 0
+            if total > page_size:
+                req = ai_pb2.ListAIMessagesRequest(
+                    session_id=session_id,
+                    page=common_pb2.PageRequest(
+                        page_size=page_size, cursor=str(total - page_size)),
+                )
+                resp = self._client.call(self._client.ai.ListAIMessages, req)
+                err = _status_error(resp)
+                if err:
+                    raise CoreUnavailable(f"读取最近对话消息失败：{err}")
             out = []
             for m in resp.messages:
                 role = m.role
@@ -3763,19 +4136,30 @@ class ApiProvider:
                     "prompt_tokens": int(m.prompt_tokens),
                     # 本条输出 token（账本 token_used，0019 起就有）
                     "completion_tokens": int(m.token_used),
+                    # P4：生成时记录的引用；失效来源只保留标识并标不可用
+                    "citations": [self._citation_view(c) for c in getattr(m, "citations", [])],
+                    "legacy_history": bool(getattr(m, "legacy_history", False)),
                 })
             return out
 
         return self._guard([], work)
 
-    def chat_create_session(self, title: str = "") -> dict[str, Any]:
+    def chat_create_session(
+        self, title: str = "",
+    ) -> dict[str, Any]:
         resp = self._client.call(self._client.ai.CreateAISession,
-                                 ai_pb2.CreateAISessionRequest(title=title))
+                                 ai_pb2.CreateAISessionRequest(
+                                     title=title))
         err = _status_error(resp)
         if err:
             raise CoreUnavailable(f"新建会话失败：{err}")
         s = resp.session
-        return {"id": s.id, "title": s.title or "未命名会话", "model": s.model}
+        return {
+            "id": s.id,
+            "title": s.title or "未命名会话",
+            "model": s.model,
+            "project_id": s.project_id or "",
+        }
 
     def chat_rename_session(self, session_id: str, title: str) -> dict[str, Any]:
         resp = self._client.call(self._client.ai.RenameAISession,
@@ -3835,9 +4219,13 @@ class ApiProvider:
                              "arguments": ev.tool_call.arguments})
                 elif payload == "tool_result":
                     note = {"kind": "tool_result", "name": ev.tool_result.name,
+                            "id": ev.tool_result.id,
                             "task_id": ev.tool_result.task_id,
                             "status": ev.tool_result.status,
-                            "summary": ev.tool_result.summary}
+                            "summary": ev.tool_result.summary,
+                            "error": getattr(ev.tool_result, "error", ""),
+                            "capability_id": ev.tool_result.capability_id,
+                            "data": _tool_result_data(ev.tool_result.data_json)}
                     on_note(note)
                     tool_calls.append(note)
                 elif payload == "error":
@@ -3856,6 +4244,7 @@ class ApiProvider:
                         # 本轮墙钟用时（毫秒，核心实测）；0 = 没量到，界面如实不显
                         "elapsed_ms": int(ev.done.elapsed_ms),
                         "tool_calls": tool_calls,
+                        "citations": [self._citation_view(c) for c in ev.done.citations],
                     }
         except grpc.RpcError as exc:
             detail = exc.details() if hasattr(exc, "details") else str(exc)
@@ -4153,14 +4542,14 @@ class ApiProvider:
             raise CoreUnavailable(f"运行流中断：{detail}") from exc
         raise CoreUnavailable("运行流在没有终态的情况下结束了（协议故障）")
 
-    def agent_run(self, agent_id: str, goal: str, project_id: str, *, channel_id: str = "",
+    def agent_run(self, agent_id: str, goal: str, *, channel_id: str = "",
                   on_chunk: Any, on_note: Any, on_thinking: Any = lambda _d: None,
                   meta: dict[str, Any] | None = None) -> dict[str, Any]:
         """新开一次智能体运行，**阻塞到终态**（调用方必须放后台线程）。"""
         return self._agent_run_stream(
             self._client.agent.RunAgent,
             agent_pb2.RunAgentRequest(agent_id=agent_id, goal=goal,
-                                      project_id=project_id, channel_id=channel_id),
+                                      channel_id=channel_id),
             on_chunk=on_chunk, on_note=on_note, on_thinking=on_thinking, meta=meta)
 
     def agent_resume(self, run_id: str, *, on_chunk: Any, on_note: Any,
@@ -4207,6 +4596,14 @@ class ApiProvider:
             "vector_status": d.vector_status,
             "content_hash": d.content_hash,
             "updated": mapping.format_time(d.updated_at) or NOT_AVAILABLE,
+            "owner_kind": getattr(d, "owner_kind", ""),
+            "logical_id": getattr(d, "logical_id", ""),
+            "version_no": int(getattr(d, "version_no", 0) or 0),
+            "system_version": getattr(d, "system_version", ""),
+            "origin_kind": getattr(d, "origin_kind", ""),
+            "origin_logical_id": getattr(d, "origin_logical_id", ""),
+            "origin_version_no": int(getattr(d, "origin_version_no", 0) or 0),
+            "origin_title": getattr(d, "origin_title", ""),
         }
 
     def _list_all_knowledge_docs(
@@ -4240,13 +4637,14 @@ class ApiProvider:
         def work() -> list[dict[str, Any]]:
             docs = self._list_all_knowledge_docs()
             chunks = sum(int(d.chunk_count) for d in docs)
+            done = sum(1 for d in docs if getattr(d, "vector_status", "") == "done")
             return [
                 {"label": "文档总数", "value": len(docs), "icon": "file-text",
                  "tone": "primary"},
                 {"label": "切片总数", "value": chunks, "icon": "layers",
                  "tone": "success"},
-                {"label": "向量索引", "value": "未启用", "icon": "cpu",
-                 "tone": "neutral"},
+                {"label": "已索引文档", "value": done, "icon": "cpu",
+                 "tone": "success" if done else "neutral"},
             ]
 
         return self._guard([], work)
@@ -4287,7 +4685,7 @@ class ApiProvider:
         return self._guard(None, work)
 
     def knowledge_doc_upload(
-        self, *, title: str, file_type: str, content: str, project_id: str = "",
+        self, *, title: str, file_type: str, content: str,
     ) -> dict[str, Any]:
         """上传文档入库（写路径：核心侧审计三段式 + 文档/切片/索引同事务）。
 
@@ -4300,7 +4698,6 @@ class ApiProvider:
                                      title=title,
                                      file_type=file_type,
                                      content=content,
-                                     project_id=project_id,
                                  ))
         err = _status_error(resp)
         if err:
@@ -4345,6 +4742,11 @@ class ApiProvider:
                 "source_type": h.source_type,
                 "source_id": h.source_id,
                 "meta": _parse_json_dict(h.meta),
+                "owner_kind": getattr(h, "owner_kind", ""),
+                "logical_id": getattr(h, "logical_id", ""),
+                "version_no": int(getattr(h, "version_no", 0) or 0),
+                "system_version": getattr(h, "system_version", ""),
+                "content_hash": getattr(h, "content_hash", ""),
             } for h in resp.hits]
 
         return self._guard([], work)
@@ -4391,6 +4793,11 @@ class ApiProvider:
                 "source_type": h.source_type,
                 "source_id": h.source_id,
                 "meta": _parse_json_dict(h.meta),
+                "owner_kind": getattr(h, "owner_kind", ""),
+                "logical_id": getattr(h, "logical_id", ""),
+                "version_no": int(getattr(h, "version_no", 0) or 0),
+                "system_version": getattr(h, "system_version", ""),
+                "content_hash": getattr(h, "content_hash", ""),
             } for h in resp.hits]
             return {"hits": hits,
                     "semantic_used": bool(resp.semantic_used),
@@ -4702,6 +5109,237 @@ class ApiProvider:
         }
 
 
+
+    # ------------------------------------------------------ P4 知识域（平台/选择/复制/发布）
+    @staticmethod
+    def _citation_view(c: Any) -> dict[str, Any]:
+        return {
+            "owner_kind": c.kind, "kind": c.kind, "doc_id": c.doc_id,
+            "chunk_id": c.chunk_id, "chunk_index": c.chunk_index,
+            "doc_title": c.title, "title": c.title, "logical_id": c.logical_id,
+            "version_no": int(c.version_no), "system_version": c.system_version,
+            "content_hash": c.content_hash, "availability": c.availability or "available",
+            "source_note": c.source_note, "collection": "user_notes",
+        }
+
+    @staticmethod
+    def _platform_version_view(v: Any) -> dict[str, Any]:
+        return {
+            "logical_id": v.logical_id, "version_no": int(v.version_no),
+            "doc_id": v.doc_id, "title": v.title, "collection": v.collection,
+            "collection_display": mapping.knowledge_collection(v.collection),
+            "content_hash": v.content_hash, "meta": _parse_json_dict(v.meta),
+            "source_kind": v.source_kind, "source_ref": v.source_ref,
+            "created_at": v.created_at, "created": mapping.format_time(v.created_at) or NOT_AVAILABLE,
+            "withdrawn_at": v.withdrawn_at, "withdrawn_reason": v.withdrawn_reason,
+            "withdrawn": bool(v.withdrawn_at), "in_use": bool(v.in_use),
+            "selectable": bool(v.selectable),
+        }
+
+    def knowledge_selectable_platform(self) -> list[dict[str, Any]]:
+        def work() -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            cursor = ""
+            while len(out) < MAX_ROWS:
+                resp = self._client.call(
+                    self._client.knowledge.ListSelectablePlatformKnowledge,
+                    knowledge_pb2.ListSelectablePlatformKnowledgeRequest(
+                        page=common_pb2.PageRequest(page_size=PAGE_SIZE, cursor=cursor)))
+                err = _status_error(resp)
+                if err:
+                    raise CoreUnavailable(f"读取平台共享知识目录失败：{err}")
+                out.extend(self._platform_version_view(v) for v in resp.versions)
+                cursor = resp.page.next_cursor
+                if not cursor or not resp.versions:
+                    break
+            return out[:MAX_ROWS]
+        return self._guard([], work)
+
+    def knowledge_selections(self) -> list[dict[str, Any]]:
+        def work() -> list[dict[str, Any]]:
+            resp = self._client.call(
+                self._client.knowledge.ListKnowledgeSelections,
+                knowledge_pb2.ListKnowledgeSelectionsRequest())
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取知识选择失败：{err}")
+            return [{
+                "logical_id": s.logical_id, "version_no": int(s.version_no),
+                "title": s.title, "collection": s.collection,
+                "collection_display": mapping.knowledge_collection(s.collection),
+                "content_hash": s.content_hash, "selected_at": s.selected_at,
+                "withdrawn": bool(s.withdrawn),
+                "upgrade_available": bool(s.upgrade_available),
+                "latest_version_no": int(s.latest_version_no),
+            } for s in resp.selections]
+        return self._guard([], work)
+
+    def knowledge_set_selection(self, logical_id: str, version_no: int, action: str) -> dict[str, Any]:
+        resp = self._client.call(
+            self._client.knowledge.SetKnowledgeSelection,
+            knowledge_pb2.SetKnowledgeSelectionRequest(
+                logical_id=logical_id, version_no=int(version_no), action=action))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(err)
+        sel = resp.selection
+        return {"logical_id": sel.logical_id, "version_no": int(sel.version_no), "title": sel.title}
+
+    def knowledge_copy_platform(self, logical_id: str, version_no: int, *,
+                                title: str = "", idem_key: str = "") -> dict[str, Any]:
+        resp = self._client.call(
+            self._client.knowledge.CopyPlatformKnowledge,
+            knowledge_pb2.CopyPlatformKnowledgeRequest(
+                logical_id=logical_id, version_no=int(version_no),
+                title=title, idem_key=idem_key))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(err)
+        return {"doc": self._knowledge_view(resp.doc)}
+
+    def knowledge_publish_project(self, doc_id: str, *, preview: bool = True,
+                                  title: str = "", collection: str = "",
+                                  idem_key: str = "") -> dict[str, Any]:
+        resp = self._client.call(
+            self._client.knowledge.PublishProjectKnowledge,
+            knowledge_pb2.PublishProjectKnowledgeRequest(
+                doc_id=doc_id, preview=preview, title=title,
+                collection=collection, idem_key=idem_key))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(err)
+        return {
+            "preview": bool(resp.preview), "sanitized_title": resp.sanitized_title,
+            "sanitized_content": resp.sanitized_content,
+            "sanitized_meta": _parse_json_dict(resp.sanitized_meta),
+            "redacted_fields": list(resp.redacted_fields),
+            "logical_id": resp.logical_id, "version_no": int(resp.version_no),
+            "version": self._platform_version_view(resp.version) if resp.HasField("version") else None,
+        }
+
+    def knowledge_scope(self) -> dict[str, Any]:
+        def work() -> dict[str, Any]:
+            resp = self._client.call(
+                self._client.knowledge.GetKnowledgeScope,
+                knowledge_pb2.GetKnowledgeScopeRequest())
+            err = _status_error(resp)
+            if err:
+                raise CoreUnavailable(f"读取知识范围失败：{err}")
+            s = resp.scope
+            return {
+                "system_release": s.system_release, "system_manifest_hash": s.system_manifest_hash,
+                "system_docs": int(s.system_docs), "selected_platform_docs": int(s.selected_platform_docs),
+                "project_docs": int(s.project_docs),
+                "selected_versions": [self._platform_version_view(v) for v in s.selected_versions],
+            }
+        return self._guard({}, work)
+
+    # ------------------------------------------------------ P4 平台知识管理与待归类（平台入口）
+    def platform_knowledge_entries(self, *, keyword: str = "") -> dict[str, Any]:
+        def work() -> dict[str, Any]:
+            out: list[dict[str, Any]] = []
+            total = 0
+            catalog = 0
+            offset = 0
+            while len(out) < MAX_ROWS:
+                resp = self._client.call(
+                    self._client.knowledge.ListPlatformKnowledge,
+                    knowledge_pb2.ListPlatformKnowledgeRequest(
+                        keyword=keyword.strip(), limit=200, offset=offset))
+                err = _status_error(resp)
+                if err:
+                    raise CoreUnavailable(f"读取平台知识失败：{err}")
+                total = int(resp.total)
+                catalog = int(resp.catalog_projection_docs)
+                for e in resp.entries:
+                    draft = e.draft
+                    out.append({
+                        "logical_id": e.logical_id, "collection": e.collection,
+                        "collection_display": mapping.knowledge_collection(e.collection),
+                        "title": e.title, "created_at": e.created_at, "updated_at": e.updated_at,
+                        "draft": ({
+                            "title": draft.title, "content": draft.content,
+                            "meta": draft.meta, "updated_at": draft.updated_at,
+                        } if e.HasField("draft") else None),
+                        "versions": [self._platform_version_view(v) for v in e.versions],
+                    })
+                if not resp.entries or len(resp.entries) < 200:
+                    break
+                offset += len(resp.entries)
+            return {"entries": out[:MAX_ROWS], "total": total,
+                    "catalog_projection_docs": catalog}
+        return self._guard({"entries": [], "total": 0, "catalog_projection_docs": 0}, work)
+
+    def save_platform_knowledge_draft(self, *, logical_id: str = "", collection: str = "",
+                                      title: str = "", content: str = "",
+                                      meta: str = "") -> dict[str, Any]:
+        resp = self._client.call(
+            self._client.knowledge.SavePlatformKnowledgeDraft,
+            knowledge_pb2.SavePlatformKnowledgeDraftRequest(
+                logical_id=logical_id, collection=collection, title=title,
+                content=content, meta=meta))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(err)
+        d = resp.draft
+        return {"logical_id": d.logical_id, "collection": d.collection,
+                "title": d.title, "content": d.content, "meta": d.meta}
+
+    def publish_platform_knowledge(self, logical_id: str, *, idem_key: str = "") -> dict[str, Any]:
+        resp = self._client.call(
+            self._client.knowledge.PublishPlatformKnowledge,
+            knowledge_pb2.PublishPlatformKnowledgeRequest(
+                logical_id=logical_id, idem_key=idem_key))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(err)
+        return {"version": self._platform_version_view(resp.version)}
+
+    def withdraw_platform_knowledge_version(self, logical_id: str, version_no: int, *,
+                                            reason: str = "") -> dict[str, Any]:
+        resp = self._client.call(
+            self._client.knowledge.WithdrawPlatformKnowledgeVersion,
+            knowledge_pb2.WithdrawPlatformKnowledgeVersionRequest(
+                logical_id=logical_id, version_no=int(version_no), reason=reason))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(err)
+        return {"version": self._platform_version_view(resp.version)}
+
+    def delete_platform_knowledge_version(self, logical_id: str, version_no: int) -> dict[str, Any]:
+        resp = self._client.call(
+            self._client.knowledge.DeletePlatformKnowledgeVersion,
+            knowledge_pb2.DeletePlatformKnowledgeVersionRequest(
+                logical_id=logical_id, version_no=int(version_no)))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(err)
+        return {"deleted": bool(resp.deleted)}
+
+    def get_platform_knowledge_version(self, logical_id: str, version_no: int) -> dict[str, Any] | None:
+        def work() -> dict[str, Any] | None:
+            resp = self._client.call(
+                self._client.knowledge.GetPlatformKnowledgeVersion,
+                knowledge_pb2.GetPlatformKnowledgeVersionRequest(
+                    logical_id=logical_id, version_no=int(version_no)))
+            err = _status_error(resp)
+            if err:
+                if "NOT_FOUND" in err:
+                    return None
+                raise CoreUnavailable(f"读取平台知识版本失败：{err}")
+            return {"version": self._platform_version_view(resp.version),
+                    "content": resp.content}
+        return self._guard(None, work)
+
+    def rebuild_platform_knowledge_index(self, *, fresh: bool = False) -> dict[str, Any]:
+        resp = self._client.call(
+            self._client.knowledge.RebuildPlatformKnowledgeIndex,
+            knowledge_pb2.RebuildPlatformKnowledgeIndexRequest(fresh=fresh))
+        err = _status_error(resp)
+        if err:
+            raise CoreUnavailable(err)
+        return {"started": bool(resp.started), "detail": resp.detail}
+
 def _parse_json_list(raw: Any) -> list[Any]:
     """JSON 数组文本（或已是 list 的值）→ list；空/坏 JSON → []（如实空着，不猜）。"""
     if not raw:
@@ -4755,6 +5393,30 @@ def _ai_day_group(rfc3339: str) -> str:
     return "更早"
 
 
+#: 工具调用单个展示字段的字符上限。只作用于界面 / 导出副本，不落账本。
+AI_TOOL_DISPLAY_MAX_CHARS = 2000
+
+
+def _cap_tool_display_text(value: Any, limit: int = AI_TOOL_DISPLAY_MAX_CHARS) -> Any:
+    if not isinstance(value, str) or len(value) <= limit:
+        return value
+    return value[:limit] + f"\n…（已截断 {len(value) - limit} 字；完整结果见任务中心）"
+
+
+def _tool_result_data(raw: str) -> Any:
+    """tool_result.data_json → 结果卡要的白名单结构化摘要。
+
+    坏 JSON 不猜、不抛：返回 None，界面退回普通过程行。旧核心没有该字段时
+    raw 为空，同样自然退化。
+    """
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 def _ai_tool_calls(raw: str) -> list[dict[str, Any]]:
     """账本里 tool_calls JSON 列 → 界面要的时间线列表（坏 JSON 如实给空，不编记录）。"""
     if not raw:
@@ -4765,7 +5427,19 @@ def _ai_tool_calls(raw: str) -> list[dict[str, Any]]:
         return []
     if not isinstance(parsed, list):
         return []
-    return [item for item in parsed if isinstance(item, dict)]
+    calls: list[dict[str, Any]] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        call = dict(item)
+        # 截断机制上线前落库的旧会话可能带着很大的工具摘要 / 参数。这里只截
+        # 展示副本，不改账本；否则重开会话或导出时会把整段大文本塞进界面控件，
+        # 越聊越卡。完整结果仍可在任务中心查看。
+        for key in ("arguments", "summary", "error"):
+            if key in call:
+                call[key] = _cap_tool_display_text(call[key])
+        calls.append(call)
+    return calls
 
 
 def _workflow_view(w: workflow_pb2.Workflow) -> dict[str, Any]:
@@ -4774,6 +5448,21 @@ def _workflow_view(w: workflow_pb2.Workflow) -> dict[str, Any]:
     ⚠️ **状态必须翻中文**：`list_view` 与 `canvas` 都是拿中文显示名去查
     `WORKFLOW_STATUS_TONE` 的，透出代号会让徽标整列变灰底（且不报错）。
     """
+    inputs = []
+    for item in w.inputs:
+        default_value: Any = None
+        if item.default_json:
+            try:
+                default_value = json.loads(item.default_json)
+            except ValueError:
+                default_value = None
+        inputs.append({
+            "name": item.name,
+            "type": item.type,
+            "required": bool(item.required),
+            "default": default_value,
+            "description": item.description,
+        })
     return {
         "id": w.id,
         "name": w.name,
@@ -4787,27 +5476,18 @@ def _workflow_view(w: workflow_pb2.Workflow) -> dict[str, Any]:
         "version": int(w.version),
         "trigger": mapping.workflow_trigger(w.trigger_type),
         "definition": w.definition,
+        "inputs_declared": bool(w.inputs_declared),
+        "input_schema": inputs,
+        "requires_project": bool(w.requires_project),
     }
 
 
 def _workflow_node_view(
     n: workflow_pb2.WorkflowNode,
     *,
-    skill_names: list[str] | None = None,
-    skill_codes: dict[str, str] | None = None,
+    skill_choices: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """一个节点 → 画布节点（界面形状 + 落库形状各带一份）。
-
-    右栏属性表单是**按 `props` 渲染**的（见 `inspector.py`），所以这里要把
-    "这个节点能配什么"翻译成字段：
-      · 所有节点都有「节点名称」；
-      · 工具节点有「工具」（下拉，选项来自探测能力清单 —— 与探测页同一个出处）；
-      · 技能节点有「技能」（下拉，选项来自**已启用**的技能 —— 调用方取好传入，
-        见 `services.skill.enabled_options`；库里存的是 id，这里翻回显示名）；
-      · 条件节点有「条件表达式」。
-    ⚠️ 没实现的节点类型（agent / loop / http / notify）**不给配置字段**：
-    它们本来就存不进来（保存时会被校验拒绝），给字段等于暗示能配。
-    """
+    """一个节点 → 画布节点（稳定 key 的 props + 落库 config 各带一份）。"""
     try:
         cfg = json.loads(n.config) if n.config else {}
     except ValueError:
@@ -4816,28 +5496,12 @@ def _workflow_node_view(
         cfg = {}
 
     type_name = workflow_spec.node_type_name(n.type)
-    skill_kwargs: dict[str, Any] = {}
-    if n.type == "skill":
-        codes = dict(skill_codes or {})
-        skill_id = str(cfg.get("skill", "") or "")
-        # id → 显示名；翻不回（技能被删）原样给 id —— 不编名字，
-        # node_props 会把它补进选项（与"存的工具不在清单里"同一口径）。
-        skill_label = next(
-            (name for name, sid in codes.items() if sid == skill_id), skill_id)
-        skill_kwargs = {
-            "skill_label": skill_label,
-            "skill_options": list(skill_names or []),
-            "skill_codes": codes,
-        }
     props = workflow_spec.node_props(
         n.type,
         title=n.title or type_name,
-        tool_label=recon_spec.tool_label(str(cfg.get("tool", "") or "")),
-        expression=str(cfg.get("expression", "") or ""),
-        key=str(cfg.get("key", "") or ""),
-        target=str(cfg.get("target", "") or ""),
-        ports=_ports_text(cfg.get("ports")),
-        **skill_kwargs,
+        config=cfg,
+        available_tools=workflow_spec.tool_choices(),
+        available_skills=list(skill_choices or []),
     )
 
     # 可引用的产出字段（Output Schema，本批新增）：核心已经算好
@@ -4855,7 +5519,21 @@ def _workflow_node_view(
         for f in n.output_fields
     ]
     if fields:
-        props.append({"label": "可引用的产出字段", "kind": "fields", "fields": fields})
+        props.append({
+            "key": "output_fields",
+            "label": "可引用结果",
+            "kind": "fields",
+            "value": None,
+            "section": "fields",
+            "required": False,
+            "placeholder": "",
+            "help": "",
+            "options": [],
+            "insert_refs": False,
+            "visible_if": None,
+            "sensitive": False,
+            "fields": fields,
+        })
 
     # 画布摆放坐标（自由画布批③，2026-10-09）：**消息缺席 = 旧图没有坐标**
     # → 界面首次打开时自动排布；**不能**默认成 (0,0) —— 那会被当成"真的
@@ -4943,12 +5621,17 @@ def _workflow_run_view(r: workflow_pb2.WorkflowRun) -> dict[str, Any]:
         # 这次运行落在哪个项目 / 对谁跑的 —— 「重跑此流程」靠它照上次再来一次，
         # 明细窗里也显示它（否则"这次跑的是什么"看不出来）。
         "project_id": r.project_id,
+        "input_raw": r.input,
         "target": _run_input_target(r.input),
         "ports_text": _run_input_ports(r.input),
         # 「取消执行」只对还在跑的运行有意义 —— 判据**只在这里给一次**
         # （界面自己按中文状态判断会漂移：核心加状态时这里不改、界面也不改，
         #  于是"已取消的运行也能点取消"）。
         "cancelable": r.status in ("pending", "running"),
+        "active_task_count": int(r.active_task_count),
+        "resumed_from_run_id": r.resumed_from_run_id,
+        "resumed_from_step_id": r.resumed_from_step_id,
+        "resume_target_node_id": r.resume_target_node_id,
     }
 
 
@@ -5231,6 +5914,8 @@ def _mcp_view(m: mcp_pb2.McpStatus) -> dict[str, Any]:
         "last_denied_utc": m.last_denied_utc,
         "last_denied_tool": m.last_denied_tool,
         "last_denied_reason": m.last_denied_reason,
+        "project_bound": m.project_bound,
+        "bound_project_id": m.bound_project_id,
         "tools": [{
             "name": t.name,
             "alias": t.alias,
@@ -5435,6 +6120,7 @@ _EVENT_STYLE: dict[str, tuple[str, str]] = {
     "workflow_node_settled": ("check-circle", "info"),
     "workflow_finished": ("check-circle", "success"),
     "workflow_failed": ("x-circle", "danger"),
+    "workflow_changed": ("workflow", "primary"),
     # 对外 MCP（2026-10-17 B3）：被拒的调用。安全事件，与 audit_degraded 同族色调。
     "mcp_call_rejected": ("shield-lock", "danger"),
 }
@@ -5568,6 +6254,15 @@ _AUDIT_EVENT_STYLE: dict[str, tuple[str, str]] = {
     # 工作流（2026-09-22 第一批）
     "workflow_created_intent": ("workflow", "primary"),
     "workflow_saved_intent": ("save", "primary"),
+    "agent_run_requested_intent": ("cpu", "primary"),
+    "agent_run_confirmed_intent": ("play-circle", "primary"),
+    "ai_capability_knowledge_search_intent": ("book", "neutral"),
+    "ai_capability_project_data_read_intent": ("database", "neutral"),
+    "ai_capability_invoked_intent": ("sparkles", "neutral"),
+    "ai_capability_rejected": ("x-circle", "danger"),
+    "ai_capability_result": ("check-circle", "neutral"),
+    "ai_capability_agent_list_intent": ("users", "neutral"),
+    "ai_capability_agent_run_status_intent": ("activity", "neutral"),
 }
 
 
@@ -5654,6 +6349,442 @@ def _search_text(t: task_pb2.Task) -> str:
     return " ".join([_task_title(t), t.id, t.tool, t.target])
 
 
+_SECRET_MASK = "••••••（已脱敏）"
+_SENSITIVE_KEY_PARTS = (
+    "authorization", "cookie", "token", "secret", "password", "passwd",
+    "api_key", "apikey", "api-key", "credential",
+)
+
+
+def _sensitive_key(key: str) -> bool:
+    lowered = str(key).strip().lower().replace("-", "_")
+    return any(part in lowered for part in _SENSITIVE_KEY_PARTS)
+
+
+def _redact_text(value: Any) -> str:
+    """对错误文本 / URL / 参数摘要做保守脱敏，避免把凭据带到界面。"""
+    text = str(value or "")
+    text = re.sub(
+        r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+",
+        lambda m: f"{m.group(1)} ••••", text,
+    )
+    text = re.sub(
+        r"(?i)([?&](?:access_token|token|api_key|apikey|key|secret|password|"
+        r"cookie|authorization)=)[^&#\s]+",
+        r"\1••••", text,
+    )
+    text = re.sub(
+        r"(?i)\b(authorization|cookie|token|access_token|api[_-]?key|"
+        r"password|passwd|secret)\b(\s*[:=]\s*)([^,;\r\n}]+)",
+        lambda m: f"{m.group(1)}{m.group(2)}{_SECRET_MASK}", text,
+    )
+    return text
+
+
+def _redact_value(value: Any, *, depth: int = 0) -> Any:
+    if depth > 6:
+        return "…"
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in list(value.items())[:40]:
+            if _sensitive_key(str(key)):
+                out[str(key)] = _SECRET_MASK
+            else:
+                out[str(key)] = _redact_value(item, depth=depth + 1)
+        if len(value) > 40:
+            out["…"] = f"其余 {len(value) - 40} 项已省略"
+        return out
+    if isinstance(value, list):
+        items = [_redact_value(x, depth=depth + 1) for x in value[:30]]
+        if len(value) > 30:
+            items.append(f"…其余 {len(value) - 30} 项")
+        return items
+    if isinstance(value, str):
+        return _redact_text(value)
+    return value
+
+
+def _task_config_summary(raw: str) -> tuple[list[dict[str, Any]], str]:
+    """把任务执行配置变成不含密钥的展示摘要。"""
+    if not str(raw or "").strip():
+        return [], ""
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return [], "配置不是合法 JSON，已隐藏原文"
+    if isinstance(parsed, dict):
+        safe: Any = {
+            str(key): (_SECRET_MASK if _sensitive_key(str(key))
+                       else _redact_value(value))
+            for key, value in list(parsed.items())[:40]
+        }
+        if len(parsed) > 40:
+            safe["…"] = f"其余 {len(parsed) - 40} 项已省略"
+    else:
+        safe = _redact_value(parsed)
+    items: list[dict[str, Any]] = []
+    if isinstance(safe, dict):
+        for key, value in safe.items():
+            if isinstance(value, str):
+                shown = value
+            else:
+                try:
+                    shown = json.dumps(value, ensure_ascii=False, sort_keys=True)
+                except (TypeError, ValueError):
+                    shown = str(value)
+            if len(shown) > 180:
+                shown = shown[:179] + "…"
+            items.append({
+                "key": str(key),
+                "value": shown,
+                "sensitive": str(value) == _SECRET_MASK,
+            })
+    try:
+        combined = json.dumps(safe, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        combined = str(safe)
+    combined = _redact_text(combined)
+    if len(combined) > 900:
+        combined = combined[:899] + "…"
+    return items, combined
+
+
+def _task_origin_view(t: task_pb2.Task) -> dict[str, Any] | None:
+    if not t.HasField("origin") or not t.origin.channel:
+        return None
+    origin = t.origin
+    return {
+        "channel": origin.channel,
+        "channel_label": mapping.task_source(origin.channel),
+        "root_ref": origin.root_ref,
+        "parent_ref": origin.parent_ref,
+        "item_ref": origin.item_ref,
+        "label": origin.label,
+        "created_at": mapping.format_time(origin.created_at) or NOT_AVAILABLE,
+    }
+
+
+def _task_error_text(t: task_pb2.Task) -> str:
+    if not t.error:
+        return ""
+    raw = t.error
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        parsed = None
+    if isinstance(parsed, dict):
+        message = str(parsed.get("message") or "").strip()
+        details = str(parsed.get("details") or "").strip()
+        parts = [part for part in (message, details) if part]
+        if parts:
+            raw = " · ".join(parts)
+    return _redact_text(raw)[:500]
+
+
+def _task_attempt_view(t: task_pb2.Task) -> dict[str, Any]:
+    """同组尝试的紧凑视图；用于详情列表与两次尝试对比。"""
+    attempt_no = int(t.attempt_no) if int(t.attempt_no) > 0 else 1
+    authorization = _task_authorization_view(t)
+    return {
+        "id": t.id,
+        "attempt_group_id": t.attempt_group_id or t.id,
+        "attempt_no": attempt_no,
+        "previous_task_id": t.previous_task_id,
+        "trigger_kind": t.trigger_kind or "initial",
+        "trigger_label": _task_trigger_label(t),
+        "status_code": t.status,
+        "status": mapping.task_status(t.status),
+        "source": mapping.task_source(t.source),
+        "tool": _tool_display(t.tool) or NOT_AVAILABLE,
+        "tool_code": t.tool,
+        "target": t.target,
+        "ports": [int(p) for p in t.ports],
+        "spec_hash": t.spec_hash,
+        "created_at": mapping.format_time(t.created_at) or NOT_AVAILABLE,
+        "finished_at": mapping.format_time(t.finished_at) or NOT_AVAILABLE,
+        "duration": (mapping.format_duration(t.started_at, t.finished_at)
+                     or NOT_AVAILABLE),
+        "result_summary": _redact_text(t.result_summary)[:300],
+        "error_text": _task_error_text(t),
+        "origin": _task_origin_view(t),
+        "plan": _task_plan_view(t),
+        "authorization": authorization,
+        "auth_state": authorization["state"],
+        "auth_label": authorization["label"],
+        "stop_state": authorization["stop_state"],
+        "stop_label": authorization["stop_label"],
+    }
+
+
+def _task_trigger_label(t: task_pb2.Task) -> str:
+    """升级前任务没有来源关系也没有可信摘要 → 明确标注历史尝试。"""
+    if not t.spec_hash and not t.HasField("origin"):
+        return "历史尝试"
+    return mapping.task_trigger_kind(t.trigger_kind)
+
+
+_AUTH_STATE_TONE = {
+    "allowed": "success",
+    "consumed": "success",
+    "approved": "primary",
+    "approval_required": "warning",
+    "unrecorded": "neutral",
+    "denied": "danger",
+    "rejected": "danger",
+    "expired": "danger",
+    "revoked": "danger",
+    "superseded": "danger",
+}
+
+_STOP_STATE_TONE = {
+    "stop_requested": "warning",
+    "stop_confirmed": "neutral",
+    "stop_unconfirmed": "danger",
+}
+
+
+def _task_authorization_view(t: task_pb2.Task) -> dict[str, Any]:
+    """任务行上的授权/审批紧凑状态。历史与旧核心不得误判为已授权。"""
+    state = (t.authorization_state or "").strip() or "unrecorded"
+    stop_state = (t.stop_state or "").strip()
+    reason = _redact_text(t.authorization_reason or "")
+    if state == "unrecorded" and not reason:
+        reason = "历史任务未记录授权依据"
+    return {
+        "state": state,
+        "state_code": state,
+        "label": mapping.task_authorization_state(state),
+        "short_label": mapping.task_authorization_short(state),
+        "tone": _AUTH_STATE_TONE.get(state, "neutral"),
+        "reason": reason[:300],
+        "decision_id": t.authorization_decision_id,
+        "approval_id": t.approval_request_id,
+        "stop_state": stop_state,
+        "stop_label": mapping.task_stop_state(stop_state) if stop_state else "",
+        "stop_tone": _STOP_STATE_TONE.get(stop_state, "neutral"),
+        "stop_reason": _redact_text(t.stop_reason or "")[:240],
+    }
+
+
+_PLAN_STATUS_TONE = {
+    "draft": "neutral",
+    "pending_approval": "warning",
+    "approved": "success",
+    "rejected": "danger",
+    "superseded": "neutral",
+    "revoked": "danger",
+    "expired": "danger",
+}
+
+_RISK_LABELS = {"low": "低风险", "high": "高风险", "destructive": "破坏性"}
+
+
+def _task_plan_view(t: Any) -> dict[str, Any] | None:
+    """任务行上的执行计划绑定摘要；历史任务未绑定时返回 None。"""
+    plan_version_id = str(getattr(t, "plan_version_id", "") or "")
+    if not plan_version_id:
+        return None
+    status = str(getattr(t, "plan_status", "") or "")
+    return {
+        "plan_version_id": plan_version_id,
+        "plan_step_id": str(getattr(t, "plan_step_id", "") or ""),
+        "plan_key": str(getattr(t, "plan_key", "") or ""),
+        "plan_version_no": int(getattr(t, "plan_version_no", 0) or 0),
+        "plan_status": status,
+        "plan_status_label": mapping.plan_status(status) if status else "",
+        "plan_tone": _PLAN_STATUS_TONE.get(status, "neutral"),
+        "plan_step_no": int(getattr(t, "plan_step_no", 0) or 0),
+        "plan_step_key": str(getattr(t, "plan_step_key", "") or ""),
+        "plan_title": _redact_text(str(getattr(t, "plan_title", "") or ""))[:200],
+        "plan_step_title": _redact_text(str(getattr(t, "plan_step_title", "") or ""))[:200],
+        "plan_step_action": str(getattr(t, "plan_step_action", "") or ""),
+        "plan_baseline_id": str(getattr(t, "plan_baseline_id", "") or ""),
+        "plan_baseline_version": int(getattr(t, "plan_baseline_version", 0) or 0),
+        "plan_content_hash": str(getattr(t, "plan_content_hash", "") or ""),
+        "plan_step_spec_hash": str(getattr(t, "plan_step_spec_hash", "") or ""),
+    }
+
+
+def _execution_plan_step_view(step: Any) -> dict[str, Any]:
+    raw_params = str(step.params_json or "{}")
+    return {
+        "id": step.id,
+        "plan_id": step.plan_id,
+        "step_key": step.step_key,
+        "step_no": int(step.step_no),
+        "title": _redact_text(step.title or "")[:200],
+        "action": step.action,
+        "action_label": mapping.task_type(step.action) if step.action else "",
+        "tool_id": step.tool_id,
+        "tool_label": _tool_display(step.tool_id) or step.tool_id,
+        "target": _redact_text(step.target or "")[:300],
+        "ports": [int(p) for p in step.ports],
+        "params_json": _redact_text(raw_params)[:800],
+        "params_json_exact": raw_params[:16384],
+        "spec_hash": step.spec_hash,
+        "risk_level": step.risk_level,
+        "risk_label": _RISK_LABELS.get(step.risk_level, step.risk_level),
+        "expected_outputs": _redact_text(step.expected_outputs or "[]")[:500],
+        "depends_on": step.depends_on or "[]",
+        "stop_condition": _redact_text(step.stop_condition or "")[:300],
+        "content_hash": step.content_hash,
+        "created_at": mapping.format_time(step.created_at) if step.created_at else "",
+    }
+
+
+def _execution_plan_review_view(row: Any) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "plan_id": row.plan_id,
+        "action": row.action,
+        "action_label": mapping.plan_review_action(row.action),
+        "actor": mapping.audit_actor_name(row.actor or "") if row.actor else "",
+        "reason": _redact_text(row.reason or "")[:300],
+        "created_at": mapping.format_time(row.created_at) if row.created_at else "",
+    }
+
+
+def _execution_plan_view(
+    plan: Any,
+    *,
+    steps: list[dict[str, Any]] | None = None,
+    reviews: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    status = str(plan.status or "")
+    effective_valid = bool(getattr(plan, "effective_valid", False))
+    tone = _PLAN_STATUS_TONE.get(status, "neutral")
+    if status == "approved" and not effective_valid:
+        tone = "danger"
+    return {
+        "id": plan.id,
+        "plan_key": plan.plan_key,
+        "project_id": plan.project_id,
+        "version": int(plan.version),
+        "status": status,
+        "status_label": mapping.plan_status(status),
+        "status_tone": tone,
+        "title": _redact_text(plan.title or "")[:200],
+        "goal": _redact_text(plan.goal or "")[:500],
+        "description": _redact_text(plan.description or "")[:1000],
+        "baseline_id": plan.baseline_id,
+        "baseline_version": int(plan.baseline_version),
+        "content_hash": plan.content_hash,
+        "content_hash_short": plan.content_hash[:16],
+        "budget_json": _redact_text(plan.budget_json or "{}")[:500],
+        "created_by": mapping.audit_actor_name(plan.created_by or "")
+        if plan.created_by else "",
+        "created_at": mapping.format_time(plan.created_at) if plan.created_at else "",
+        "submitted_by": mapping.audit_actor_name(plan.submitted_by or "")
+        if plan.submitted_by else "",
+        "submitted_at": mapping.format_time(plan.submitted_at)
+        if plan.submitted_at else "",
+        "decided_by": mapping.audit_actor_name(plan.decided_by or "")
+        if plan.decided_by else "",
+        "decided_at": mapping.format_time(plan.decided_at) if plan.decided_at else "",
+        "decision_reason": _redact_text(plan.decision_reason or "")[:300],
+        "expires_at": mapping.format_time(plan.expires_at) if plan.expires_at else "",
+        "expires_at_raw": plan.expires_at,
+        "superseded_by": plan.superseded_by,
+        "revoked_by": mapping.audit_actor_name(plan.revoked_by or "")
+        if plan.revoked_by else "",
+        "revoked_at": mapping.format_time(plan.revoked_at) if plan.revoked_at else "",
+        "revoke_reason": _redact_text(plan.revoke_reason or "")[:300],
+        "step_count": int(plan.step_count),
+        "baseline_current": bool(getattr(plan, "baseline_current", False)),
+        "effective_valid": effective_valid,
+        "invalid_reason": _redact_text(getattr(plan, "invalid_reason", "") or "")[:300],
+        "steps": steps if steps is not None else [],
+        "reviews": reviews if reviews is not None else [],
+    }
+
+
+def _authorization_baseline_view(b: Any) -> dict[str, Any]:
+    """授权基线摘要（脱敏；基线本身不存密钥）。"""
+    return {
+        "id": b.id,
+        "project_id": b.project_id,
+        "version": int(b.version),
+        "status": b.status,
+        "status_label": mapping.baseline_status(b.status),
+        "allowed_actions": [mapping.authorization_action(a) for a in b.allowed_actions],
+        "allowed_actions_codes": list(b.allowed_actions),
+        "allowed_targets": [_redact_text(x) for x in b.allowed_targets],
+        "allowed_ports": b.allowed_ports or "不限",
+        "approval_required_risks": list(b.approval_required_risks),
+        "not_before": mapping.format_time(b.not_before) if b.not_before else "",
+        "expires_at": mapping.format_time(b.expires_at) if b.expires_at else "",
+        "not_before_raw": b.not_before,
+        "expires_at_raw": b.expires_at,
+        "budget_json": _redact_text(b.budget_json or "{}")[:500],
+        "created_by": mapping.audit_actor_name(b.created_by or "") if b.created_by else "",
+        "created_at": mapping.format_time(b.created_at) if b.created_at else "",
+        "revoked_by": mapping.audit_actor_name(b.revoked_by or "") if b.revoked_by else "",
+        "revoked_at": mapping.format_time(b.revoked_at) if b.revoked_at else "",
+        "revoke_reason": _redact_text(b.revoke_reason or "")[:240],
+        "superseded_by": b.superseded_by,
+    }
+
+
+def _authorization_decision_view(d: Any) -> dict[str, Any]:
+    return {
+        "id": d.id,
+        "project_id": d.project_id,
+        "baseline_id": d.baseline_id,
+        "baseline_version": int(d.baseline_version),
+        "task_id": d.task_id,
+        "attempt_group_id": d.attempt_group_id,
+        "attempt_no": int(d.attempt_no),
+        "action": d.action,
+        "action_label": mapping.authorization_action(d.action),
+        "trigger_kind": d.trigger_kind,
+        "tool_id": d.tool_id,
+        "tool_label": _tool_display(d.tool_id) or d.tool_id,
+        "tool_version": d.tool_version,
+        "tool_fingerprint": d.tool_fingerprint,
+        "risk_level": d.risk_level,
+        "target": _redact_text(d.target)[:240],
+        "ports": [int(p) for p in d.ports],
+        "spec_hash": d.spec_hash,
+        "decision": d.decision,
+        "decision_label": mapping.authorization_decision(d.decision),
+        "reason_code": d.reason_code,
+        "reason_message": _redact_text(d.reason_message)[:400],
+        "expires_at": mapping.format_time(d.expires_at) if d.expires_at else "",
+        "created_by": mapping.audit_actor_name(d.created_by or "") if d.created_by else "",
+        "created_at": mapping.format_time(d.created_at) if d.created_at else "",
+        "plan_ref": str(getattr(d, "plan_ref", "") or ""),
+        "step_ref": str(getattr(d, "step_ref", "") or ""),
+    }
+
+
+def _approval_request_view(a: Any) -> dict[str, Any]:
+    try:
+        scope = json.loads(a.scope_snapshot) if a.scope_snapshot else {}
+    except (TypeError, ValueError):
+        scope = {}
+    return {
+        "id": a.id,
+        "project_id": a.project_id,
+        "decision_id": a.decision_id,
+        "task_id": a.task_id,
+        "attempt_group_id": a.attempt_group_id,
+        "attempt_no": int(a.attempt_no),
+        "spec_hash": a.spec_hash,
+        "scope": _redact_value(scope) if isinstance(scope, dict) else {},
+        "scope_text": _redact_text(a.scope_snapshot or "{}")[:800],
+        "status": a.status,
+        "status_label": mapping.approval_status(a.status),
+        "requested_by": mapping.audit_actor_name(a.requested_by or "") if a.requested_by else "",
+        "requested_at": mapping.format_time(a.requested_at) if a.requested_at else "",
+        "decided_by": mapping.audit_actor_name(a.decided_by or "") if a.decided_by else "",
+        "decided_at": mapping.format_time(a.decided_at) if a.decided_at else "",
+        "decision_reason": _redact_text(a.decision_reason or "")[:300],
+        "expires_at": mapping.format_time(a.expires_at) if a.expires_at else "",
+        "consumed_at": mapping.format_time(a.consumed_at) if a.consumed_at else "",
+        "consumed_by": mapping.audit_actor_name(a.consumed_by or "") if a.consumed_by else "",
+    }
+
+
 # ------------------------------------------------------------------ 报告
 def _report_view(r: report_pb2.ReportRecord) -> dict[str, Any]:
     """报告台账行 → 界面形状。
@@ -5666,6 +6797,8 @@ def _report_view(r: report_pb2.ReportRecord) -> dict[str, Any]:
         "title": r.title,
         "format": mapping.report_format(r.format),
         "format_code": r.format,
+        "origin": r.origin,
+        "origin_text": mapping.report_origin(r.origin),
         "file_path": r.file_path,
         "sha256": r.file_sha256,
         "chain_seq": int(r.chain_seq),

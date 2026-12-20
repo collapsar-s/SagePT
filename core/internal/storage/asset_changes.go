@@ -60,6 +60,11 @@ type AssetChangeFilter struct {
 
 // ListAssetChanges 返回变化流水与总数（最新变化在前）。
 func (s *Store) ListAssetChanges(ctx context.Context, f AssetChangeFilter) ([]AssetChangeRow, int64, *status.Error) {
+	projectID, serr := scopeProjectID(ctx, f.ProjectID)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	f.ProjectID = projectID
 	where := []string{"1=1"}
 	args := []any{}
 	if f.ProjectID != "" {
@@ -85,7 +90,8 @@ func (s *Store) ListAssetChanges(ctx context.Context, f AssetChangeFilter) ([]As
 	rows, err := s.reader.QueryContext(ctx,
 		`SELECT c.id, c.asset_id, COALESCE(a.name, ''), c.project_id, c.change_type,
 		        c.before_value, c.after_value, c.source_task_id, c.changed_at
-		 FROM asset_changes c LEFT JOIN assets a ON a.id = c.asset_id
+		 FROM asset_changes c
+		 LEFT JOIN assets a ON a.id = c.asset_id AND a.project_id = c.project_id
 		 WHERE `+cond+` ORDER BY c.changed_at DESC LIMIT ? OFFSET ?`,
 		append(args, limit, f.Offset)...)
 	if err != nil {

@@ -100,11 +100,10 @@ func Doc(st Status) string {
 
 	// ── 调用示例 ─────────────────────────────────────────────────────────
 	b.WriteString("## 4. 调用示例\n\n")
-	b.WriteString("所有工具的入参形状一致：`project`（项目名或编号）与 `target`（目标）必填，\n")
-	b.WriteString("`ports` / `idem_key` 选填。外部模型漏了参数会收到一句「缺什么」的提示，按提示补上即可。\n\n")
+	b.WriteString("所有工具的入参形状一致：`target`（目标）必填，`ports` / `idem_key` 选填。\n")
+	b.WriteString("调用前必须由本地使用者在已打开项目中显式绑定 MCP 服务；`project` 不是调用参数，调用方不能自行选择项目。\n\n")
 	b.WriteString("```json\n")
 	b.WriteString("{\n")
-	b.WriteString("  \"project\": \"内部演练\",\n")
 	b.WriteString("  \"target\": \"example.com\",\n")
 	b.WriteString("  \"ports\": [80, 443],\n")
 	b.WriteString("  \"idem_key\": \"retry-2026-10-17\"\n")
@@ -119,6 +118,7 @@ func Doc(st Status) string {
 	b.WriteString("- 持有令牌的程序**可以驱动 SagePT 对授权目标执行扫描**——把令牌当密码保管。\n")
 	b.WriteString("- 高危工具（全端口扫描 / 漏洞扫描）默认关闭；勾选「允许高危工具」后用完建议取消勾选。\n")
 	b.WriteString("- 每次调用都会留痕：建任务记 `mcp-client`，界面上分得出来。\n")
+	b.WriteString("- 绑定只作用于一个当前打开项目；关闭/切换该项目窗口、解绑、停用服务或核心重启后立即失效。\n")
 	return b.String()
 }
 

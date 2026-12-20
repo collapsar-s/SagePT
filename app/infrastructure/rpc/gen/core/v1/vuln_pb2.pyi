@@ -78,18 +78,16 @@ class UpdateVulnResponse(_message.Message):
     def __init__(self, vuln: _Optional[_Union[Vuln, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
 
 class ListVulnsRequest(_message.Message):
-    __slots__ = ("project_id", "severity", "status", "keyword", "page")
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("severity", "status", "keyword", "page")
     SEVERITY_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     KEYWORD_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    project_id: str
     severity: str
     status: str
     keyword: str
     page: _common_pb2.PageRequest
-    def __init__(self, project_id: _Optional[str] = ..., severity: _Optional[str] = ..., status: _Optional[str] = ..., keyword: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, severity: _Optional[str] = ..., status: _Optional[str] = ..., keyword: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListVulnsResponse(_message.Message):
     __slots__ = ("vulns", "page", "status")
@@ -102,22 +100,20 @@ class ListVulnsResponse(_message.Message):
     def __init__(self, vulns: _Optional[_Iterable[_Union[Vuln, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageResponse, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
 
 class CreateVulnRequest(_message.Message):
-    __slots__ = ("project_id", "title", "vuln_type", "severity", "cve_id", "affected_asset", "description")
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("title", "vuln_type", "severity", "cve_id", "affected_asset", "description")
     TITLE_FIELD_NUMBER: _ClassVar[int]
     VULN_TYPE_FIELD_NUMBER: _ClassVar[int]
     SEVERITY_FIELD_NUMBER: _ClassVar[int]
     CVE_ID_FIELD_NUMBER: _ClassVar[int]
     AFFECTED_ASSET_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
-    project_id: str
     title: str
     vuln_type: str
     severity: str
     cve_id: str
     affected_asset: str
     description: str
-    def __init__(self, project_id: _Optional[str] = ..., title: _Optional[str] = ..., vuln_type: _Optional[str] = ..., severity: _Optional[str] = ..., cve_id: _Optional[str] = ..., affected_asset: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
+    def __init__(self, title: _Optional[str] = ..., vuln_type: _Optional[str] = ..., severity: _Optional[str] = ..., cve_id: _Optional[str] = ..., affected_asset: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
 
 class CreateVulnResponse(_message.Message):
     __slots__ = ("vuln", "status")

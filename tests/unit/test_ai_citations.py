@@ -104,41 +104,19 @@ class TestCitationBlock(unittest.TestCase):
         self.assertEqual(msg.findChildren(CitationBlock), [], "0 条命中不许造空卡片")
 
 
-class TestFetchCitations(unittest.TestCase):
-    """对话页取引用出处：拿得到就给，拿不到就空（绝不编）。"""
+class TestStoredCitations(unittest.TestCase):
+    """P4：引用由核心在生成时记录；界面不再用问题重新检索冒充出处。"""
 
-    def _view_mod(self):
-        from app.ui.pages.ai_assistant import chat_view
-        return chat_view
+    def test_chat_view_has_no_refetch_helper(self):
+        from app.ui.pages.ai_assistant.chat_view import ChatView
+        self.assertFalse(hasattr(ChatView, "_fetch_citations"))
 
-    def test_returns_hits(self):
-        cv = self._view_mod()
-        fake = SimpleNamespace(
-            knowledge=SimpleNamespace(
-                search_hybrid=lambda **kw: {"hits": [{"doc_id": "x"}]}))
-        with mock.patch.object(cv, "services", fake):
-            self.assertEqual(cv.ChatView._fetch_citations(None, "怎么绕过 WAF"),
-                             [{"doc_id": "x"}])
-
-    def test_swallows_failure_and_blank_question(self):
-        cv = self._view_mod()
-
-        def _boom(**kw):
-            raise RuntimeError("核心没连")
-
-        fake = SimpleNamespace(knowledge=SimpleNamespace(search_hybrid=_boom))
-        with mock.patch.object(cv, "services", fake):
-            self.assertEqual(cv.ChatView._fetch_citations(None, "q"), [])
-        with mock.patch.object(cv, "services", fake):
-            self.assertEqual(cv.ChatView._fetch_citations(None, "   "), [])
-
-    def test_hits_shape_guarded(self):
-        """返回的不是约定形状（None / 非 dict 条目）→ 只留合法 dict。"""
-        cv = self._view_mod()
-        fake = SimpleNamespace(
-            knowledge=SimpleNamespace(search_hybrid=lambda **kw: "不是 dict"))
-        with mock.patch.object(cv, "services", fake):
-            self.assertEqual(cv.ChatView._fetch_citations(None, "q"), [])
+    def test_unavailable_source_is_marked(self):
+        from app.ui.components.chat import _citation_meta
+        meta = _citation_meta({"title": "已删文档", "owner_kind": "platform",
+                               "version_no": 2, "availability": "unavailable"})
+        self.assertIn("平台共享 v2", meta)
+        self.assertIn("来源不可用", meta)
 
 
 class TestCitationWiring(unittest.TestCase):
@@ -153,6 +131,12 @@ class TestCitationWiring(unittest.TestCase):
     def test_citation_block_has_a_real_producer(self):
         """`CitationBlock` 必须有生产者：它此前全仓只有定义与注册两处。"""
         self.assertIn("append_citations", _src("app/ui/pages/ai_assistant/chat_view.py"))
+
+    def test_citations_come_from_core_recorded_sources_not_refetch(self) -> None:
+        """P4：引用必须来自核心生成时记录的来源，不用问题重新检索冒充出处。"""
+        src = _src("app/ui/pages/ai_assistant/chat_view.py")
+        self.assertIn('outcome.get("citations")', src)
+        self.assertNotIn("services.knowledge.search_hybrid(query=q", src)
 
     def test_chat_view_forwards_the_message_citation_signal(self):
         """消息里的点击要真的透传到视图 —— 少这一根线，卡片点了没反应。"""

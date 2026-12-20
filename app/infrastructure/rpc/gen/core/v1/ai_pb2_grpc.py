@@ -59,6 +59,11 @@ class AIServiceStub:
                 request_serializer=core_dot_v1_dot_ai__pb2.ListAIMessagesRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_ai__pb2.ListAIMessagesResponse.FromString,
                 _registered_method=True)
+        self.GetAICapabilityContext = channel.unary_unary(
+                '/core.v1.AIService/GetAICapabilityContext',
+                request_serializer=core_dot_v1_dot_ai__pb2.GetAICapabilityContextRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_ai__pb2.GetAICapabilityContextResponse.FromString,
+                _registered_method=True)
         self.Chat = channel.unary_stream(
                 '/core.v1.AIService/Chat',
                 request_serializer=core_dot_v1_dot_ai__pb2.ChatRequest.SerializeToString,
@@ -104,6 +109,13 @@ class AIServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetAICapabilityContext(self, request, context):
+        """GetAICapabilityContext 返回当前会话绑定项目与真实可用能力快照（只读）。
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Chat(self, request, context):
         """Chat 流式对话（服务端流，照 WatchEvents 先例）：用户消息与 AI 回复都落账本。
         """
@@ -138,6 +150,11 @@ def add_AIServiceServicer_to_server(servicer, server):
                     servicer.ListAIMessages,
                     request_deserializer=core_dot_v1_dot_ai__pb2.ListAIMessagesRequest.FromString,
                     response_serializer=core_dot_v1_dot_ai__pb2.ListAIMessagesResponse.SerializeToString,
+            ),
+            'GetAICapabilityContext': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetAICapabilityContext,
+                    request_deserializer=core_dot_v1_dot_ai__pb2.GetAICapabilityContextRequest.FromString,
+                    response_serializer=core_dot_v1_dot_ai__pb2.GetAICapabilityContextResponse.SerializeToString,
             ),
             'Chat': grpc.unary_stream_rpc_method_handler(
                     servicer.Chat,
@@ -280,6 +297,33 @@ class AIService:
             '/core.v1.AIService/ListAIMessages',
             core_dot_v1_dot_ai__pb2.ListAIMessagesRequest.SerializeToString,
             core_dot_v1_dot_ai__pb2.ListAIMessagesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetAICapabilityContext(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.AIService/GetAICapabilityContext',
+            core_dot_v1_dot_ai__pb2.GetAICapabilityContextRequest.SerializeToString,
+            core_dot_v1_dot_ai__pb2.GetAICapabilityContextResponse.FromString,
             options,
             channel_credentials,
             insecure,

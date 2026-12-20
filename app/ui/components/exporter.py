@@ -36,6 +36,7 @@ from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QFileDialog, QWidget
 
 from ...core.config import DATA_DIR, ROOT_DIR
+from ..widgets.badge import BadgeSpec
 
 #: 两种格式的（后缀, 文件对话框过滤器）
 FORMATS: dict[str, tuple[str, str]] = {
@@ -180,8 +181,15 @@ def _clean(value: Any) -> str:
     # 导出要的是**人看的那段字**。不处理的话 CSV / Markdown 里会出现一整段
     # Python 字典原文 —— 实测探测任务页的导出就是这样（2026-09-22 修），
     # 修在**这里**而不是各页面：一处修好，所有带图标列的导出都受益。
-    if isinstance(value, dict):
-        value = value.get("text", "")
+    if isinstance(value, BadgeSpec):
+        value = value.text
+    elif isinstance(value, dict):
+        if "text" in value:
+            value = value.get("text", "")
+        elif "value" in value and "tone" in value:
+            value = f"{value.get('value', 0)}%"
+        else:
+            value = ""
     text = "" if value is None else str(value)
     return "" if text == PLACEHOLDER else text
 

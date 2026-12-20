@@ -75,22 +75,39 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	KnowledgeService_ListKnowledgeDocs_FullMethodName     = "/core.v1.KnowledgeService/ListKnowledgeDocs"
-	KnowledgeService_GetKnowledgeDoc_FullMethodName       = "/core.v1.KnowledgeService/GetKnowledgeDoc"
-	KnowledgeService_UpsertKnowledgeDoc_FullMethodName    = "/core.v1.KnowledgeService/UpsertKnowledgeDoc"
-	KnowledgeService_DeleteKnowledgeDoc_FullMethodName    = "/core.v1.KnowledgeService/DeleteKnowledgeDoc"
-	KnowledgeService_SearchKnowledge_FullMethodName       = "/core.v1.KnowledgeService/SearchKnowledge"
-	KnowledgeService_HybridSearchKnowledge_FullMethodName = "/core.v1.KnowledgeService/HybridSearchKnowledge"
-	KnowledgeService_RebuildVectorIndex_FullMethodName    = "/core.v1.KnowledgeService/RebuildVectorIndex"
-	KnowledgeService_ReconcileVectorIndex_FullMethodName  = "/core.v1.KnowledgeService/ReconcileVectorIndex"
-	KnowledgeService_GetVectorIndexStatus_FullMethodName  = "/core.v1.KnowledgeService/GetVectorIndexStatus"
-	KnowledgeService_PlaceVectorModel_FullMethodName      = "/core.v1.KnowledgeService/PlaceVectorModel"
-	KnowledgeService_DownloadVectorModel_FullMethodName   = "/core.v1.KnowledgeService/DownloadVectorModel"
-	KnowledgeService_DeleteVectorModel_FullMethodName     = "/core.v1.KnowledgeService/DeleteVectorModel"
-	KnowledgeService_ListPayloadCategories_FullMethodName = "/core.v1.KnowledgeService/ListPayloadCategories"
-	KnowledgeService_ListPayloadItems_FullMethodName      = "/core.v1.KnowledgeService/ListPayloadItems"
-	KnowledgeService_GetPayloadDetail_FullMethodName      = "/core.v1.KnowledgeService/GetPayloadDetail"
-	KnowledgeService_ImportPayloadData_FullMethodName     = "/core.v1.KnowledgeService/ImportPayloadData"
+	KnowledgeService_ListKnowledgeDocs_FullMethodName                = "/core.v1.KnowledgeService/ListKnowledgeDocs"
+	KnowledgeService_GetKnowledgeDoc_FullMethodName                  = "/core.v1.KnowledgeService/GetKnowledgeDoc"
+	KnowledgeService_UpsertKnowledgeDoc_FullMethodName               = "/core.v1.KnowledgeService/UpsertKnowledgeDoc"
+	KnowledgeService_DeleteKnowledgeDoc_FullMethodName               = "/core.v1.KnowledgeService/DeleteKnowledgeDoc"
+	KnowledgeService_SearchKnowledge_FullMethodName                  = "/core.v1.KnowledgeService/SearchKnowledge"
+	KnowledgeService_HybridSearchKnowledge_FullMethodName            = "/core.v1.KnowledgeService/HybridSearchKnowledge"
+	KnowledgeService_RebuildVectorIndex_FullMethodName               = "/core.v1.KnowledgeService/RebuildVectorIndex"
+	KnowledgeService_ReconcileVectorIndex_FullMethodName             = "/core.v1.KnowledgeService/ReconcileVectorIndex"
+	KnowledgeService_GetVectorIndexStatus_FullMethodName             = "/core.v1.KnowledgeService/GetVectorIndexStatus"
+	KnowledgeService_PlaceVectorModel_FullMethodName                 = "/core.v1.KnowledgeService/PlaceVectorModel"
+	KnowledgeService_DownloadVectorModel_FullMethodName              = "/core.v1.KnowledgeService/DownloadVectorModel"
+	KnowledgeService_DeleteVectorModel_FullMethodName                = "/core.v1.KnowledgeService/DeleteVectorModel"
+	KnowledgeService_ListPayloadCategories_FullMethodName            = "/core.v1.KnowledgeService/ListPayloadCategories"
+	KnowledgeService_ListPayloadItems_FullMethodName                 = "/core.v1.KnowledgeService/ListPayloadItems"
+	KnowledgeService_GetPayloadDetail_FullMethodName                 = "/core.v1.KnowledgeService/GetPayloadDetail"
+	KnowledgeService_ImportPayloadData_FullMethodName                = "/core.v1.KnowledgeService/ImportPayloadData"
+	KnowledgeService_ListSelectablePlatformKnowledge_FullMethodName  = "/core.v1.KnowledgeService/ListSelectablePlatformKnowledge"
+	KnowledgeService_ListKnowledgeSelections_FullMethodName          = "/core.v1.KnowledgeService/ListKnowledgeSelections"
+	KnowledgeService_SetKnowledgeSelection_FullMethodName            = "/core.v1.KnowledgeService/SetKnowledgeSelection"
+	KnowledgeService_CopyPlatformKnowledge_FullMethodName            = "/core.v1.KnowledgeService/CopyPlatformKnowledge"
+	KnowledgeService_PublishProjectKnowledge_FullMethodName          = "/core.v1.KnowledgeService/PublishProjectKnowledge"
+	KnowledgeService_GetKnowledgeScope_FullMethodName                = "/core.v1.KnowledgeService/GetKnowledgeScope"
+	KnowledgeService_ListPlatformKnowledge_FullMethodName            = "/core.v1.KnowledgeService/ListPlatformKnowledge"
+	KnowledgeService_SavePlatformKnowledgeDraft_FullMethodName       = "/core.v1.KnowledgeService/SavePlatformKnowledgeDraft"
+	KnowledgeService_PublishPlatformKnowledge_FullMethodName         = "/core.v1.KnowledgeService/PublishPlatformKnowledge"
+	KnowledgeService_WithdrawPlatformKnowledgeVersion_FullMethodName = "/core.v1.KnowledgeService/WithdrawPlatformKnowledgeVersion"
+	KnowledgeService_DeletePlatformKnowledgeVersion_FullMethodName   = "/core.v1.KnowledgeService/DeletePlatformKnowledgeVersion"
+	KnowledgeService_GetPlatformKnowledgeVersion_FullMethodName      = "/core.v1.KnowledgeService/GetPlatformKnowledgeVersion"
+	KnowledgeService_RebuildPlatformKnowledgeIndex_FullMethodName    = "/core.v1.KnowledgeService/RebuildPlatformKnowledgeIndex"
+	KnowledgeService_ListQuarantineItems_FullMethodName              = "/core.v1.KnowledgeService/ListQuarantineItems"
+	KnowledgeService_GetQuarantineItem_FullMethodName                = "/core.v1.KnowledgeService/GetQuarantineItem"
+	KnowledgeService_DisposeQuarantineItem_FullMethodName            = "/core.v1.KnowledgeService/DisposeQuarantineItem"
+	KnowledgeService_GetIsolationStatus_FullMethodName               = "/core.v1.KnowledgeService/GetIsolationStatus"
 )
 
 // KnowledgeServiceClient is the client API for KnowledgeService service.
@@ -134,6 +151,26 @@ type KnowledgeServiceClient interface {
 	GetPayloadDetail(ctx context.Context, in *GetPayloadDetailRequest, opts ...grpc.CallOption) (*GetPayloadDetailResponse, error)
 	// ImportPayloadData 导入（写路径：审计三段式；dry_run 预览；merge/overwrite 幂等）。
 	ImportPayloadData(ctx context.Context, in *ImportPayloadDataRequest, opts ...grpc.CallOption) (*ImportPayloadDataResponse, error)
+	// ── P4 · 项目知识域（项目作用域）─────────────────────────────────────
+	ListSelectablePlatformKnowledge(ctx context.Context, in *ListSelectablePlatformKnowledgeRequest, opts ...grpc.CallOption) (*ListSelectablePlatformKnowledgeResponse, error)
+	ListKnowledgeSelections(ctx context.Context, in *ListKnowledgeSelectionsRequest, opts ...grpc.CallOption) (*ListKnowledgeSelectionsResponse, error)
+	SetKnowledgeSelection(ctx context.Context, in *SetKnowledgeSelectionRequest, opts ...grpc.CallOption) (*SetKnowledgeSelectionResponse, error)
+	CopyPlatformKnowledge(ctx context.Context, in *CopyPlatformKnowledgeRequest, opts ...grpc.CallOption) (*CopyPlatformKnowledgeResponse, error)
+	PublishProjectKnowledge(ctx context.Context, in *PublishProjectKnowledgeRequest, opts ...grpc.CallOption) (*PublishProjectKnowledgeResponse, error)
+	GetKnowledgeScope(ctx context.Context, in *GetKnowledgeScopeRequest, opts ...grpc.CallOption) (*GetKnowledgeScopeResponse, error)
+	// ── P4 · 平台知识管理（平台上下文，项目之外）──────────────────────────
+	ListPlatformKnowledge(ctx context.Context, in *ListPlatformKnowledgeRequest, opts ...grpc.CallOption) (*ListPlatformKnowledgeResponse, error)
+	SavePlatformKnowledgeDraft(ctx context.Context, in *SavePlatformKnowledgeDraftRequest, opts ...grpc.CallOption) (*SavePlatformKnowledgeDraftResponse, error)
+	PublishPlatformKnowledge(ctx context.Context, in *PublishPlatformKnowledgeRequest, opts ...grpc.CallOption) (*PublishPlatformKnowledgeResponse, error)
+	WithdrawPlatformKnowledgeVersion(ctx context.Context, in *WithdrawPlatformKnowledgeVersionRequest, opts ...grpc.CallOption) (*WithdrawPlatformKnowledgeVersionResponse, error)
+	DeletePlatformKnowledgeVersion(ctx context.Context, in *DeletePlatformKnowledgeVersionRequest, opts ...grpc.CallOption) (*DeletePlatformKnowledgeVersionResponse, error)
+	GetPlatformKnowledgeVersion(ctx context.Context, in *GetPlatformKnowledgeVersionRequest, opts ...grpc.CallOption) (*GetPlatformKnowledgeVersionResponse, error)
+	RebuildPlatformKnowledgeIndex(ctx context.Context, in *RebuildPlatformKnowledgeIndexRequest, opts ...grpc.CallOption) (*RebuildPlatformKnowledgeIndexResponse, error)
+	// ── P4 · 迁移与待归类处置（平台上下文；最小入口，不是全局业务搜索）──
+	ListQuarantineItems(ctx context.Context, in *ListQuarantineItemsRequest, opts ...grpc.CallOption) (*ListQuarantineItemsResponse, error)
+	GetQuarantineItem(ctx context.Context, in *GetQuarantineItemRequest, opts ...grpc.CallOption) (*GetQuarantineItemResponse, error)
+	DisposeQuarantineItem(ctx context.Context, in *DisposeQuarantineItemRequest, opts ...grpc.CallOption) (*DisposeQuarantineItemResponse, error)
+	GetIsolationStatus(ctx context.Context, in *GetIsolationStatusRequest, opts ...grpc.CallOption) (*GetIsolationStatusResponse, error)
 }
 
 type knowledgeServiceClient struct {
@@ -304,6 +341,176 @@ func (c *knowledgeServiceClient) ImportPayloadData(ctx context.Context, in *Impo
 	return out, nil
 }
 
+func (c *knowledgeServiceClient) ListSelectablePlatformKnowledge(ctx context.Context, in *ListSelectablePlatformKnowledgeRequest, opts ...grpc.CallOption) (*ListSelectablePlatformKnowledgeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSelectablePlatformKnowledgeResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_ListSelectablePlatformKnowledge_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) ListKnowledgeSelections(ctx context.Context, in *ListKnowledgeSelectionsRequest, opts ...grpc.CallOption) (*ListKnowledgeSelectionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListKnowledgeSelectionsResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_ListKnowledgeSelections_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) SetKnowledgeSelection(ctx context.Context, in *SetKnowledgeSelectionRequest, opts ...grpc.CallOption) (*SetKnowledgeSelectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetKnowledgeSelectionResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_SetKnowledgeSelection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) CopyPlatformKnowledge(ctx context.Context, in *CopyPlatformKnowledgeRequest, opts ...grpc.CallOption) (*CopyPlatformKnowledgeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CopyPlatformKnowledgeResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_CopyPlatformKnowledge_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) PublishProjectKnowledge(ctx context.Context, in *PublishProjectKnowledgeRequest, opts ...grpc.CallOption) (*PublishProjectKnowledgeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishProjectKnowledgeResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_PublishProjectKnowledge_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) GetKnowledgeScope(ctx context.Context, in *GetKnowledgeScopeRequest, opts ...grpc.CallOption) (*GetKnowledgeScopeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetKnowledgeScopeResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_GetKnowledgeScope_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) ListPlatformKnowledge(ctx context.Context, in *ListPlatformKnowledgeRequest, opts ...grpc.CallOption) (*ListPlatformKnowledgeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPlatformKnowledgeResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_ListPlatformKnowledge_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) SavePlatformKnowledgeDraft(ctx context.Context, in *SavePlatformKnowledgeDraftRequest, opts ...grpc.CallOption) (*SavePlatformKnowledgeDraftResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SavePlatformKnowledgeDraftResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_SavePlatformKnowledgeDraft_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) PublishPlatformKnowledge(ctx context.Context, in *PublishPlatformKnowledgeRequest, opts ...grpc.CallOption) (*PublishPlatformKnowledgeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishPlatformKnowledgeResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_PublishPlatformKnowledge_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) WithdrawPlatformKnowledgeVersion(ctx context.Context, in *WithdrawPlatformKnowledgeVersionRequest, opts ...grpc.CallOption) (*WithdrawPlatformKnowledgeVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WithdrawPlatformKnowledgeVersionResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_WithdrawPlatformKnowledgeVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) DeletePlatformKnowledgeVersion(ctx context.Context, in *DeletePlatformKnowledgeVersionRequest, opts ...grpc.CallOption) (*DeletePlatformKnowledgeVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeletePlatformKnowledgeVersionResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_DeletePlatformKnowledgeVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) GetPlatformKnowledgeVersion(ctx context.Context, in *GetPlatformKnowledgeVersionRequest, opts ...grpc.CallOption) (*GetPlatformKnowledgeVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPlatformKnowledgeVersionResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_GetPlatformKnowledgeVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) RebuildPlatformKnowledgeIndex(ctx context.Context, in *RebuildPlatformKnowledgeIndexRequest, opts ...grpc.CallOption) (*RebuildPlatformKnowledgeIndexResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RebuildPlatformKnowledgeIndexResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_RebuildPlatformKnowledgeIndex_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) ListQuarantineItems(ctx context.Context, in *ListQuarantineItemsRequest, opts ...grpc.CallOption) (*ListQuarantineItemsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListQuarantineItemsResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_ListQuarantineItems_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) GetQuarantineItem(ctx context.Context, in *GetQuarantineItemRequest, opts ...grpc.CallOption) (*GetQuarantineItemResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetQuarantineItemResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_GetQuarantineItem_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) DisposeQuarantineItem(ctx context.Context, in *DisposeQuarantineItemRequest, opts ...grpc.CallOption) (*DisposeQuarantineItemResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DisposeQuarantineItemResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_DisposeQuarantineItem_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *knowledgeServiceClient) GetIsolationStatus(ctx context.Context, in *GetIsolationStatusRequest, opts ...grpc.CallOption) (*GetIsolationStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetIsolationStatusResponse)
+	err := c.cc.Invoke(ctx, KnowledgeService_GetIsolationStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // KnowledgeServiceServer is the server API for KnowledgeService service.
 // All implementations must embed UnimplementedKnowledgeServiceServer
 // for forward compatibility.
@@ -345,6 +552,26 @@ type KnowledgeServiceServer interface {
 	GetPayloadDetail(context.Context, *GetPayloadDetailRequest) (*GetPayloadDetailResponse, error)
 	// ImportPayloadData 导入（写路径：审计三段式；dry_run 预览；merge/overwrite 幂等）。
 	ImportPayloadData(context.Context, *ImportPayloadDataRequest) (*ImportPayloadDataResponse, error)
+	// ── P4 · 项目知识域（项目作用域）─────────────────────────────────────
+	ListSelectablePlatformKnowledge(context.Context, *ListSelectablePlatformKnowledgeRequest) (*ListSelectablePlatformKnowledgeResponse, error)
+	ListKnowledgeSelections(context.Context, *ListKnowledgeSelectionsRequest) (*ListKnowledgeSelectionsResponse, error)
+	SetKnowledgeSelection(context.Context, *SetKnowledgeSelectionRequest) (*SetKnowledgeSelectionResponse, error)
+	CopyPlatformKnowledge(context.Context, *CopyPlatformKnowledgeRequest) (*CopyPlatformKnowledgeResponse, error)
+	PublishProjectKnowledge(context.Context, *PublishProjectKnowledgeRequest) (*PublishProjectKnowledgeResponse, error)
+	GetKnowledgeScope(context.Context, *GetKnowledgeScopeRequest) (*GetKnowledgeScopeResponse, error)
+	// ── P4 · 平台知识管理（平台上下文，项目之外）──────────────────────────
+	ListPlatformKnowledge(context.Context, *ListPlatformKnowledgeRequest) (*ListPlatformKnowledgeResponse, error)
+	SavePlatformKnowledgeDraft(context.Context, *SavePlatformKnowledgeDraftRequest) (*SavePlatformKnowledgeDraftResponse, error)
+	PublishPlatformKnowledge(context.Context, *PublishPlatformKnowledgeRequest) (*PublishPlatformKnowledgeResponse, error)
+	WithdrawPlatformKnowledgeVersion(context.Context, *WithdrawPlatformKnowledgeVersionRequest) (*WithdrawPlatformKnowledgeVersionResponse, error)
+	DeletePlatformKnowledgeVersion(context.Context, *DeletePlatformKnowledgeVersionRequest) (*DeletePlatformKnowledgeVersionResponse, error)
+	GetPlatformKnowledgeVersion(context.Context, *GetPlatformKnowledgeVersionRequest) (*GetPlatformKnowledgeVersionResponse, error)
+	RebuildPlatformKnowledgeIndex(context.Context, *RebuildPlatformKnowledgeIndexRequest) (*RebuildPlatformKnowledgeIndexResponse, error)
+	// ── P4 · 迁移与待归类处置（平台上下文；最小入口，不是全局业务搜索）──
+	ListQuarantineItems(context.Context, *ListQuarantineItemsRequest) (*ListQuarantineItemsResponse, error)
+	GetQuarantineItem(context.Context, *GetQuarantineItemRequest) (*GetQuarantineItemResponse, error)
+	DisposeQuarantineItem(context.Context, *DisposeQuarantineItemRequest) (*DisposeQuarantineItemResponse, error)
+	GetIsolationStatus(context.Context, *GetIsolationStatusRequest) (*GetIsolationStatusResponse, error)
 	mustEmbedUnimplementedKnowledgeServiceServer()
 }
 
@@ -402,6 +629,57 @@ func (UnimplementedKnowledgeServiceServer) GetPayloadDetail(context.Context, *Ge
 }
 func (UnimplementedKnowledgeServiceServer) ImportPayloadData(context.Context, *ImportPayloadDataRequest) (*ImportPayloadDataResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ImportPayloadData not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) ListSelectablePlatformKnowledge(context.Context, *ListSelectablePlatformKnowledgeRequest) (*ListSelectablePlatformKnowledgeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSelectablePlatformKnowledge not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) ListKnowledgeSelections(context.Context, *ListKnowledgeSelectionsRequest) (*ListKnowledgeSelectionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListKnowledgeSelections not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) SetKnowledgeSelection(context.Context, *SetKnowledgeSelectionRequest) (*SetKnowledgeSelectionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetKnowledgeSelection not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) CopyPlatformKnowledge(context.Context, *CopyPlatformKnowledgeRequest) (*CopyPlatformKnowledgeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopyPlatformKnowledge not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) PublishProjectKnowledge(context.Context, *PublishProjectKnowledgeRequest) (*PublishProjectKnowledgeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishProjectKnowledge not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) GetKnowledgeScope(context.Context, *GetKnowledgeScopeRequest) (*GetKnowledgeScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetKnowledgeScope not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) ListPlatformKnowledge(context.Context, *ListPlatformKnowledgeRequest) (*ListPlatformKnowledgeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListPlatformKnowledge not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) SavePlatformKnowledgeDraft(context.Context, *SavePlatformKnowledgeDraftRequest) (*SavePlatformKnowledgeDraftResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SavePlatformKnowledgeDraft not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) PublishPlatformKnowledge(context.Context, *PublishPlatformKnowledgeRequest) (*PublishPlatformKnowledgeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishPlatformKnowledge not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) WithdrawPlatformKnowledgeVersion(context.Context, *WithdrawPlatformKnowledgeVersionRequest) (*WithdrawPlatformKnowledgeVersionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WithdrawPlatformKnowledgeVersion not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) DeletePlatformKnowledgeVersion(context.Context, *DeletePlatformKnowledgeVersionRequest) (*DeletePlatformKnowledgeVersionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeletePlatformKnowledgeVersion not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) GetPlatformKnowledgeVersion(context.Context, *GetPlatformKnowledgeVersionRequest) (*GetPlatformKnowledgeVersionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPlatformKnowledgeVersion not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) RebuildPlatformKnowledgeIndex(context.Context, *RebuildPlatformKnowledgeIndexRequest) (*RebuildPlatformKnowledgeIndexResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RebuildPlatformKnowledgeIndex not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) ListQuarantineItems(context.Context, *ListQuarantineItemsRequest) (*ListQuarantineItemsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListQuarantineItems not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) GetQuarantineItem(context.Context, *GetQuarantineItemRequest) (*GetQuarantineItemResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetQuarantineItem not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) DisposeQuarantineItem(context.Context, *DisposeQuarantineItemRequest) (*DisposeQuarantineItemResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DisposeQuarantineItem not implemented")
+}
+func (UnimplementedKnowledgeServiceServer) GetIsolationStatus(context.Context, *GetIsolationStatusRequest) (*GetIsolationStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetIsolationStatus not implemented")
 }
 func (UnimplementedKnowledgeServiceServer) mustEmbedUnimplementedKnowledgeServiceServer() {}
 func (UnimplementedKnowledgeServiceServer) testEmbeddedByValue()                          {}
@@ -712,6 +990,312 @@ func _KnowledgeService_ImportPayloadData_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _KnowledgeService_ListSelectablePlatformKnowledge_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSelectablePlatformKnowledgeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).ListSelectablePlatformKnowledge(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_ListSelectablePlatformKnowledge_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).ListSelectablePlatformKnowledge(ctx, req.(*ListSelectablePlatformKnowledgeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_ListKnowledgeSelections_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListKnowledgeSelectionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).ListKnowledgeSelections(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_ListKnowledgeSelections_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).ListKnowledgeSelections(ctx, req.(*ListKnowledgeSelectionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_SetKnowledgeSelection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetKnowledgeSelectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).SetKnowledgeSelection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_SetKnowledgeSelection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).SetKnowledgeSelection(ctx, req.(*SetKnowledgeSelectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_CopyPlatformKnowledge_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopyPlatformKnowledgeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).CopyPlatformKnowledge(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_CopyPlatformKnowledge_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).CopyPlatformKnowledge(ctx, req.(*CopyPlatformKnowledgeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_PublishProjectKnowledge_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishProjectKnowledgeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).PublishProjectKnowledge(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_PublishProjectKnowledge_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).PublishProjectKnowledge(ctx, req.(*PublishProjectKnowledgeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_GetKnowledgeScope_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetKnowledgeScopeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).GetKnowledgeScope(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_GetKnowledgeScope_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).GetKnowledgeScope(ctx, req.(*GetKnowledgeScopeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_ListPlatformKnowledge_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPlatformKnowledgeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).ListPlatformKnowledge(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_ListPlatformKnowledge_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).ListPlatformKnowledge(ctx, req.(*ListPlatformKnowledgeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_SavePlatformKnowledgeDraft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SavePlatformKnowledgeDraftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).SavePlatformKnowledgeDraft(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_SavePlatformKnowledgeDraft_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).SavePlatformKnowledgeDraft(ctx, req.(*SavePlatformKnowledgeDraftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_PublishPlatformKnowledge_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishPlatformKnowledgeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).PublishPlatformKnowledge(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_PublishPlatformKnowledge_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).PublishPlatformKnowledge(ctx, req.(*PublishPlatformKnowledgeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_WithdrawPlatformKnowledgeVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WithdrawPlatformKnowledgeVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).WithdrawPlatformKnowledgeVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_WithdrawPlatformKnowledgeVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).WithdrawPlatformKnowledgeVersion(ctx, req.(*WithdrawPlatformKnowledgeVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_DeletePlatformKnowledgeVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeletePlatformKnowledgeVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).DeletePlatformKnowledgeVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_DeletePlatformKnowledgeVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).DeletePlatformKnowledgeVersion(ctx, req.(*DeletePlatformKnowledgeVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_GetPlatformKnowledgeVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPlatformKnowledgeVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).GetPlatformKnowledgeVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_GetPlatformKnowledgeVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).GetPlatformKnowledgeVersion(ctx, req.(*GetPlatformKnowledgeVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_RebuildPlatformKnowledgeIndex_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RebuildPlatformKnowledgeIndexRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).RebuildPlatformKnowledgeIndex(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_RebuildPlatformKnowledgeIndex_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).RebuildPlatformKnowledgeIndex(ctx, req.(*RebuildPlatformKnowledgeIndexRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_ListQuarantineItems_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListQuarantineItemsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).ListQuarantineItems(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_ListQuarantineItems_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).ListQuarantineItems(ctx, req.(*ListQuarantineItemsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_GetQuarantineItem_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetQuarantineItemRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).GetQuarantineItem(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_GetQuarantineItem_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).GetQuarantineItem(ctx, req.(*GetQuarantineItemRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_DisposeQuarantineItem_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DisposeQuarantineItemRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).DisposeQuarantineItem(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_DisposeQuarantineItem_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).DisposeQuarantineItem(ctx, req.(*DisposeQuarantineItemRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _KnowledgeService_GetIsolationStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetIsolationStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(KnowledgeServiceServer).GetIsolationStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: KnowledgeService_GetIsolationStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(KnowledgeServiceServer).GetIsolationStatus(ctx, req.(*GetIsolationStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // KnowledgeService_ServiceDesc is the grpc.ServiceDesc for KnowledgeService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -782,6 +1366,74 @@ var KnowledgeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ImportPayloadData",
 			Handler:    _KnowledgeService_ImportPayloadData_Handler,
+		},
+		{
+			MethodName: "ListSelectablePlatformKnowledge",
+			Handler:    _KnowledgeService_ListSelectablePlatformKnowledge_Handler,
+		},
+		{
+			MethodName: "ListKnowledgeSelections",
+			Handler:    _KnowledgeService_ListKnowledgeSelections_Handler,
+		},
+		{
+			MethodName: "SetKnowledgeSelection",
+			Handler:    _KnowledgeService_SetKnowledgeSelection_Handler,
+		},
+		{
+			MethodName: "CopyPlatformKnowledge",
+			Handler:    _KnowledgeService_CopyPlatformKnowledge_Handler,
+		},
+		{
+			MethodName: "PublishProjectKnowledge",
+			Handler:    _KnowledgeService_PublishProjectKnowledge_Handler,
+		},
+		{
+			MethodName: "GetKnowledgeScope",
+			Handler:    _KnowledgeService_GetKnowledgeScope_Handler,
+		},
+		{
+			MethodName: "ListPlatformKnowledge",
+			Handler:    _KnowledgeService_ListPlatformKnowledge_Handler,
+		},
+		{
+			MethodName: "SavePlatformKnowledgeDraft",
+			Handler:    _KnowledgeService_SavePlatformKnowledgeDraft_Handler,
+		},
+		{
+			MethodName: "PublishPlatformKnowledge",
+			Handler:    _KnowledgeService_PublishPlatformKnowledge_Handler,
+		},
+		{
+			MethodName: "WithdrawPlatformKnowledgeVersion",
+			Handler:    _KnowledgeService_WithdrawPlatformKnowledgeVersion_Handler,
+		},
+		{
+			MethodName: "DeletePlatformKnowledgeVersion",
+			Handler:    _KnowledgeService_DeletePlatformKnowledgeVersion_Handler,
+		},
+		{
+			MethodName: "GetPlatformKnowledgeVersion",
+			Handler:    _KnowledgeService_GetPlatformKnowledgeVersion_Handler,
+		},
+		{
+			MethodName: "RebuildPlatformKnowledgeIndex",
+			Handler:    _KnowledgeService_RebuildPlatformKnowledgeIndex_Handler,
+		},
+		{
+			MethodName: "ListQuarantineItems",
+			Handler:    _KnowledgeService_ListQuarantineItems_Handler,
+		},
+		{
+			MethodName: "GetQuarantineItem",
+			Handler:    _KnowledgeService_GetQuarantineItem_Handler,
+		},
+		{
+			MethodName: "DisposeQuarantineItem",
+			Handler:    _KnowledgeService_DisposeQuarantineItem_Handler,
+		},
+		{
+			MethodName: "GetIsolationStatus",
+			Handler:    _KnowledgeService_GetIsolationStatus_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

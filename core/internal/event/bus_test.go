@@ -16,15 +16,15 @@ func TestCancelDuringSlowCriticalDeliveryDoesNotPanic(t *testing.T) {
 	bus.Start()
 	defer bus.Stop() // 让慢投递协程有个确定出口，不给后续测试留尾巴
 
-	ch, cancel := bus.Subscribe(context.Background(), nil, "")
+	ch, cancel := bus.Subscribe(context.Background(), nil, "project-a")
 	_ = ch // 消费方刻意不读 —— 缓冲才会满
 
 	// 灌满 64 格缓冲（关键事件立即 fanout，逐条占位），再打一条溢出的
 	// —— 第 65 条走"留一次阻塞式投递"的慢协程，正是撞关闭的那只。
 	for i := 0; i < 64; i++ {
-		bus.Publish(Event{Type: "task_failed"})
+		bus.Publish(Event{Type: "task_failed", ProjectID: "project-a"})
 	}
-	bus.Publish(Event{Type: "task_failed"})
+	bus.Publish(Event{Type: "task_failed", ProjectID: "project-a"})
 
 	time.Sleep(50 * time.Millisecond) // 让慢投递协程真正阻塞进 select
 	cancel()                          // 旧实现这里 close 通道 → 慢协程必咬 panic

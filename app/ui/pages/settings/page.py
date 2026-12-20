@@ -20,11 +20,12 @@ from ...widgets.tabs import Tabs
 from ..base import BasePage
 from .about_view import AboutView
 from .basic_view import BasicSettingsView
+from .platform_knowledge_view import PlatformKnowledgeView
 from .data_view import DataManagementView
 from .log_view import LogSettingsView
 from .scan_view import ScanSettingsView
 
-TAB_TITLES = ["基础设置", "扫描默认参数", "日志", "数据管理", "关于"]
+TAB_TITLES = ["基础设置", "扫描默认参数", "日志", "数据管理", "关于", "平台知识"]
 
 
 def _confirm_reset_defaults(parent: QWidget | None) -> bool:
@@ -82,8 +83,10 @@ class SettingsPage(BasePage):
         self.log_view = LogSettingsView(window)
         self.data_view = DataManagementView(window)
         self.about_view = AboutView(window)
+        self.platform_knowledge_view = PlatformKnowledgeView(window)
         for view in (self.basic_view, self.scan_view, self.log_view,
-                     self.data_view, self.about_view):
+                     self.data_view, self.about_view,
+                     self.platform_knowledge_view):
             self.stack.addWidget(view)
 
     # -----------------------------------------------------------------

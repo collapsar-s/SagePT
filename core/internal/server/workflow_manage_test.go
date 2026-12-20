@@ -293,17 +293,17 @@ func TestWorkflowPurgeCleansDeletedWorkflowRecords(t *testing.T) {
 
 // 终态清单的守卫：清理只认 `workflow.TerminalRunStatuses()`（唯一出处）。
 // 这里钉的是"它确实覆盖三个终态、且不含进行中的"——加新状态时这条会提醒人想清楚。
-func TestWorkflowTerminalStatusesCoverExactlyThree(t *testing.T) {
+func TestWorkflowTerminalStatusesCoverKnownTerminals(t *testing.T) {
 	got := workflow.TerminalRunStatuses()
-	if len(got) != 3 {
-		t.Fatalf("终态应当是 3 个（succeeded/failed/cancelled），实际 %v", got)
+	if len(got) != 4 {
+		t.Fatalf("终态应当是 4 个（succeeded/failed/cancelled/stopped），实际 %v", got)
 	}
 	for _, s := range got {
 		if !workflow.RunIsTerminal(s) {
 			t.Fatalf("清单里的 %q 自相矛盾（RunIsTerminal 不认它）", s)
 		}
 	}
-	for _, s := range []string{"pending", "running"} {
+	for _, s := range []string{"pending", "running", "cancelling"} {
 		for _, term := range got {
 			if s == term {
 				t.Fatalf("终态清单里混进了进行中的状态 %q", s)

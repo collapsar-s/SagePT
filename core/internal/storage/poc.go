@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/status"
 )
 
@@ -24,6 +25,8 @@ import (
 // 与"漏洞严重程度"同一做法（`vuln.go` 的 `ValidVulnSeverity`）。
 type PocRow struct {
 	ID           string
+	OwnerKind    string
+	ProjectID    string
 	Name         string
 	Cve          string
 	Type         string // nuclei / declarative-http / declarative-tcp
@@ -92,6 +95,7 @@ func NewPoc(name, cve, pocType, definition, templatePath string,
 	now := time.Now().UTC().Format(time.RFC3339)
 	return PocRow{
 		ID:           uuid.NewString(),
+		OwnerKind:    "platform",
 		Name:         strings.TrimSpace(name),
 		Cve:          strings.TrimSpace(cve),
 		Type:         pocType,
@@ -106,9 +110,31 @@ func NewPoc(name, cve, pocType, definition, templatePath string,
 	}
 }
 
-const pocSelect = `SELECT id, name, COALESCE(cve,''), type, COALESCE(definition,''),
+const pocSelect = `SELECT id, owner_kind, COALESCE(project_id,''),
+	name, COALESCE(cve,''), type, COALESCE(definition,''),
 	COALESCE(template_path,''), scope_ports, COALESCE(severity,''), tags, sha256,
 	created_at, updated_at FROM pocs`
+
+// pocReadScope restricts POC reads to the current project's allowed catalog:
+// platform presets plus the same project's copies. Internal/background callers
+// (for example the task executor) only see the platform catalog, never other
+// projects' rows or quarantined unassigned rows.
+func pocReadScope(ctx context.Context) (string, []any, *status.Error) {
+	resolved, ok := projectscope.FromContext(ctx)
+	if !ok {
+		return " AND owner_kind = 'platform'", nil, nil
+	}
+	switch resolved.Class {
+	case projectscope.ClassPlatform:
+		return " AND owner_kind = 'platform'", nil, nil
+	case projectscope.ClassProject:
+		return ` AND (owner_kind = 'platform'
+			OR (owner_kind = 'project' AND project_id = ?))`,
+			[]any{resolved.ProjectID}, nil
+	default:
+		return "", nil, status.ProjectScopeRequired("缺少有效 POC 访问作用域")
+	}
+}
 
 // FindPocBySha256 按模板哈希找一条已登记的 POC（找不到返回 found=false）。
 //
@@ -124,8 +150,13 @@ func (s *Store) FindPocBySha256(ctx context.Context, hash string) (PocRow, bool,
 	if strings.TrimSpace(hash) == "" {
 		return PocRow{}, false, nil
 	}
+	scopeCond, scopeArgs, serr := pocReadScope(ctx)
+	if serr != nil {
+		return PocRow{}, false, serr
+	}
 	row := s.reader.QueryRowContext(ctx,
-		pocSelect+` WHERE sha256 = ? ORDER BY created_at, id LIMIT 1`, hash)
+		pocSelect+` WHERE sha256 = ?`+scopeCond+` ORDER BY created_at, id LIMIT 1`,
+		append([]any{hash}, scopeArgs...)...)
 	p, err := scanPoc(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PocRow{}, false, nil
@@ -138,6 +169,12 @@ func (s *Store) FindPocBySha256(ctx context.Context, hash string) (PocRow, bool,
 
 // CreatePocTx 在事务里写入 POC（供服务层把业务写入与审计三段式放进同一事务）。
 func (s *Store) CreatePocTx(ctx context.Context, tx *sql.Tx, p PocRow) error {
+	ownerKind, projectID, serr := catalogOwnership(ctx, p.OwnerKind, p.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	p.OwnerKind = ownerKind
+	p.ProjectID = projectID
 	ports, err := marshalJSONArray(p.ScopePorts, "声明端口")
 	if err != nil {
 		return err
@@ -148,10 +185,11 @@ func (s *Store) CreatePocTx(ctx context.Context, tx *sql.Tx, p PocRow) error {
 	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO pocs
-		  (id, name, cve, type, definition, template_path, scope_ports,
+		  (id, owner_kind, project_id, name, cve, type, definition, template_path, scope_ports,
 		   severity, tags, sha256, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, nullable(p.Cve), p.Type, nullable(p.Definition),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, p.OwnerKind, nullable(p.ProjectID), p.Name, nullable(p.Cve), p.Type,
+		nullable(p.Definition),
 		nullable(p.TemplatePath), ports, nullable(p.Severity), tags,
 		p.Sha256, p.CreatedAt, p.UpdatedAt)
 	if err != nil {
@@ -173,7 +211,12 @@ func (s *Store) CreatePoc(ctx context.Context, p PocRow) error {
 //
 // 返回删掉的**行数**：0 表示这条不存在（调用方据此报 NOT_FOUND，而不是"删除成功"）。
 func (s *Store) DeletePocTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM pocs WHERE id = ?`, id)
+	scopeCond, scopeArgs, serr := pocReadScope(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM pocs WHERE id = ?`+scopeCond,
+		append([]any{id}, scopeArgs...)...)
 	if err != nil {
 		return 0, fmt.Errorf("删除 POC 失败: %w", err)
 	}
@@ -186,9 +229,17 @@ func (s *Store) DeletePocTx(ctx context.Context, tx *sql.Tx, id string) (int64, 
 
 // GetPoc 按 id 读取。
 func (s *Store) GetPoc(ctx context.Context, id string) (PocRow, *status.Error) {
-	row := s.reader.QueryRowContext(ctx, pocSelect+` WHERE id = ?`, id)
+	scopeCond, scopeArgs, serr := pocReadScope(ctx)
+	if serr != nil {
+		return PocRow{}, serr
+	}
+	row := s.reader.QueryRowContext(ctx, pocSelect+` WHERE id = ?`+scopeCond,
+		append([]any{id}, scopeArgs...)...)
 	p, err := scanPoc(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if _, ok := projectscope.FromContext(ctx); ok {
+			return PocRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return PocRow{}, status.NotFound("POC 不存在：%s", id)
 	}
 	if err != nil {
@@ -201,8 +252,11 @@ func (s *Store) GetPoc(ctx context.Context, id string) (PocRow, *status.Error) {
 //
 // 排序按创建时间倒序：最新登记的排最前（与漏洞列表同一口径）。
 func (s *Store) ListPocs(ctx context.Context, pocType, severity, keyword string, limit, offset int) ([]PocRow, int64, *status.Error) {
-	cond := "1=1"
-	args := []any{}
+	scopeCond, args, serr := pocReadScope(ctx)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	cond := "1=1" + scopeCond
 	if pocType != "" {
 		cond += " AND type = ?"
 		args = append(args, pocType)
@@ -253,7 +307,7 @@ func (s *Store) ListPocs(ctx context.Context, pocType, severity, keyword string,
 func scanPoc(r rowScanner) (PocRow, error) {
 	var p PocRow
 	var ports, tags string
-	if err := r.Scan(&p.ID, &p.Name, &p.Cve, &p.Type, &p.Definition,
+	if err := r.Scan(&p.ID, &p.OwnerKind, &p.ProjectID, &p.Name, &p.Cve, &p.Type, &p.Definition,
 		&p.TemplatePath, &ports, &p.Severity, &tags, &p.Sha256,
 		&p.CreatedAt, &p.UpdatedAt); err != nil {
 		return PocRow{}, err

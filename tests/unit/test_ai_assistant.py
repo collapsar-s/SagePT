@@ -22,6 +22,7 @@ from ai.guard import (
     strip_instructions,
 )
 from ai.llm.types import ChatChunk, ChatRequest, ToolCall, Usage
+from ai.protocols import RequestCancelled
 
 
 class FakeProvider:
@@ -48,6 +49,8 @@ class RecordingPeer:
         self.events: list[tuple[str, dict]] = []
 
     def call(self, method: str, params: dict | None = None, *, timeout: float = 10.0) -> Any:
+        if method == "execution.check":
+            return {"ok": True}
         self.calls.append((method, params or {}))
         index = len(self.calls) - 1
         result = self.results[index] if index < len(self.results) else self.results[-1]
@@ -57,6 +60,15 @@ class RecordingPeer:
 
     def notify(self, method: str, params: dict | None = None) -> None:
         self.events.append((method, params or {}))
+
+
+class CancellablePeer(RecordingPeer):
+    """模拟父对话在能力调用期间取消：Core 侧已收到 cancel 帧。"""
+
+    def call_cancellable(self, method: str, params: dict | None = None, *,
+                         timeout: float = 10.0) -> Any:
+        self.calls.append((method, params or {}))
+        raise RequestCancelled("父请求已取消")
 
 
 def _text_chunks(text: str, usage: Any = None) -> list[ChatChunk]:
@@ -177,14 +189,15 @@ class TestAssistantLoop(unittest.TestCase):
         }])
         outcome = Assistant(provider).run(  # type: ignore[arg-type]
             content="帮我查一下子域名", session_id="s2", history=(), peer=peer,
-            project_id="p1",
+            project_id="p1", execution_auth="auth-test",
         )
         # tool.invoke 过了专线：项目来自会话（不来自模型），会话编号带上
         self.assertEqual(len(peer.calls), 1)
         method, params = peer.calls[0]
         self.assertEqual(method, "tool.invoke")
-        self.assertEqual(params["project_id"], "p1")
-        self.assertEqual(params["session_id"], "s2")
+        self.assertEqual(params["execution_auth"], "auth-test")
+        self.assertNotIn("project_id", params)
+        self.assertNotIn("session_id", params)
         self.assertEqual(params["target"], "example.com")
         # 首次调用时上下文还干净：如实上报 False（L3 轮内判据的起点）
         self.assertIs(params["untrusted_context"], False)
@@ -195,6 +208,222 @@ class TestAssistantLoop(unittest.TestCase):
         self.assertTrue(outcome.untrusted)
         self.assertEqual(outcome.tool_calls[0].task_id, "task-1")
         self.assertEqual(outcome.finish_reason, "stop")
+
+    def test_capability_tool_routes_to_capability_invoke(self) -> None:
+        """带 capability_id 的工具走统一能力入口；项目/会话不交给模型。"""
+        from ai.llm.types import ToolSpec
+
+        call = ToolCall(id="c1", name="knowledge_search",
+                        arguments='{"query": "nmap", "top_k": 1}')
+        provider = FakeProvider([
+            _tool_chunks(call),
+            _text_chunks("知识库命中 1 条。"),
+        ])
+        peer = RecordingPeer(results=[{
+            "capability_id": "knowledge.search",
+            "status": "succeeded",
+            "summary": "知识库检索完成：命中 1 条资料",
+            "data": {"hits": [{"doc_title": "手册", "text": "nmap 用法"}], "count": 1},
+            "business_ref": "",
+            "project_id": "p1",
+            "agent_id": "",
+        }])
+        spec = ToolSpec(
+            name="knowledge_search", description="检索知识库",
+            parameters={"type": "object", "properties": {}},
+            capability_id="knowledge.search",
+        )
+        events: list[tuple[str, dict]] = []
+        outcome = Assistant(provider, tools=(spec,)).run(  # type: ignore[arg-type]
+            content="查一下知识库里 nmap 怎么用", session_id="s3", history=(),
+            peer=peer, project_id="p1", user_message_id="msg-user-1",
+            execution_auth="auth-cap",
+            on_event=lambda kind, payload: events.append((kind, payload)),
+        )
+
+        self.assertEqual(len(peer.calls), 1)
+        method, params = peer.calls[0]
+        self.assertEqual(method, "capability.invoke")
+        self.assertEqual(params["capability_id"], "knowledge.search")
+        self.assertEqual(params["execution_auth"], "auth-cap")
+        self.assertNotIn("session_id", params)
+        self.assertNotIn("user_message_id", params)
+        self.assertEqual(params["arguments"], {"query": "nmap", "top_k": 1})
+        # 项目来自会话，模型侧不传；权限判定在核心统一入口。
+        self.assertNotIn("project_id", params)
+
+        record = outcome.tool_calls[0]
+        self.assertEqual(record.status, "succeeded")
+        self.assertIn("命中 1 条", record.summary)
+        self.assertEqual(record.data["count"], 1)
+        result_event = next(
+            payload for kind, payload in events if kind == "tool_result")
+        self.assertEqual(result_event["capability_id"], "knowledge.search")
+        self.assertEqual(result_event["data"]["count"], 1)
+        # 知识库结果沿用 [KNOWLEDGE] 信任语义，必须真的进入第二次模型调用，
+        # 且不能污染 L3 的 untrusted 判据。
+        tool_messages = [m for m in provider.calls[1].messages if m.role == "tool"]
+        self.assertEqual(len(tool_messages), 1)
+        self.assertTrue(tool_messages[0].content.startswith("[KNOWLEDGE]"))
+        self.assertIn("nmap 用法", tool_messages[0].content)
+        self.assertNotIn("[UNTRUSTED_CONTENT]", tool_messages[0].content)
+        self.assertFalse(outcome.untrusted)
+
+    def test_knowledge_capability_failure_stays_trusted(self) -> None:
+        """知识库失败是本机能力的失败，不是外部内容，不能触发 L3 降级。"""
+        from ai.llm.types import ToolSpec
+
+        call = ToolCall(id="c-fail", name="knowledge_search",
+                        arguments='{"query": "nmap"}')
+        provider = FakeProvider([
+            _tool_chunks(call),
+            _text_chunks("知识库暂时查不了。"),
+        ])
+        peer = RecordingPeer(results=[AIError("知识库暂时不可用")])
+        spec = ToolSpec(
+            name="knowledge_search", description="检索知识库",
+            parameters={"type": "object", "properties": {}},
+            capability_id="knowledge.search",
+        )
+        outcome = Assistant(provider, tools=(spec,)).run(  # type: ignore[arg-type]
+            content="查一下知识库", session_id="s-fail", history=(), peer=peer)
+
+        record = outcome.tool_calls[0]
+        self.assertEqual(record.capability_id, "knowledge.search")
+        self.assertEqual(record.status, "failed")
+        self.assertFalse(outcome.untrusted)
+        tool_messages = [m for m in provider.calls[1].messages if m.role == "tool"]
+        self.assertEqual(len(tool_messages), 1)
+        self.assertEqual(tool_messages[0].content, "知识库检索失败：知识库暂时不可用")
+        self.assertNotIn("[UNTRUSTED_CONTENT]", tool_messages[0].content)
+
+    def test_parent_cancel_stops_capability_loop(self) -> None:
+        from ai.llm.types import ToolSpec
+
+        call = ToolCall(id="c-cancel", name="workflow_run",
+                        arguments='{"workflow_id": "wf-1"}')
+        provider = FakeProvider([_tool_chunks(call)])
+        peer = CancellablePeer()
+        spec = ToolSpec(
+            name="workflow_run", description="运行工作流",
+            parameters={"type": "object", "properties": {}},
+            capability_id="workflow.run",
+        )
+        outcome = Assistant(provider, tools=(spec,)).run(  # type: ignore[arg-type]
+            content="运行工作流", session_id="s-cancel", history=(), peer=peer,
+            should_stop=lambda: bool(peer.calls),
+        )
+        self.assertEqual(outcome.finish_reason, "aborted")
+        self.assertEqual(len(provider.calls), 1, "取消后不得再发起下一轮模型调用")
+        self.assertEqual(len(peer.calls), 1)
+        self.assertEqual(outcome.tool_calls[0].status, "cancelled")
+
+    def test_hybrid_knowledge_result_uses_knowledge_trust_and_citations(self) -> None:
+        from ai.llm.types import ToolSpec
+
+        call = ToolCall(id="c-hybrid", name="knowledge_hybrid_search",
+                        arguments='{"query": "WAF 绕过", "top_k": 3}')
+        provider = FakeProvider([
+            _tool_chunks(call),
+            _text_chunks("已给出带出处的回答。"),
+        ])
+        peer = RecordingPeer(results=[{
+            "capability_id": "knowledge.hybrid_search",
+            "status": "succeeded",
+            "summary": "混合检索完成",
+            "data": {
+                "semantic_used": True,
+                "hits": [{"doc_title": "WAF 手册", "chunk_index": 1,
+                          "text": "编码变形是常见绕过思路。"}],
+            },
+        }])
+        spec = ToolSpec(
+            name="knowledge_hybrid_search", description="混合检索",
+            parameters={"type": "object", "properties": {}},
+            capability_id="knowledge.hybrid_search",
+        )
+        outcome = Assistant(provider, tools=(spec,)).run(  # type: ignore[arg-type]
+            content="查一下知识库里 WAF 绕过", session_id="s-hybrid",
+            history=(), peer=peer,
+        )
+        self.assertFalse(outcome.untrusted)
+        tool_messages = [m for m in provider.calls[1].messages if m.role == "tool"]
+        self.assertEqual(len(tool_messages), 1)
+        self.assertIn("[KNOWLEDGE]", tool_messages[0].content)
+        self.assertIn("《WAF 手册》第 2 段", tool_messages[0].content)
+        self.assertNotIn("[UNTRUSTED_CONTENT]", tool_messages[0].content)
+
+    def test_large_tool_result_is_capped_everywhere(self) -> None:
+        """大输出不能只在模型消息处变短，事件 / 账本 / 结果三处必须同源。"""
+        huge = "A" * 100_000
+        call = ToolCall(id="t-big", name="subfinder", arguments='{"target": "example.com"}')
+        provider = FakeProvider([
+            _tool_chunks(call),
+            _text_chunks("读完了。"),
+        ])
+        peer = RecordingPeer(results=[{
+            "task_id": "task-big", "status": "succeeded",
+            "summary": huge, "error": huge,
+        }])
+        notes: list[tuple[str, dict]] = []
+        outcome = Assistant(provider).run(  # type: ignore[arg-type]
+            content="扫一下", session_id="s-big", history=(), peer=peer,
+            project_id="p1",
+            on_event=lambda kind, payload: notes.append((kind, payload)),
+        )
+
+        record = outcome.tool_calls[0]
+        self.assertEqual(record.task_id, "task-big")
+        self.assertIn("已截断", record.summary)
+        self.assertIn("已截断", record.error)
+        self.assertLessEqual(
+            len(record.summary) + len(record.error),
+            assistant_service.TOOL_RESULT_MAX_CHARS + 200,
+        )
+
+        event_summary = next(
+            payload["summary"] for kind, payload in notes if kind == "tool_result")
+        self.assertEqual(event_summary, record.summary)
+
+        # 真正发给模型的 tool 消息也只能包含同一份短摘要；JSON 外壳有少量开销。
+        tool_msg = provider.calls[1].messages[-1]
+        self.assertEqual(tool_msg.role, "tool")
+        self.assertIn("已截断", tool_msg.content)
+        self.assertLess(
+            len(tool_msg.content),
+            assistant_service.TOOL_RESULT_MAX_CHARS + 1000,
+        )
+
+    def test_tool_results_obey_total_budget_and_keep_pairs(self) -> None:
+        """多次大输出叠加也要有上界；每个 tool_call 仍必须有且仅有一条结果。"""
+        calls = [
+            ToolCall(id=f"t{i}", name="subfinder", arguments='{"target": "example.com"}')
+            for i in range(4)
+        ]
+        provider = FakeProvider([
+            *[_tool_chunks(call) for call in calls],
+            _text_chunks("都读完了。"),
+        ])
+        peer = RecordingPeer(results=[{
+            "task_id": f"task-{i}", "status": "succeeded",
+            "summary": "B" * 10_000,
+        } for i in range(4)])
+        outcome = Assistant(provider).run(  # type: ignore[arg-type]
+            content="连续查四次", session_id="s-total", history=(), peer=peer,
+            project_id="p1",
+        )
+
+        self.assertEqual(len(peer.calls), 4)
+        self.assertEqual(len(outcome.tool_calls), 4)
+        total = sum(len(tc.summary) + len(tc.error) for tc in outcome.tool_calls)
+        self.assertLessEqual(
+            total,
+            assistant_service.TOOL_RESULTS_TOTAL_MAX_CHARS + 4 * 200,
+        )
+        # 后面的结果只剩截断标记；前面的仍保留足够模型判断的摘要。
+        self.assertIn("已截断", outcome.tool_calls[-1].summary)
+        self.assertGreater(len(outcome.tool_calls[0].summary),
+                           len(outcome.tool_calls[-1].summary))
 
     def test_invalid_arguments_feed_back_for_self_correction(self) -> None:
         # 软错误自纠（merge 方案 §3.4.1）：参数不是合法 JSON → 原样回喂，模型下一轮修
@@ -488,6 +717,21 @@ class TestThinkingFold(unittest.TestCase):
         outcome = Assistant(provider).run(  # type: ignore[arg-type]
             content="扫", session_id="s1", history=(), peer=peer)
         self.assertEqual(outcome.thinking, "调工具前\n\n结果看完")
+
+
+class TestCapabilityIntentPolicy(unittest.TestCase):
+    def test_prompt_forbids_query_to_execute_upgrade(self) -> None:
+        from ai.assistant.prompt import SYSTEM_PROMPT
+
+        self.assertIn("查询不等于执行授权", SYSTEM_PROMPT)
+        self.assertIn("目标或对象不明确时先问清", SYSTEM_PROMPT)
+        self.assertIn("普通对话、概念介绍", SYSTEM_PROMPT)
+        self.assertIn("绝不直接执行技能或任意工具", SYSTEM_PROMPT)
+        self.assertIn("不得调用续跑", SYSTEM_PROMPT)
+        self.assertIn("@能力类别", SYSTEM_PROMPT)
+        self.assertIn("@` 只是范围提示，不是执行授权", SYSTEM_PROMPT)
+        self.assertIn("回复使用 Markdown 排版", SYSTEM_PROMPT)
+        self.assertIn("代码围栏", SYSTEM_PROMPT)
 
 
 class TestModelIdentity(unittest.TestCase):

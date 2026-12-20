@@ -98,6 +98,11 @@ class _ResultRow(QFrame):
         title.setObjectName("KbResultTitle")
         top.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(stretch_spacer())
+        owner = item.get("owner_kind") or ""
+        owner_text = "系统只读" if owner == "system" else (
+            f"平台共享 v{item.get('version_no', 0)}" if owner == "platform" else
+            ("本项目（平台副本）" if item.get("origin_kind") == "platform" else "本项目"))
+        top.addWidget(Tag(owner_text, tone_name="neutral"), 0, Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(Tag(item.get("collection_display", ""), tone_name="neutral"),
                       0, Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(top)

@@ -186,9 +186,6 @@ message RunAgentRequest {
   string agent_id   = 1;
   // 必填：本轮目标（一次运行一个目标；空话不必跑）。
   string goal       = 2;
-  // 必填：在哪个项目里干活。Agent 要动手建任务，任务必须挂项目 ——
-  // 没有"跨项目自主作业"这回事（设计 §7.3.8.2）。
-  string project_id = 3;
   // 本轮用哪个模型服务通道；空 = 用智能体配置的通道（也是空就用默认）。
   string channel_id = 4;
 }

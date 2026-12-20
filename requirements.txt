@@ -8,6 +8,10 @@
 #     chromadb / onnxruntime / huggingface_hub 三个**已批准的新依赖**（见下方各自注释）
 PyQt6>=6.6.0,<7.0.0
 
+# AI 回复的 Markdown 结构化渲染（表格 / 代码围栏 / 列表 / 引用块；解析后生成
+# 类型化 Qt 控件，不把模型输出的原始 HTML 直接交给界面）
+markdown-it-py>=3.0,<5.0
+
 # 与 Go 核心通信（只连本机回环，见 app/infrastructure/rpc/client.py）
 grpcio>=1.84,<2.0
 

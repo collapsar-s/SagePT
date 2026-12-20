@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/status"
 )
 
@@ -97,9 +98,39 @@ func DedupKeyIP(ip string) string {
 //
 // 返回实际写入的行数（新建 + 更新），供调用方核对。
 func (s *Store) UpsertAssetsTx(ctx context.Context, tx *sql.Tx, taskID string, results []ScanResultRow) (int, error) {
+	var scopedProject string
+	if resolved, ok := projectscope.FromContext(ctx); ok {
+		if resolved.Class == projectscope.ClassPlatform {
+			return 0, status.PlatformScopeRejected("平台上下文不能写入项目资产")
+		}
+		scopedProject = resolved.ProjectID
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	touched := 0
+	taskProject := ""
+	if len(results) > 0 && taskID != "" {
+		err := tx.QueryRowContext(ctx,
+			`SELECT project_id FROM tasks WHERE id = ?`, taskID).Scan(&taskProject)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, status.ProjectObjectNotFound("当前项目内不存在")
+		}
+		if err != nil {
+			return 0, fmt.Errorf("校验资产业务来源失败: %w", err)
+		}
+	}
 	for _, r := range results {
+		if scopedProject != "" {
+			if r.ProjectID != "" && r.ProjectID != scopedProject {
+				return touched, status.ProjectObjectNotFound("当前项目内不存在")
+			}
+			r.ProjectID = scopedProject
+		}
+		if strings.TrimSpace(r.ProjectID) == "" {
+			return touched, status.InvalidArgument("资产结果缺少项目归属")
+		}
+		if taskID != "" && taskProject != r.ProjectID {
+			return touched, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		switch r.State {
 		case "open":
 			// 先查现状再动账：变化记录需要"之前是什么"，而 ON CONFLICT
@@ -236,6 +267,10 @@ const AssetTypeSubdomain = "子域名"
 // （新建 / closed → open）才记流水；已是活跃的同名子域名只刷新时间。
 // 返回资产 id 与本次是否新入库。
 func (s *Store) IngestSubdomainAssetTx(ctx context.Context, tx *sql.Tx, taskID, projectID, host string) (string, bool, error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return "", false, serr
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	// 与「发现结果沉淀」共用同一套 upsert（asset_ingest.go）——
 	// 两者的语义完全相同（发现即活跃、真实转换才记流水），没有理由写两遍。
@@ -256,6 +291,11 @@ type AssetFilter struct {
 
 // ListAssets 返回符合条件的资产与总数（按主机、端口排序，展示稳定）。
 func (s *Store) ListAssets(ctx context.Context, f AssetFilter) ([]AssetRow, int64, *status.Error) {
+	projectID, serr := scopeProjectID(ctx, f.ProjectID)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	f.ProjectID = projectID
 	where := []string{"1=1"}
 	args := []any{}
 	if f.ProjectID != "" {

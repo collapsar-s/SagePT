@@ -26,13 +26,17 @@ import (
 // target（来源目标）由 JOIN tasks 带出；asset_id 由 LEFT JOIN assets 推导入库状态，
 // 空 = 未入库 —— 界面如实显示，不在这里硬造"待确认"之类的状态。
 func (s *taskServer) ListScanResults(ctx context.Context, req *pb.ListScanResultsRequest) (*pb.ListScanResultsResponse, error) {
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListScanResultsResponse{Status: ToPB(pserr)}, nil
+	}
 	page := req.GetPage()
 	limit := int(page.GetPageSize())
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, total, err := s.deps.Store.ListScanFindings(ctx,
-		req.GetProjectId(), req.GetTaskId(), limit, cursorOffset(page.GetCursor()))
+		projectID, req.GetTaskId(), limit, cursorOffset(page.GetCursor()))
 	if err != nil {
 		return &pb.ListScanResultsResponse{Status: ToPB(err)}, nil
 	}
@@ -60,13 +64,17 @@ func (s *taskServer) ListScanResults(ctx context.Context, req *pb.ListScanResult
 // ListFindings 通用发现（子域名收集批次起为真数据）。
 // 端口发现不在这里（见 ListScanResults 的分工说明，proto Finding 注释同源）。
 func (s *taskServer) ListFindings(ctx context.Context, req *pb.ListFindingsRequest) (*pb.ListFindingsResponse, error) {
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListFindingsResponse{Status: ToPB(pserr)}, nil
+	}
 	page := req.GetPage()
 	limit := int(page.GetPageSize())
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, total, err := s.deps.Store.ListFindings(ctx,
-		req.GetProjectId(), req.GetTaskId(), req.GetFindingType(),
+		projectID, req.GetTaskId(), req.GetFindingType(),
 		limit, cursorOffset(page.GetCursor()))
 	if err != nil {
 		return &pb.ListFindingsResponse{Status: ToPB(err)}, nil
@@ -146,8 +154,14 @@ func (s *taskServer) ReviewFinding(ctx context.Context, req *pb.ReviewFindingReq
 				return err
 			}
 		}
-		_, err := s.deps.Store.SetFindingStateTx(ctx, tx, f.ID, state)
-		return err
+		affected, err := s.deps.Store.SetFindingStateTx(ctx, tx, f.ID, state)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return status.Conflict("该发现已被其他操作复核，请刷新后重试")
+		}
+		return nil
 	})
 	if werr != nil {
 		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")

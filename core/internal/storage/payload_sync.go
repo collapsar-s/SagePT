@@ -57,7 +57,8 @@ func getKnowledgeDocBySource(q rowQuerier, ctx context.Context, sourceType, sour
 		return KnowledgeDocRow{}, false, status.InvalidArgument("投影来源 id 不能为空")
 	}
 	d, err := scanKnowledgeDoc(q.QueryRowContext(ctx,
-		"SELECT "+knowledgeDocCols+" FROM knowledge_docs WHERE source_type = ? AND source_id = ?",
+		`SELECT `+knowledgeDocCols+` FROM knowledge_docs
+		  WHERE owner_kind = 'platform' AND source_type = ? AND source_id = ?`,
 		sourceType, sourceID))
 	if err == sql.ErrNoRows {
 		return KnowledgeDocRow{}, false, nil
@@ -170,10 +171,10 @@ func (s *Store) syncProjectionTx(ctx context.Context, tx *sql.Tx, spec projectio
 	} else {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO knowledge_docs
-			  (id, project_id, collection, source_type, source_id, title, file_path,
+			  (id, owner_kind, project_id, collection, source_type, source_id, title, file_path,
 			   content_hash, chunk_count, meta, vector_status, retry_count, error,
 			   embed_model, embed_dim, tokenizer_version, updated_at)
-			VALUES (?, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, 'pending', 0, NULL, NULL, NULL, ?, ?)`,
+			VALUES (?, 'platform', NULL, ?, ?, ?, ?, NULL, ?, ?, ?, 'pending', 0, NULL, NULL, NULL, ?, ?)`,
 			doc.ID, doc.Collection, doc.SourceType, doc.SourceID, doc.Title,
 			doc.ContentHash, doc.ChunkCount, nullable(doc.Meta),
 			doc.TokenizerVersion, doc.UpdatedAt); err != nil {
@@ -416,7 +417,8 @@ func (s *Store) deleteQuickRefRowTx(ctx context.Context, tx *sql.Tx, table, id s
 func (s *Store) ListOrphanProjectionDocs(ctx context.Context) ([]KnowledgeDocRow, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+knowledgeDocCols+` FROM knowledge_docs d
-		WHERE d.source_type = 'sync' AND COALESCE(d.source_id,'') <> '' AND (
+		WHERE d.owner_kind = 'platform'
+		  AND d.source_type = 'sync' AND COALESCE(d.source_id,'') <> '' AND (
 		  (d.collection = '`+KnowledgeCollectionTechnique+`'
 		    AND NOT EXISTS (SELECT 1 FROM payload_items p WHERE p.id = d.source_id))
 		  OR

@@ -311,7 +311,10 @@ class WorkflowPage(BasePage):
         defaults = self.design_view.canvas.target_defaults()
         options = dialogs_module.ask_run_options(
             self.window_ref, workflow_name=str(workflow.get("name", "")),
-            default_target=defaults["target"], default_ports=defaults["ports"])
+            default_target=defaults["target"], default_ports=defaults["ports"],
+            input_schema=list(workflow.get("input_schema") or []),
+            inputs_declared=bool(workflow.get("inputs_declared")),
+            requires_project=bool(workflow.get("requires_project", True)))
         if options is None:
             return
         result = services.workflow.run(
@@ -319,6 +322,7 @@ class WorkflowPage(BasePage):
             project_name=options.get("project", ""),
             target=options.get("target", ""),
             ports_text=options.get("ports", ""),
+            inputs=options.get("inputs"),
         )
         self.toast(result.message)
         if not result.ok:
@@ -359,13 +363,16 @@ class WorkflowPage(BasePage):
         defaults = self.design_view.canvas.target_defaults()
         options = dialogs_module.ask_dry_run_options(
             self.window_ref, workflow_name=str(workflow.get("name", "")),
-            default_target=defaults["target"], default_ports=defaults["ports"])
+            default_target=defaults["target"], default_ports=defaults["ports"],
+            input_schema=list(workflow.get("input_schema") or []),
+            inputs_declared=bool(workflow.get("inputs_declared")))
         if options is None:
             return
         result = services.workflow.dry_run(
             workflow_id=workflow_id,
             target=options.get("target", ""),
             ports_text=options.get("ports", ""),
+            inputs=options.get("inputs"),
         )
         self.toast(result.message)
         if not result.ok:
@@ -387,7 +394,46 @@ class WorkflowPage(BasePage):
         # 不做模块级暂存（弹窗期间这份引用就是事实，过期自洽）。
         dialogs_module.show_run_detail(
             self.window_ref, run,
-            on_continue=lambda nid, sk, _run=run: self._continue_loop_run(_run, nid, sk))
+            on_continue=lambda nid, sk, _run=run: self._continue_loop_run(_run, nid, sk),
+            on_stop=lambda cancel_tasks, rid=run_id: self._stop_run(rid, cancel_tasks),
+            on_resume=lambda sid, rid=run_id: self._resume_from_step(rid, sid),
+            on_rerun=lambda rid=run_id: self._rerun(rid),
+            on_open_task=self._open_task_center,
+        )
+
+    def _stop_run(self, run_id: str, cancel_tasks: bool) -> None:
+        result = services.workflow.stop_run(run_id=run_id, cancel_tasks=cancel_tasks)
+        self.toast(result.message)
+        self.run_view.refresh()
+
+    def _resume_from_step(self, run_id: str, step_id: str) -> None:
+        preview = services.workflow.preview_resume(run_id=run_id, step_id=step_id)
+        if not preview.ok:
+            self.toast(preview.message)
+            return
+        warnings = list(preview.data.get("warnings") or [])
+        confirm = False
+        if warnings:
+            from PyQt6.QtWidgets import QMessageBox
+
+            answer = QMessageBox.question(
+                self.window_ref, "确认继续",
+                "\n".join(warnings) + "\n\n仍然从这一步继续吗？")
+            confirm = answer == QMessageBox.StandardButton.Yes
+            if not confirm:
+                return
+        result = services.workflow.resume_run(
+            run_id=run_id, step_id=step_id, confirm=confirm)
+        self.toast(result.message)
+        if result.ok:
+            self.run_view.refresh()
+
+    def _open_task_center(self, task_id: str) -> None:
+        router = getattr(self.window_ref, "router", None)
+        if task_id and router is not None and router.navigate("task_center"):
+            router.page("task_center").open_task(task_id)
+            return
+        self.toast(f"任务 {task_id}：请在任务中心查看")
 
     def _continue_loop_run(self, run: dict, node_id: str, skipped: list) -> None:
         """复盘弹窗「分批续跑剩余项」（§5.6.4②）：照上一轮的项目与目标，
@@ -401,11 +447,21 @@ class WorkflowPage(BasePage):
         if not workflow_id:
             self.toast("这条执行记录找不到对应的工作流（可能已删除），无法续跑")
             return
+        import json
+
+        run_inputs = None
+        try:
+            parsed = json.loads(str(run.get("input_raw", "") or "{}"))
+            if isinstance(parsed, dict):
+                run_inputs = parsed
+        except ValueError:
+            run_inputs = None
         result = services.workflow.run(
             workflow_id=workflow_id,
             project_id=str(run.get("project_id", "") or ""),
             target=str(run.get("target", "") or ""),
             loop_overrides={node_id: skipped},
+            inputs=run_inputs,
         )
         self.toast(result.message)
         if result.ok:
@@ -417,8 +473,9 @@ class WorkflowPage(BasePage):
             # 与「详情」是同一件事 —— 不再各指一处（同一个窗、同一份数据）
             self._on_run_detail(run_id)
             return
-        if action == "取消执行":
-            result = services.workflow.cancel_run(run_id=run_id)
+        if action in ("停止流程", "停止并取消任务"):
+            result = services.workflow.stop_run(
+                run_id=run_id, cancel_tasks=(action == "停止并取消任务"))
             self.toast(result.message)
             self.run_view.refresh()
             return

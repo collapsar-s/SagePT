@@ -72,6 +72,11 @@ func (e *Executor) runHttpProbe(ctx context.Context, t storage.TaskRow, spec too
 	if len(ports) == 0 {
 		ports = httpProbeDefaults
 	}
+	if !e.checkAuthorization(ctx, t) {
+		e.finalize(t, true, "授权状态已失效，停止执行", nil, nil,
+			[]string{"授权状态已失效，HTTP 探测未发起"})
+		return
+	}
 
 	findings, lines, ok, summary := collectHttpProbes(
 		ctx, t.ID, t.ProjectID, t.Target, ports, e.ua(), e.schemes(),

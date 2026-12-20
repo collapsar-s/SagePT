@@ -121,8 +121,9 @@ func TestSkillLifecycleOverRPC(t *testing.T) {
 		t.Fatalf("删除应报出删掉的那条名字，实际 [%s] name=%q", del.GetStatus().GetCode(), del.GetName())
 	}
 	again, _ := cli.DeleteSkill(ctx, &pb.DeleteSkillRequest{Id: sk.GetId()})
-	if again.GetStatus().GetCode() != "NOT_FOUND" {
-		t.Fatalf("重复删除应报 NOT_FOUND，实际 %q", again.GetStatus().GetCode())
+	if again.GetStatus().GetCode() != "PROJECT_OBJECT_NOT_FOUND" {
+		t.Fatalf("重复删除应报 PROJECT_OBJECT_NOT_FOUND（当前项目内不存在），实际 %q",
+			again.GetStatus().GetCode())
 	}
 
 	// ⑤ 审计链：四条写路径各一组 intent，链仍然有效。

@@ -66,6 +66,83 @@ func (s *workflowServer) draftSkillList(ctx context.Context) []draftSkillEntry {
 	return entries
 }
 
+// workflowDraftResult 是一次 AI 草稿生成的完整结果。
+//
+// Definition / Report 在两次尝试都失败时也会如实返回最后一轮 ——
+// 界面入口要把“没过校验”当结果展示，AI 能力入口则拒绝落库。
+type workflowDraftResult struct {
+	Name       string
+	Notes      string
+	Definition string
+	Report     workflow.Report
+	Attempts   int
+}
+
+// draftWorkflowDefinition 是界面草稿入口与 AI 能力入口共用的生成/校验链路。
+//
+// 分工不变：
+//   - AI 层只管“描述 → 一版定义 JSON”；
+//   - 核心用保存同一份 workflow.Validate 终检，并把 error 级问题回喂一次；
+//   - 本函数**不落库**，落库由调用方按自己的审计与业务边界完成。
+func (s *workflowServer) draftWorkflowDefinition(
+	ctx context.Context, description string,
+) (workflowDraftResult, *status.Error) {
+	description = strings.TrimSpace(description)
+	if description == "" {
+		return workflowDraftResult{}, status.InvalidArgument(
+			"先用一句话描述这个流程要做什么")
+	}
+	if s.deps.AIBridge == nil {
+		return workflowDraftResult{}, status.As(fmt.Errorf(
+			"AI 进程没连上，生成不了草稿 —— 请稍后重试"))
+	}
+	toolList := draftToolList()
+	skillList := s.draftSkillList(ctx)
+	var issues []string
+	var last workflowDraftResult
+	for attempt := 1; attempt <= 2; attempt++ {
+		params := map[string]any{
+			"description": description,
+			"tools":       toolList,
+			"skills":      skillList,
+		}
+		if len(issues) > 0 {
+			params["issues"] = issues
+		}
+		askCtx, cancel := context.WithTimeout(ctx, draftAskTimeout)
+		raw, rerr := s.deps.AIBridge.Request(askCtx, "workflow.draft", params)
+		cancel()
+		if rerr != nil {
+			return workflowDraftResult{}, status.As(fmt.Errorf(
+				"生成草稿失败：%s", rerr))
+		}
+		var envelope struct {
+			Name       string          `json:"name"`
+			Notes      string          `json:"notes"`
+			Definition json.RawMessage `json:"definition"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil || len(envelope.Definition) == 0 {
+			return workflowDraftResult{}, status.InvalidArgument(
+				"AI 返回的草稿读不出来（缺 definition）—— 请重试一次")
+		}
+		defJSON := string(envelope.Definition)
+		def, pissues := workflow.ParseDefinition(defJSON)
+		rep := workflow.Report{Issues: pissues}
+		if len(pissues) == 0 {
+			rep = workflow.Validate(def, s.toolChecker(ctx), s.skillChecker(ctx))
+		}
+		last = workflowDraftResult{
+			Name: envelope.Name, Notes: envelope.Notes,
+			Definition: defJSON, Report: rep, Attempts: attempt,
+		}
+		if rep.OK() {
+			return last, nil
+		}
+		issues = errorLevelMessages(rep)
+	}
+	return last, nil
+}
+
 // DraftWorkflow 一句话生成流程草稿（P2-⑥）。
 //
 // 分工（谁都不写第二份判据）：
@@ -80,72 +157,15 @@ func (s *workflowServer) draftSkillList(ctx context.Context) []draftSkillEntry {
 func (s *workflowServer) DraftWorkflow(
 	ctx context.Context, req *pb.DraftWorkflowRequest,
 ) (*pb.DraftWorkflowResponse, error) {
-	description := strings.TrimSpace(req.GetDescription())
-	if description == "" {
-		return &pb.DraftWorkflowResponse{Status: ToPB(status.InvalidArgument(
-			"先用一句话描述这个流程要做什么"))}, nil
+	res, serr := s.draftWorkflowDefinition(ctx, req.GetDescription())
+	if serr != nil {
+		return &pb.DraftWorkflowResponse{Status: ToPB(serr)}, nil
 	}
-	if s.deps.AIBridge == nil {
-		return &pb.DraftWorkflowResponse{Status: ToPB(status.As(fmt.Errorf(
-			"AI 进程没连上，生成不了草稿 —— 请稍后重试")))}, nil
-	}
-	toolList := draftToolList()
-	skillList := s.draftSkillList(ctx)
-	var issues []string
-	var lastRaw json.RawMessage
-	for attempt := 1; attempt <= 2; attempt++ {
-		params := map[string]any{
-			"description": description,
-			"tools":       toolList,
-			"skills":      skillList,
-		}
-		if len(issues) > 0 {
-			params["issues"] = issues
-		}
-		askCtx, cancel := context.WithTimeout(ctx, draftAskTimeout)
-		raw, rerr := s.deps.AIBridge.Request(askCtx, "workflow.draft", params)
-		cancel()
-		if rerr != nil {
-			return &pb.DraftWorkflowResponse{Status: ToPB(status.As(fmt.Errorf(
-				"生成草稿失败：%s", rerr)))}, nil
-		}
-		var envelope struct {
-			Name       string          `json:"name"`
-			Notes      string          `json:"notes"`
-			Definition json.RawMessage `json:"definition"`
-		}
-		if err := json.Unmarshal(raw, &envelope); err != nil || len(envelope.Definition) == 0 {
-			return &pb.DraftWorkflowResponse{Status: ToPB(status.InvalidArgument(
-				"AI 返回的草稿读不出来（缺 definition）—— 请重试一次"))}, nil
-		}
-		defJSON := string(envelope.Definition)
-		def, pissues := workflow.ParseDefinition(defJSON)
-		rep := workflow.Report{Issues: pissues}
-		if len(pissues) == 0 {
-			// 图解析得了才走校验；解析不了就把解析问题当"上轮问题"喂回去
-			//（图合不合法只有一份判据 —— 校验本体，解析问题也是它拦的形状）。
-			rep = workflow.Validate(def, s.toolChecker(ctx), s.skillChecker(ctx))
-		}
-		if rep.OK() {
-			return &pb.DraftWorkflowResponse{
-				Definition: defJSON, Name: envelope.Name, Notes: envelope.Notes,
-				Attempts: int32(attempt), Report: toPBReport(rep), Status: OK(),
-			}, nil
-		}
-		issues = errorLevelMessages(rep)
-		lastRaw = envelope.Definition
-		if attempt == 2 {
-			// 两轮都没过：如实交最后一轮的卷——界面亮"没过校验"，
-			// 问题清单在 report 里，要不要改一改再要一版由人决定。
-			return &pb.DraftWorkflowResponse{
-				Definition: string(lastRaw), Name: envelope.Name, Notes: envelope.Notes,
-				Attempts: 2, Report: toPBReport(rep), Status: OK(),
-			}, nil
-		}
-	}
-	// 走不到这儿（循环里两个分支都 return），防御性兜底。
-	return &pb.DraftWorkflowResponse{Status: ToPB(status.InvalidArgument(
-		"生成草稿没有返回结果 —— 请重试一次"))}, nil
+	// "图没过校验"是结果不是命令失败：status 仍 OK，report 如实说。
+	return &pb.DraftWorkflowResponse{
+		Definition: res.Definition, Name: res.Name, Notes: res.Notes,
+		Attempts: int32(res.Attempts), Report: toPBReport(res.Report), Status: OK(),
+	}, nil
 }
 
 // errorLevelMessages 抽出 error 级问题的人话（回喂给 AI 的就是这些）。

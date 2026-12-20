@@ -21,6 +21,7 @@ from ....infrastructure.providers.specs.plans import (
     schedule_kind_label,
 )
 from ....services import services
+from ...project_context import active_project, current_project_label
 
 #: 「每天定点」时刻的输入校验（与核心 checkPlanRow 同一条形状：24 小时制 HH:MM）。
 _DAILY_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -62,7 +63,8 @@ class PlanFormDialog(ModalDialog):
         # ---------------- 基本信息 ----------------
         self.name_input = TextInput("例如：每天早上扫一遍靶场网段")
         self.name_input.setText(cur.get("name", ""))
-        self.project_select = Select(self._project_options(cur.get("project_name", "")))
+        self._project = active_project(parent)
+        self.project_label = current_project_label(parent)
         _tool_options, self._tool_codes = self._tool_options(cur.get("tool", ""))
         self.tool_select = Select(_tool_options)
         self.target_input = TextInput("例如：10.10.10.0/24 或 www.example.com")
@@ -75,7 +77,10 @@ class PlanFormDialog(ModalDialog):
         basic = FormSection("扫什么")
         basic.add(FormField("计划名称", self.name_input, required=True))
         basic.add(FormRow([
-            FormField("所属项目", self.project_select, required=True),
+            FormField(
+                "当前项目", self.project_label, required=True,
+                hint="计划自动归属当前窗口打开的项目",
+            ),
             FormField("工具", self.tool_select, required=True),
         ]))
         basic.add(FormField("目标", self.target_input, required=True))
@@ -124,15 +129,6 @@ class PlanFormDialog(ModalDialog):
         self._value_stack.setCurrentIndex(
             0 if schedule_kind_code(label) == "daily" else 1
         )
-
-    @staticmethod
-    def _project_options(current: str = "") -> list[str]:
-        """未归档项目（归档项目核心拒收，这里就不摆出来）。"""
-        rows = services.project.list()
-        options = [row["name"] for row in rows if row["status"] != "已归档"]
-        if current and current not in options:
-            options = [current, *options]
-        return options
 
     def _tool_options(self, current: str = "") -> tuple[list[str], dict[str, str]]:
         """可选工具下拉：内置登记 + **已启用**的外部工具（禁用的到期也建不了任务）。
@@ -187,7 +183,11 @@ class PlanFormDialog(ModalDialog):
         return {
             "id": self._plan_id,
             "name": self.name_input.text().strip(),
-            "project_name": self.project_select.currentText(),
+            "project_name": (
+                self._project.project_name or self._project.project_id
+                if self._project is not None else ""
+            ),
+            "project_id": self._project.project_id if self._project is not None else "",
             # 下拉摆的是显示名，落库要代号（映射在构造期建好）；
             # 认不出就原样带回（编辑回填"登记已删"的代号走这条路，核心会说清）。
             "tool": self._tool_codes.get(
@@ -210,8 +210,8 @@ class PlanFormDialog(ModalDialog):
         if not values["name"]:
             self.show_error("请填写计划名称", self.name_input)
             return
-        if not values["project_name"]:
-            self.show_error("请选择所属项目")
+        if self._project is None or not values["project_id"]:
+            self.show_error("请先从项目入口打开项目")
             return
         if not values["tool"]:
             self.show_error("请选择工具")

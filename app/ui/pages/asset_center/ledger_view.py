@@ -10,7 +10,6 @@ from ...widgets.button import SecondaryButton
 from ...components.table import Column
 from ...components.table_page import TablePage
 from ....services import services
-from ....services.session import ALL_PROJECTS
 from ....infrastructure.providers import backend as backend_state
 from ....infrastructure.providers.specs.assets import (
     ASSET_STATUS_TONE,
@@ -53,7 +52,6 @@ class AssetLedgerView(TablePage):
             search_width=200,
             filters=[
                 ("type", ["全部类型", *ASSET_TYPES]),
-                ("project", [ALL_PROJECTS, *services.asset.projects()]),
                 ("status", ["全部状态", "活跃", "不活跃"]),
                 ("risk", ["全部风险", "高", "中", "低"]),
             ],
@@ -65,8 +63,6 @@ class AssetLedgerView(TablePage):
         self.rowActivated.connect(self._on_row_activated)
         self.actionTriggered.connect(self._on_action)
         batch_btn.clicked.connect(lambda: self._show_batch_menu(batch_btn))
-        # 项目筛选跟随当前项目（初始对齐一次 + 订阅切换后同步）。
-        self.track_current_project(services.asset.projects)
         self.refresh()
 
     @staticmethod
@@ -92,13 +88,10 @@ class AssetLedgerView(TablePage):
                 "还没有资产",
                 "执行一次扫描任务后，扫到的开放端口会自动记到这里。",
             )
-        # 统计卡与**列表同一口径**（同一个「项目」筛选值）：不跟的话会出现
-        # "卡片说 N 条、下面列表 0 条"的自相矛盾（口径判据只此一处）。
-        self.set_stats(services.asset.stats(project=self.filter_value("project")))
+        self.set_stats(services.asset.stats())
         rows = services.asset.assets(
             keyword=self.search_text(),
             type=self.filter_value("type"),
-            project=self.filter_value("project"),
             status=self.filter_value("status"),
             risk=self.filter_value("risk"),
         )

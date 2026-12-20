@@ -83,6 +83,31 @@ func NewFinding(taskID, projectID, findingType, value, sourceTarget, foundAt str
 // InsertFindingsTx 在事务里写入一批发现（执行器收尾同一事务）。
 func (s *Store) InsertFindingsTx(ctx context.Context, tx *sql.Tx, rows []FindingRow) error {
 	for _, f := range rows {
+		projectID, serr := scopeProjectID(ctx, f.ProjectID)
+		if serr != nil {
+			return serr
+		}
+		if projectID != "" {
+			f.ProjectID = projectID
+		}
+		if strings.TrimSpace(f.ProjectID) == "" {
+			return status.InvalidArgument("发现结果缺少项目归属")
+		}
+		var taskProject string
+		err := tx.QueryRowContext(ctx,
+			`SELECT project_id FROM tasks WHERE id = ?`, f.TaskID).Scan(&taskProject)
+		if errors.Is(err, sql.ErrNoRows) {
+			return status.ProjectObjectNotFound("当前项目内不存在")
+		}
+		if err != nil {
+			return fmt.Errorf("校验发现来源任务失败: %w", err)
+		}
+		if f.ProjectID != "" && taskProject != f.ProjectID {
+			return status.ProjectScopeMismatch("发现来源任务属于其他项目")
+		}
+		if projectID != "" && taskProject != projectID {
+			return status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO findings
 			  (id, task_id, project_id, finding_type, value, source_target,
@@ -99,6 +124,16 @@ func (s *Store) InsertFindingsTx(ctx context.Context, tx *sql.Tx, rows []Finding
 
 // ListFindings 列出发现结果，可按项目 / 任务 / 类型过滤（最新发现在前）。
 func (s *Store) ListFindings(ctx context.Context, projectID, taskID, findingType string, limit, offset int) ([]FindingRow, int64, *status.Error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	if taskID != "" && projectID != "" {
+		task, gerr := s.GetTask(ctx, taskID)
+		if gerr != nil || task.ProjectID != projectID {
+			return nil, 0, status.ProjectObjectNotFound("当前项目内不存在")
+		}
+	}
 	where := []string{"1=1"}
 	args := []any{}
 	if projectID != "" {
@@ -151,14 +186,26 @@ func (s *Store) ListFindings(ctx context.Context, projectID, taskID, findingType
 
 // GetFinding 读一条发现（不存在返回 status.NotFound）。
 func (s *Store) GetFinding(ctx context.Context, id string) (FindingRow, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return FindingRow{}, serr
+	}
 	var f FindingRow
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT id, task_id, project_id, finding_type, value, source_target,
+	query := `SELECT id, task_id, project_id, finding_type, value, source_target,
 		        ingest_state, found_at
-		 FROM findings WHERE id = ?`, id).
+		 FROM findings WHERE id = ?`
+	args := []any{id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	err := s.reader.QueryRowContext(ctx, query, args...).
 		Scan(&f.ID, &f.TaskID, &f.ProjectID, &f.FindingType, &f.Value,
 			&f.SourceTarget, &f.IngestState, &f.FoundAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		if projectID != "" {
+			return FindingRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return FindingRow{}, status.NotFound("发现结果不存在: %s", id)
 	}
 	if err != nil {
@@ -170,9 +217,17 @@ func (s *Store) GetFinding(ctx context.Context, id string) (FindingRow, *status.
 // SetFindingStateTx 在事务里改一条发现的入库状态，返回改动行数
 // （0 = 发现不存在或已不是 pending，调用方据此拒绝）。
 func (s *Store) SetFindingStateTx(ctx context.Context, tx *sql.Tx, id, state string) (int64, error) {
-	res, err := tx.ExecContext(ctx,
-		`UPDATE findings SET ingest_state = ? WHERE id = ? AND ingest_state = ?`,
-		state, id, FindingPending)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	query := `UPDATE findings SET ingest_state = ? WHERE id = ? AND ingest_state = ?`
+	args := []any{state, id, FindingPending}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("更新发现结果状态失败: %w", err)
 	}

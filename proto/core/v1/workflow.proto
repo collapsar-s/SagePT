@@ -96,7 +96,7 @@ option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
 // Workflow 是一个工作流（列表与详情共用；定义本体在 definition）。
 message Workflow {
   string id           = 1;
-  // 空 = 全局模板（平台级工作流）。本批界面没有项目选择器，新建的一律是全局模板。
+  // 必须归属当前项目；P1 起核心不再用空 project_id 表示全局模板。
   string project_id   = 2;
   string name         = 3;
   string description  = 4;
@@ -120,6 +120,17 @@ message Workflow {
   //    （那是"表里确实只剩这些"，不是算错）。
   int64  run_count    = 12;
   string last_run_at  = 13;
+  bool   inputs_declared = 14;
+  repeated WorkflowInput inputs = 15;
+  bool   requires_project = 16;
+}
+
+message WorkflowInput {
+  string name         = 1;
+  string type         = 2; // string / number / boolean / string_list
+  bool   required     = 3;
+  string default_json = 4;
+  string description  = 5;
 }
 
 // WorkflowNode 是画布上的一个节点。
@@ -244,7 +255,6 @@ message WorkflowEdge {
 message CreateWorkflowRequest {
   string name        = 1;   // 必填
   string description = 2;
-  string project_id  = 3;   // 空 = 全局模板（本批界面不给项目选择器）
 }
 
 message CreateWorkflowResponse {
@@ -306,12 +316,16 @@ message WorkflowRun {
   string error         = 8;
   string created_at    = 9;
   string finished_at   = 10;
-  // 这次运行落在哪个项目（**运行期的事实**：工作流本身是全局模板，不绑项目）。
+  // 这次运行所属项目；整个运行及其追加步骤都必须归属同一项目。
   // 有了它，「重跑此流程」才能照上次的项目再来一次，而不是重新问一遍。
   string project_id    = 11;
   // 这次运行的入参（JSON：`{"target":"…","ports":[80,443]}`）。
   // 同上：重跑要用它，明细里也该显示"这次是对谁跑的"。
   string input         = 12;
+  string resumed_from_run_id = 13;
+  string resumed_from_step_id = 14;
+  string resume_target_node_id = 15;
+  int32  active_task_count = 16;
 }
 
 message ListWorkflowRunsResponse {
@@ -331,14 +345,10 @@ message ListWorkflowRunsResponse {
 //    再加一个字段（proto3 加字段是非破坏性变更）——
 //    **不先放一个当前只有一种取值的字段**，那会让人以为已经有四种触发了。
 //
-// ⚠️ **没有 `input` JSON 字符串**：这次运行平台真正认识的输入只有"目标"与
-//    "端口"两项，所以就用两个具体字段表达。放一个自由的 JSON 会让契约里
-//    出现一份没有约束的"入参格式"，而节点引用（`{{input.target}}`）
-//    恰恰需要那份格式是明确的。
+// input_json 的键和类型由工作流 definition.inputs 声明；旧流程未声明时继续
+// 使用 target/ports 两个兼容字段。两种形式最终都经过 Core 的同一份输入校验。
 message RunWorkflowRequest {
   string workflow_id = 1;   // 必填
-  // 必填：工具节点产生的任务要挂在项目下（工作流本身可以是全局模板）。
-  string project_id  = 2;
   // 运行目标。节点自己写了 target 就用节点的；没写才用它。
   string target      = 3;
   // 运行端口集（节点自己写了 ports 就用节点的）。空 = 用工具的默认端口策略。
@@ -349,6 +359,7 @@ message RunWorkflowRequest {
   // 剩余项仍超过 max_iterations 会**再次按策略截断**（信封照记 skipped，
   // 可链式续跑直到跑完）—— 续跑不是绕过截断声明的后门。
   repeated LoopOverride loop_overrides = 5;
+  string input_json = 6;
 }
 
 // LoopOverride 是「这次运行里，某个循环节点改用这份清单」。
@@ -371,6 +382,7 @@ message DryRunWorkflowRequest {
   string workflow_id = 1;   // 必填
   string target      = 2;   // 可选：节点没写目标时用它
   repeated int32 ports = 3; // 可选
+  string input_json = 4;
 }
 
 message DryRunWorkflowResponse {
@@ -420,6 +432,41 @@ message WorkflowRunDetail {
   string output = 2;
   // 运行的失败原因（人话；空 = 没失败）
   string error  = 3;
+  repeated WorkflowStep steps = 4;
+  repeated string allowed_actions = 5;
+  int32 active_task_count = 6;
+}
+
+message WorkflowStep {
+  string id              = 1;
+  string node_id         = 2;
+  string parent_step_id  = 3;
+  int32  iteration_index = 4;
+  string title           = 5;
+  string type            = 6;
+  string status          = 7;
+  string reason          = 8;
+  string error_code      = 9;
+  string error           = 10;
+  string input_sources   = 11;
+  string result_summary  = 12;
+  string output          = 13;
+  string decision        = 14;
+  string result_origin   = 15;
+  string origin_run_id   = 16;
+  string origin_step_id  = 17;
+  string origin_time     = 18;
+  string started_at      = 19;
+  string finished_at     = 20;
+  int64  duration_ms     = 21;
+  repeated WorkflowStepTask tasks = 22;
+}
+
+message WorkflowStepTask {
+  string task_id             = 1;
+  string relation            = 2;
+  string cancel_requested_at = 3;
+  string cancel_result       = 4;
 }
 
 message GetWorkflowRunRequest {
@@ -439,6 +486,39 @@ message CancelWorkflowRunRequest {
 message CancelWorkflowRunResponse {
   WorkflowRun run = 1;   // 取消后回读的那条（状态 cancelled）
   Status status   = 2;
+}
+
+message StopWorkflowRunRequest {
+  string id = 1;
+  bool cancel_tasks = 2;
+}
+
+message StopWorkflowRunResponse {
+  WorkflowRun run = 1;
+  Status status = 2;
+}
+
+message PreviewWorkflowResumeRequest {
+  string run_id = 1;
+  string step_id = 2;
+}
+
+message PreviewWorkflowResumeResponse {
+  bool allowed = 1;
+  repeated string warnings = 2;
+  string reason = 3;
+  Status status = 4;
+}
+
+message ResumeWorkflowRunRequest {
+  string run_id = 1;
+  string step_id = 2;
+  bool confirm = 3;
+}
+
+message ResumeWorkflowRunResponse {
+  WorkflowRun run = 1;
+  Status status = 2;
 }
 
 // ============================================================================
@@ -545,9 +625,13 @@ service WorkflowService {
   rpc RunWorkflow (RunWorkflowRequest) returns (RunWorkflowResponse);
   // GetWorkflowRun 读一次运行的逐节点明细。
   rpc GetWorkflowRun (GetWorkflowRunRequest) returns (GetWorkflowRunResponse);
-  // CancelWorkflowRun 取消一次运行（已交给执行器的任务仍会自己跑完，
-  // 可在任务中心单独取消 —— 这句话也出现在前端的提示里）。
+  // CancelWorkflowRun 是兼容入口，等价于 StopWorkflowRun(cancel_tasks=true)。
   rpc CancelWorkflowRun (CancelWorkflowRunRequest) returns (CancelWorkflowRunResponse);
+  // StopWorkflowRun 明确区分停止后续调度与停止并取消本轮任务。
+  rpc StopWorkflowRun (StopWorkflowRunRequest) returns (StopWorkflowRunResponse);
+  // PreviewWorkflowResume / ResumeWorkflowRun 从失败步骤创建一次关联的新运行。
+  rpc PreviewWorkflowResume (PreviewWorkflowResumeRequest) returns (PreviewWorkflowResumeResponse);
+  rpc ResumeWorkflowRun (ResumeWorkflowRunRequest) returns (ResumeWorkflowRunResponse);
   // DryRunWorkflow 试运行（**同步**、**零副作用**）：开始 / 条件判断 / 数据转换
   // 照常真算（纯计算，暴露的正是表达式引用对不对），工具节点**不执行** ——
   // 目标与端口照常渲染，产出由登记字段表生成的占位值顶上（`simulated` 标记）。

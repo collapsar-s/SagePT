@@ -18,6 +18,7 @@ from __future__ import annotations
 import itertools
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -47,6 +48,10 @@ Handler = Callable[[dict[str, Any], "PeerCaller"], Any]
 # 都要碰它（_answer 不是 serve 的闭包）。
 _CANCEL_MU = threading.Lock()
 _CANCELS: dict[int, threading.Event] = {}
+
+
+class RequestCancelled(Exception):
+    """父请求已取消，且取消帧已经发给对端。"""
 
 
 def register_cancel(msg_id: int) -> threading.Event:
@@ -87,10 +92,21 @@ class PeerCaller:
         self._ids = itertools.count(1)
 
     # ------------------------------------------------------------------
-    def call(self, method: str, params: dict[str, Any] | None = None, *, timeout: float = 10.0) -> Any:
+    def call(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 10.0,
+        cancel_when: Callable[[], bool] | None = None,
+    ) -> Any:
         """调对端方法并等响应。
 
         白名单检查在**写线之前**：不在名单里的调用连一个字节都发不出去。
+
+        cancel_when 用于把父请求的取消传到一次出站长调用：父对话已经放弃等待
+        时，这里先给对端发 `cancel {req_id}`，再抛 RequestCancelled —— 否则
+        Python 虽然不再等，Core 里的能力仍可能继续生成报告/草稿或启动运行。
         """
         if method not in self._allowed:
             raise PermissionError(
@@ -101,11 +117,30 @@ class PeerCaller:
             done = threading.Event()
             self._pending[msg_id] = done
         self._write(request(msg_id, method, params))
-        if not done.wait(timeout):
-            with self._mu:
-                self._pending.pop(msg_id, None)
-                self._results.pop(msg_id, None)
-            raise TimeoutError(f"等待核心响应「{method}」超过 {timeout}s")
+        if cancel_when is None:
+            if not done.wait(timeout):
+                with self._mu:
+                    self._pending.pop(msg_id, None)
+                    self._results.pop(msg_id, None)
+                raise TimeoutError(f"等待核心响应「{method}」超过 {timeout}s")
+        else:
+            deadline = time.monotonic() + max(0.0, timeout)
+            while not done.wait(min(0.05, max(0.0, deadline - time.monotonic()))):
+                if cancel_when():
+                    with self._mu:
+                        self._pending.pop(msg_id, None)
+                        self._results.pop(msg_id, None)
+                    try:
+                        self._write(notification("cancel", {"req_id": msg_id}))
+                    except Exception:  # noqa: BLE001 —— 线已断时无需二次报错
+                        pass
+                    raise RequestCancelled(
+                        f"父请求已取消，已停止等待核心响应「{method}」")
+                if time.monotonic() >= deadline:
+                    with self._mu:
+                        self._pending.pop(msg_id, None)
+                        self._results.pop(msg_id, None)
+                    raise TimeoutError(f"等待核心响应「{method}」超过 {timeout}s")
         with self._mu:
             self._pending.pop(msg_id, None)
             result, err = self._results.pop(msg_id, (None, RPCError(CODE_INTERNAL_ERROR, "响应丢失")))
@@ -151,6 +186,17 @@ class RequestPeer:
 
     def call(self, method: str, params: dict[str, Any] | None = None, *, timeout: float = 10.0) -> Any:
         return self._caller.call(method, params, timeout=timeout)
+
+    def call_cancellable(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 10.0,
+    ) -> Any:
+        """本请求可取消的出站调用；取消时向 Core 发对端请求的 cancel 帧。"""
+        return self._caller.call(
+            method, params, timeout=timeout, cancel_when=self.cancelled)
 
     def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         payload: dict[str, Any] = {"req_id": self._req_id}

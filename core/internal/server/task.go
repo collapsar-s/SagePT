@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
 	"github.com/sagept/sagept/core/internal/audit"
@@ -21,29 +22,69 @@ type taskServer struct {
 
 func toPBOut(t storage.TaskRow) *pb.Task {
 	out := &pb.Task{
-		Id:               t.ID,
-		ProjectId:        t.ProjectID,
-		ParentTaskId:     t.ParentTaskID,
-		RetryOf:          t.RetryOf,
-		Type:             t.Type,
-		Tool:             t.Tool,
-		Target:           t.Target,
-		Ports:            toInt32(t.Ports),
-		Source:           t.Source,
-		IdemKey:          t.IdemKey,
-		Status:           t.Status,
-		Progress:         int32(t.Progress),
-		Config:           t.Config,
-		ResultSummary:    t.ResultSummary,
-		CommittedBatches: int32(t.CommittedBatches),
-		ResultComplete:   t.ResultComplete,
-		Error:            t.Error,
-		CreatedAt:        t.CreatedAt,
-		StartedAt:        t.StartedAt,
-		FinishedAt:       t.FinishedAt,
+		Id:                      t.ID,
+		ProjectId:               t.ProjectID,
+		ParentTaskId:            t.ParentTaskID,
+		RetryOf:                 t.RetryOf,
+		Type:                    t.Type,
+		Tool:                    t.Tool,
+		Target:                  t.Target,
+		Ports:                   toInt32(t.Ports),
+		Source:                  t.Source,
+		IdemKey:                 t.IdemKey,
+		Status:                  t.Status,
+		Progress:                int32(t.Progress),
+		Config:                  t.Config,
+		ResultSummary:           t.ResultSummary,
+		ResultJson:              t.ResultJSON,
+		CommittedBatches:        int32(t.CommittedBatches),
+		ResultComplete:          t.ResultComplete,
+		Error:                   t.Error,
+		CreatedAt:               t.CreatedAt,
+		StartedAt:               t.StartedAt,
+		FinishedAt:              t.FinishedAt,
+		AttemptGroupId:          t.AttemptGroupID,
+		AttemptNo:               int32(t.AttemptNo),
+		PreviousTaskId:          t.PreviousTaskID,
+		TriggerKind:             t.TriggerKind,
+		SpecHash:                t.SpecHash,
+		AuthorizationDecisionId: t.AuthorizationDecisionID,
+		ApprovalRequestId:       t.ApprovalRequestID,
+		AuthorizationState:      t.AuthorizationState,
+		StopState:               t.StopState,
+		AuthorizationReason:     t.AuthorizationReason,
+		StopReason:              t.StopReason,
+		PlanVersionId:           t.PlanVersionID,
+		PlanStepId:              t.PlanStepID,
+		PlanKey:                 t.PlanKey,
+		PlanVersionNo:           int32(t.PlanVersionNo),
+		PlanStepNo:              int32(t.PlanStepNo),
+		PlanStepKey:             t.PlanStepKey,
+		PlanTitle:               t.PlanTitle,
+		PlanStepTitle:           t.PlanStepTitle,
+		PlanStepAction:          t.PlanStepAction,
+		PlanBaselineId:          t.PlanBaselineID,
+		PlanBaselineVersion:     int32(t.PlanBaselineVersion),
+		PlanContentHash:         t.PlanContentHash,
+		PlanStepSpecHash:        t.PlanStepSpecHash,
+	}
+	if t.PlanVersionID != "" {
+		out.PlanStatus = storage.EffectiveExecutionPlanStatusFromFields(
+			t.PlanStatus, t.PlanExpiresAt, time.Now().UTC(),
+		)
 	}
 	if t.TotalBatches >= 0 {
 		out.TotalBatches = int32(t.TotalBatches)
+	}
+	if t.HasOrigin {
+		out.Origin = &pb.TaskOrigin{
+			Channel:   t.Origin.Channel,
+			RootRef:   t.Origin.RootRef,
+			ParentRef: t.Origin.ParentRef,
+			ItemRef:   t.Origin.ItemRef,
+			Label:     t.Origin.Label,
+			CreatedAt: t.Origin.CreatedAt,
+		}
 	}
 	return out
 }
@@ -63,6 +104,17 @@ type createTaskArgs struct {
 	ParentTaskID string
 	IdemKey      string
 	Config       string
+	// RequestID 是本次创建操作的稳定编号；无 IdemKey 时转成幂等键。
+	RequestID string
+	// Origin 是结构化来源引用。Channel 为空时按 Source 补齐。
+	Origin storage.TaskOriginRow
+	// TriggerKind 仅允许新任务 initial；派生尝试走 retryTask。
+	TriggerKind string
+	// PlanVersionID / PlanStepID 可选：必须同时提供或同时为空。
+	PlanVersionID string
+	PlanStepID    string
+	// StartPolicy 是 manual（默认）或 auto；由生命周期在创建后决定是否启动。
+	StartPolicy string
 	// Purpose 只用于**拒绝提示的措辞**（"创建任务" / "在工作流里使用"）。
 	// 判据与兜底顺序在两个入口完全共用，只有那句话按场景换。
 	Purpose string
@@ -131,10 +183,57 @@ func createTaskCore(ctx context.Context, deps Deps, a createTaskArgs) (storage.T
 	}
 
 	// 幂等：同一个 idem_key 直接返回已有任务，不重复创建
-	if key := trimEmpty(a.IdemKey); key != "" {
+	idemKey := trimEmpty(a.IdemKey)
+	if idemKey == "" {
+		if requestID := trimEmpty(a.RequestID); requestID != "" {
+			idemKey = "request:" + requestID
+		}
+	}
+	if key := idemKey; key != "" {
 		if existing, gerr := deps.Store.GetTaskByIdemKey(ctx, a.ProjectID, key); gerr == nil {
 			return existing, nil
 		}
+	}
+
+	triggerKind := trimEmpty(a.TriggerKind)
+	if triggerKind == "" {
+		triggerKind = task.TriggerInitial
+	}
+	if triggerKind != task.TriggerInitial {
+		return storage.TaskRow{}, status.InvalidArgument(
+			"新任务只能以 initial 创建；重试与重新执行请走 RetryTask")
+	}
+	// 关联对象先按当前作用域复核，避免跨项目拒绝发生在审计 intent 之后。
+	planVersionID := trimEmpty(a.PlanVersionID)
+	planStepID := trimEmpty(a.PlanStepID)
+	if a.ParentTaskID != "" {
+		if _, gerr := deps.Store.GetTask(ctx, a.ParentTaskID); gerr != nil {
+			return storage.TaskRow{}, gerr
+		}
+	}
+	if planVersionID != "" {
+		if _, gerr := deps.Store.GetExecutionPlan(ctx, planVersionID); gerr != nil {
+			return storage.TaskRow{}, gerr
+		}
+		if planStepID != "" {
+			steps, lerr := deps.Store.ListExecutionPlanSteps(ctx, planVersionID)
+			if lerr != nil {
+				return storage.TaskRow{}, lerr
+			}
+			found := false
+			for _, step := range steps {
+				if step.ID == planStepID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return storage.TaskRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+			}
+		}
+	} else if planStepID != "" {
+		return storage.TaskRow{}, status.InvalidArgument(
+			"任务指定计划步骤时必须同时指定计划版本")
 	}
 
 	t, terr := storage.NewTask(a.ProjectID, a.Type, a.Tool, a.Target, a.Source, a.Ports)
@@ -142,13 +241,42 @@ func createTaskCore(ctx context.Context, deps Deps, a createTaskArgs) (storage.T
 		return storage.TaskRow{}, terr
 	}
 	t.ParentTaskID = a.ParentTaskID
-	t.IdemKey = trimEmpty(a.IdemKey)
+	t.IdemKey = idemKey
 	t.Config = trimEmpty(a.Config)
+	t.TriggerKind = triggerKind
+	t.PlanVersionID = planVersionID
+	t.PlanStepID = planStepID
+	t.SpecHash = task.SpecHash(t.ProjectID, t.Type, t.Tool, t.Target, t.Ports, t.Config)
+
+	origin := a.Origin
+	if trimEmpty(origin.Channel) == "" {
+		origin.Channel = a.Source
+	}
+	if !containsString(storage.ValidTaskSources, origin.Channel) {
+		return storage.TaskRow{}, status.InvalidArgument("任务来源通道不合法：%s", origin.Channel)
+	}
+	if origin.Channel != a.Source {
+		return storage.TaskRow{}, status.InvalidArgument(
+			"任务来源通道「%s」与 source「%s」不一致", origin.Channel, a.Source)
+	}
+	origin.RootRef = trimEmpty(origin.RootRef)
+	origin.ParentRef = trimEmpty(origin.ParentRef)
+	origin.ItemRef = trimEmpty(origin.ItemRef)
+	origin.Label = clipText(trimEmpty(origin.Label), 200)
+	if origin.Label == "" {
+		origin.Label = "任务中心入口"
+	}
+	origin.CreatedAt = t.CreatedAt
+	t.Origin = origin
+	t.HasOrigin = true
 
 	detail, _ := json.Marshal(map[string]any{
 		"task_id": t.ID, "project_id": t.ProjectID, "type": t.Type,
 		"tool": t.Tool, "target": t.Target, "ports": t.Ports,
-		"full_ports": spec.FullPorts,
+		"full_ports":       spec.FullPorts,
+		"attempt_group_id": t.AttemptGroupID, "attempt_no": t.AttemptNo,
+		"trigger_kind":    t.TriggerKind,
+		"plan_version_id": t.PlanVersionID, "plan_step_id": t.PlanStepID,
 	})
 	created, serr := createTaskWithAudit(ctx, deps, t, "task_created_intent", detail, a.Actor)
 	if serr != nil && t.IdemKey != "" && serr.Code == status.CodeAlreadyExists {
@@ -197,20 +325,79 @@ func createTaskWithAudit(
 		return storage.TaskRow{}, aerr
 	}
 
+	guard := newAuthorizationGuard(deps)
+	var (
+		created     storage.TaskRow
+		existing    storage.TaskRow
+		hasExisting bool
+		denied      *status.Error
+	)
 	werr := deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		return deps.Store.CreateTaskTx(ctx, tx, t)
+		if t.IdemKey != "" {
+			row, gerr := deps.Store.GetTaskByIdemKeyTx(ctx, tx, t.ProjectID, t.IdemKey)
+			if gerr == nil {
+				existing = row
+				hasExisting = true
+				return nil
+			}
+			if gerr.Code != status.CodeNotFound {
+				return gerr
+			}
+		}
+		eval := guard.evaluateNewAttemptTx(
+			ctx, tx, t, t.TriggerKind, actor, time.Now().UTC(),
+		)
+		if eval.Err != nil && eval.Decision.ID == "" {
+			denied = eval.Err
+			return nil
+		}
+		if eval.DecisionResult == storage.DecisionDenied {
+			if err := deps.Store.CreateAuthorizationDecisionTx(ctx, tx, eval.Decision); err != nil {
+				return err
+			}
+			denied = eval.Err
+			return nil
+		}
+		t.AuthorizationDecisionID = eval.Decision.ID
+		if eval.Approval != nil {
+			t.ApprovalRequestID = eval.Approval.ID
+		}
+		if err := deps.Store.CreateTaskTx(ctx, tx, t); err != nil {
+			return err
+		}
+		if err := deps.Store.CreateAuthorizationDecisionTx(ctx, tx, eval.Decision); err != nil {
+			return err
+		}
+		if eval.Approval != nil {
+			if err := deps.Store.CreateApprovalRequestTx(ctx, tx, *eval.Approval); err != nil {
+				return err
+			}
+		}
+		created = t
+		return nil
 	})
 	if werr != nil {
 		_ = deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
 		return storage.TaskRow{}, status.As(werr)
 	}
-	if err := deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, t.ID); err != nil {
+	if hasExisting {
+		_ = deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "幂等命中已有任务")
+		return existing, nil
+	}
+	if denied != nil {
+		_ = deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, denied.Message)
+		return storage.TaskRow{}, denied
+	}
+	if err := deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, created.ID); err != nil {
 		deps.Bus.Publish(event.Event{
 			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: t.ProjectID,
 			Payload: `{"reason":"任务创建的 committed 标记失败，将由启动自愈补记"}`,
 		})
 	}
-	return t, nil
+	if latest, gerr := deps.Store.GetTask(ctx, created.ID); gerr == nil {
+		created = latest
+	}
+	return created, nil
 }
 
 // CreateTask 走与真实执行**完全相同的第一段**：工具校验 → 审计预写 → 落库。
@@ -222,8 +409,31 @@ func createTaskWithAudit(
 // ⚠️ 本函数现在只是**参数适配**：真正的检查全在 `createTaskCore`
 // （工作流那条入口用的是同一个函数，见它的注释）。
 func (s *taskServer) CreateTask(ctx context.Context, req *pb.CreateTaskRequest) (*pb.CreateTaskResponse, error) {
-	created, serr := createTaskCore(ctx, s.deps, createTaskArgs{
-		ProjectID:      req.GetProjectId(),
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.CreateTaskResponse{Status: ToPB(pserr)}, nil
+	}
+	startPolicy := trimEmpty(req.GetStartPolicy())
+	if startPolicy == "" {
+		startPolicy = "manual"
+	}
+	if startPolicy != "manual" && startPolicy != "auto" {
+		return &pb.CreateTaskResponse{Status: ToPB(status.InvalidArgument(
+			"start_policy 只能是 manual 或 auto，收到 %q", startPolicy))}, nil
+	}
+	var origin storage.TaskOriginRow
+	if o := req.GetOrigin(); o != nil {
+		origin = storage.TaskOriginRow{
+			Channel:   o.GetChannel(),
+			RootRef:   o.GetRootRef(),
+			ParentRef: o.GetParentRef(),
+			ItemRef:   o.GetItemRef(),
+			Label:     o.GetLabel(),
+		}
+	}
+	lifecycle := newTaskLifecycle(s.deps)
+	created, serr := lifecycle.submit(ctx, createTaskArgs{
+		ProjectID:      projectID,
 		Type:           req.GetType(),
 		Tool:           req.GetTool(),
 		Target:         req.GetTarget(),
@@ -232,11 +442,32 @@ func (s *taskServer) CreateTask(ctx context.Context, req *pb.CreateTaskRequest) 
 		ParentTaskID:   req.GetParentTaskId(),
 		IdemKey:        req.GetIdemKey(),
 		Config:         req.GetConfig(),
+		RequestID:      req.GetRequestId(),
+		Origin:         origin,
+		TriggerKind:    req.GetTriggerKind(),
+		PlanVersionID:  req.GetPlanVersionId(),
+		PlanStepID:     req.GetPlanStepId(),
+		StartPolicy:    startPolicy,
 		Purpose:        "创建任务",
 		ArchivePurpose: "新建任务",
 	})
 	if serr != nil {
 		return &pb.CreateTaskResponse{Status: ToPB(serr)}, nil
+	}
+	if startPolicy == "auto" && created.Status == task.StatusPending &&
+		created.AuthorizationState != "approval_required" {
+		started, startErr := lifecycle.start(ctx, created.ID)
+		if startErr != nil {
+			// 任务已经可靠落库。若仍停在等待中，原样返回失败原因；并发请求已经
+			// 把它启动/收尾时则回读当前事实，避免幂等重发被误报失败。
+			if cur, gerr := s.deps.Store.GetTask(ctx, created.ID); gerr == nil && cur.Status != task.StatusPending {
+				created = cur
+			} else {
+				return &pb.CreateTaskResponse{Status: ToPB(startErr)}, nil
+			}
+		} else {
+			created = *started
+		}
 	}
 
 	publishTaskEvent(s.deps, created.ProjectID, created.ID, created.Status, created.Progress, "")
@@ -298,38 +529,100 @@ func (s *taskServer) GetTask(ctx context.Context, req *pb.GetTaskRequest) (*pb.G
 }
 
 func (s *taskServer) ListTasks(ctx context.Context, req *pb.ListTasksRequest) (*pb.ListTasksResponse, error) {
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.ListTasksResponse{Status: ToPB(pserr)}, nil
+	}
 	page := req.GetPage()
 	limit := int(page.GetPageSize())
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, total, lerr := s.deps.Store.ListTasks(ctx, storage.TaskFilter{
-		ProjectID: req.GetProjectId(),
+	if limit > 200 {
+		limit = 200
+	}
+	cursor, legacyOffset, keyset := decodeTaskCursor(page.GetCursor())
+	filter := storage.TaskFilter{
+		ProjectID: projectID,
 		Status:    req.GetStatus(),
+		Statuses:  req.GetStatuses(),
 		Source:    req.GetSource(),
 		Type:      req.GetType(),
 		Keyword:   req.GetKeyword(),
 		Limit:     limit,
-		Offset:    cursorOffset(page.GetCursor()),
-	})
+		Offset:    legacyOffset,
+	}
+	if keyset {
+		filter.CursorCreatedAt = cursor.CreatedAt
+		filter.CursorID = cursor.ID
+		// 多取一条只用于判断是否还有下一页，不依赖 offset。
+		filter.Limit = limit + 1
+	}
+	rows, total, lerr := s.deps.Store.ListTasks(ctx, filter)
 	if lerr != nil {
 		return &pb.ListTasksResponse{Status: ToPB(lerr)}, nil
 	}
 
 	out := &pb.ListTasksResponse{Page: &pb.PageResponse{Total: total}, Status: OK()}
+	hasMore := false
+	if keyset && len(rows) > limit {
+		hasMore = true
+		rows = rows[:limit]
+	}
 	for _, t := range rows {
 		out.Tasks = append(out.Tasks, toPBOut(t))
 	}
-	if off := cursorOffset(page.GetCursor()); off+len(rows) < int(total) {
-		out.Page.NextCursor = itoa(off + len(rows))
+	if hasMore && len(rows) > 0 {
+		last := rows[len(rows)-1]
+		out.Page.NextCursor = encodeTaskCursor(last.CreatedAt, last.ID)
+	} else if !keyset {
+		off := legacyOffset
+		if off+len(rows) < int(total) {
+			out.Page.NextCursor = itoa(off + len(rows))
+		}
+	}
+	return out, nil
+}
+
+// ListTaskAttempts 返回同一逻辑任务组内的全部执行尝试（按尝试序号升序）。
+func (s *taskServer) ListTaskAttempts(
+	ctx context.Context, req *pb.ListTaskAttemptsRequest,
+) (*pb.ListTaskAttemptsResponse, error) {
+	groupID := trimEmpty(req.GetAttemptGroupId())
+	if groupID == "" {
+		taskID := trimEmpty(req.GetTaskId())
+		if taskID == "" {
+			return &pb.ListTaskAttemptsResponse{Status: ToPB(status.InvalidArgument(
+				"task_id 与 attempt_group_id 至少提供一个"))}, nil
+		}
+		cur, err := s.deps.Store.GetTask(ctx, taskID)
+		if err != nil {
+			return &pb.ListTaskAttemptsResponse{Status: ToPB(err)}, nil
+		}
+		groupID = cur.AttemptGroupID
+		if groupID == "" {
+			groupID = cur.ID
+		}
+	}
+	rows, lerr := s.deps.Store.ListTaskAttempts(ctx, groupID)
+	if lerr != nil {
+		return &pb.ListTaskAttemptsResponse{Status: ToPB(lerr)}, nil
+	}
+	out := &pb.ListTaskAttemptsResponse{Status: OK()}
+	for _, row := range rows {
+		out.Attempts = append(out.Attempts, toPBOut(row))
 	}
 	return out, nil
 }
 
 // WatchTasks 用全局事件总线实现：任务状态变化统一走 task_* 事件。
 func (s *taskServer) WatchTasks(req *pb.WatchTasksRequest, stream pb.TaskService_WatchTasksServer) error {
+	projectID, serr := projectIDFromContext(stream.Context())
+	if serr != nil {
+		return scopeGrpcError(serr)
+	}
 	ch, cancel := s.deps.Bus.Subscribe(stream.Context(),
-		[]string{"task_created", "task_status_changed", "task_failed"}, req.GetProjectId())
+		[]string{"task_created", "task_status_changed", "task_failed"}, projectID)
 	defer cancel()
 
 	for {
@@ -368,7 +661,7 @@ func (s *taskServer) StartTask(ctx context.Context, req *pb.StartTaskRequest) (*
 	if trimEmpty(req.GetId()) == "" {
 		return &pb.StartTaskResponse{Status: ToPB(status.InvalidArgument("任务 id 不能为空"))}, nil
 	}
-	t, serr := s.deps.Executor.Start(ctx, req.GetId())
+	t, serr := newTaskLifecycle(s.deps).start(ctx, req.GetId())
 	if serr != nil {
 		return &pb.StartTaskResponse{Status: ToPB(serr)}, nil
 	}
@@ -381,6 +674,9 @@ func (s *taskServer) StartTask(ctx context.Context, req *pb.StartTaskRequest) (*
 func (s *taskServer) GetTaskOutput(ctx context.Context, req *pb.GetTaskOutputRequest) (*pb.GetTaskOutputResponse, error) {
 	if trimEmpty(req.GetId()) == "" {
 		return &pb.GetTaskOutputResponse{Status: ToPB(status.InvalidArgument("任务 id 不能为空"))}, nil
+	}
+	if _, serr := s.deps.Store.GetTask(ctx, req.GetId()); serr != nil {
+		return &pb.GetTaskOutputResponse{Status: ToPB(serr)}, nil
 	}
 	results, rerr := s.deps.Store.ListScanResults(ctx, req.GetId())
 	if rerr != nil {
@@ -418,6 +714,9 @@ func (s *taskServer) GetTaskLogs(ctx context.Context, req *pb.GetTaskLogsRequest
 	if trimEmpty(req.GetId()) == "" {
 		return &pb.GetTaskLogsResponse{Status: ToPB(status.InvalidArgument("任务 id 不能为空"))}, nil
 	}
+	if _, serr := s.deps.Store.GetTask(ctx, req.GetId()); serr != nil {
+		return &pb.GetTaskLogsResponse{Status: ToPB(serr)}, nil
+	}
 	rows, lerr := s.deps.Store.ListTaskLogsAfter(ctx, req.GetId(),
 		int(req.GetAfterSeq()), int(req.GetLimit()))
 	if lerr != nil {
@@ -432,13 +731,98 @@ func (s *taskServer) GetTaskLogs(ctx context.Context, req *pb.GetTaskLogsRequest
 	return out, nil
 }
 
+// ListTaskTransitions 按稳定序号读取任务业务状态变化，供详情时间线展示。
+func (s *taskServer) ListTaskTransitions(
+	ctx context.Context, req *pb.ListTaskTransitionsRequest,
+) (*pb.ListTaskTransitionsResponse, error) {
+	if trimEmpty(req.GetId()) == "" {
+		return &pb.ListTaskTransitionsResponse{
+			Status: ToPB(status.InvalidArgument("任务 id 不能为空")),
+		}, nil
+	}
+	if _, serr := s.deps.Store.GetTask(ctx, req.GetId()); serr != nil {
+		return &pb.ListTaskTransitionsResponse{Status: ToPB(serr)}, nil
+	}
+	rows, lerr := s.deps.Store.ListTaskTransitions(
+		ctx, req.GetId(), int(req.GetAfterSeq()), int(req.GetLimit()),
+	)
+	if lerr != nil {
+		return &pb.ListTaskTransitionsResponse{Status: ToPB(lerr)}, nil
+	}
+	out := &pb.ListTaskTransitionsResponse{Status: OK()}
+	for _, row := range rows {
+		out.Transitions = append(out.Transitions, &pb.TaskTransition{
+			Id:         row.ID,
+			TaskId:     row.TaskID,
+			Seq:        int32(row.Seq),
+			FromStatus: row.FromStatus,
+			ToStatus:   row.ToStatus,
+			Event:      row.Event,
+			OccurredAt: row.OccurredAt,
+		})
+	}
+	return out, nil
+}
+
+// ListTaskResults 分页读取任务全部探测结果。界面只在用户查看“输出结果”
+// 时调用；任务概览和进度刷新不再顺带搬几万行结果。
+func (s *taskServer) ListTaskResults(
+	ctx context.Context, req *pb.ListTaskResultsRequest,
+) (*pb.ListTaskResultsResponse, error) {
+	if trimEmpty(req.GetId()) == "" {
+		return &pb.ListTaskResultsResponse{
+			Status: ToPB(status.InvalidArgument("任务 id 不能为空")),
+		}, nil
+	}
+	if _, serr := s.deps.Store.GetTask(ctx, req.GetId()); serr != nil {
+		return &pb.ListTaskResultsResponse{Status: ToPB(serr)}, nil
+	}
+	page := req.GetPage()
+	limit := int(page.GetPageSize())
+	if limit <= 0 {
+		limit = 200
+	}
+	offset := cursorOffset(page.GetCursor())
+	rows, total, lerr := s.deps.Store.ListTaskResults(ctx, req.GetId(), limit, offset)
+	if lerr != nil {
+		return &pb.ListTaskResultsResponse{Status: ToPB(lerr)}, nil
+	}
+	out := &pb.ListTaskResultsResponse{
+		Page:   &pb.PageResponse{Total: total},
+		Status: OK(),
+	}
+	for _, row := range rows {
+		out.Results = append(out.Results, &pb.ScanResult{
+			Id:        row.ID,
+			TaskId:    row.TaskID,
+			ProjectId: row.ProjectID,
+			Host:      row.Host,
+			Port:      int32(row.Port),
+			State:     row.State,
+			ScannedAt: row.ScannedAt,
+		})
+	}
+	if offset+len(rows) < int(total) {
+		out.Page.NextCursor = itoa(offset + len(rows))
+	}
+	return out, nil
+}
+
 // control 是三个状态类控制动作的公共实现。
 //
 // 合法性由 internal/task 的状态机判定（**只有一份判断**），
 // 非法动作返回 INVALID_ARGUMENT 并说明"当前状态允许哪些操作" ——
 // 用户看到"不能取消"时，下一步该做什么应该是一目了然的。
 func (s *taskServer) control(ctx context.Context, id string, action task.Action) (*pb.TaskControlResponse, error) {
-	cur, err := s.deps.Store.GetTask(ctx, id)
+	return newTaskLifecycle(s.deps).controlAs(
+		ctx, id, action, audit.ActorUser, audit.SourceUI,
+	)
+}
+
+func (l *taskLifecycle) controlAs(
+	ctx context.Context, id string, action task.Action, actor, source string,
+) (*pb.TaskControlResponse, error) {
+	cur, err := l.deps.Store.GetTask(ctx, id)
 	if err != nil {
 		return &pb.TaskControlResponse{Status: ToPB(err)}, nil
 	}
@@ -448,15 +832,90 @@ func (s *taskServer) control(ctx context.Context, id string, action task.Action)
 			cur.Status, action, availableNames(task.AvailableActions(cur.Status))))}, nil
 	}
 
+	// 运行中的任务先由执行器确认已经收到取消信号；任务仍保持 running，
+	// 等执行器真正退出收尾时才写 cancelled，避免“库里已取消、线程还在跑”。
+	if action == task.ActionCancel && cur.Status == task.StatusRunning {
+		detail, _ := json.Marshal(map[string]any{
+			"task_id": id, "action": string(action), "from": cur.Status,
+			"to": task.StatusCancelled, "mode": "requested",
+		})
+		intentSeq, aerr := l.deps.Audit.Begin(ctx, audit.Record{
+			EventType: "task_cancel_intent",
+			Actor:     actor,
+			Source:    source,
+			ProjectID: cur.ProjectID,
+			Target:    cur.Target,
+			Detail:    string(detail),
+		})
+		if aerr != nil {
+			return &pb.TaskControlResponse{Status: ToPB(aerr)}, nil
+		}
+		if err := l.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+			_, merr := l.deps.Store.MarkTaskStopRequestedTx(
+				ctx, tx, id, "用户请求取消任务", time.Now().UTC(),
+			)
+			return merr
+		}); err != nil {
+			_ = l.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "记录停止请求失败")
+			return &pb.TaskControlResponse{Status: ToPB(status.As(err))}, nil
+		}
+		if !l.deps.Executor.RequestCancel(id) {
+			_ = l.deps.Store.WithWriteTx(contextWithoutCancel(ctx), func(tx *sql.Tx) error {
+				return l.deps.Store.MarkTaskStopUnconfirmedTx(
+					contextWithoutCancel(ctx), tx, id,
+					"执行器无法确认取消信号", time.Now().UTC(),
+				)
+			})
+			_ = l.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq,
+				"运行中的任务无法确认取消信号")
+			return &pb.TaskControlResponse{Status: ToPB(status.Conflict(
+				"任务正在运行，但当前执行器无法确认取消信号；请稍后刷新，不会把仍在执行的任务写成已取消"))}, nil
+		}
+		if err := l.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, id); err != nil {
+			l.deps.Bus.Publish(event.Event{
+				Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem,
+				ProjectID: cur.ProjectID,
+				Payload:   `{"reason":"任务取消请求的 committed 标记失败"}`,
+			})
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			after, gerr := l.deps.Store.GetTask(ctx, id)
+			if ctx.Err() != nil {
+				return &pb.TaskControlResponse{Status: ToPB(status.ProjectScopeClosed(
+					"项目作用域已关闭，取消请求已发出但未能等待最终状态"))}, nil
+			}
+			if gerr == nil {
+				if task.IsTerminal(after.Status) {
+					publishTaskEvent(l.deps, after.ProjectID, after.ID, after.Status, after.Progress, "")
+					return &pb.TaskControlResponse{Task: toPBOut(after), Status: OK()}, nil
+				}
+				if !time.Now().Before(deadline) {
+					return &pb.TaskControlResponse{Task: toPBOut(after), Status: OK()}, nil
+				}
+			} else if !time.Now().Before(deadline) {
+				return &pb.TaskControlResponse{Status: ToPB(gerr)}, nil
+			}
+			timer := time.NewTimer(25 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return &pb.TaskControlResponse{Status: ToPB(status.ProjectScopeClosed(
+					"项目作用域已关闭，取消请求已发出但未能等待最终状态"))}, nil
+			case <-timer.C:
+			}
+		}
+	}
+
 	to := task.TargetStatus(action)
 	detail, _ := json.Marshal(map[string]any{
 		"task_id": id, "action": string(action), "from": cur.Status, "to": to,
 	})
 
-	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
+	intentSeq, aerr := l.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "task_" + string(action) + "_intent",
-		Actor:     audit.ActorUser,
-		Source:    "ui",
+		Actor:     actor,
+		Source:    source,
 		ProjectID: cur.ProjectID,
 		Target:    cur.Target,
 		Detail:    string(detail),
@@ -466,25 +925,35 @@ func (s *taskServer) control(ctx context.Context, id string, action task.Action)
 	}
 
 	var updated bool
-	werr := s.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		ok, err := s.deps.Store.UpdateTaskStatusTx(ctx, tx, id, cur.Status, to)
+	werr := l.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		ok, err := l.deps.Store.UpdateTaskStatusTx(ctx, tx, id, cur.Status, to)
 		if err != nil {
 			return err
 		}
 		updated = ok
+		if ok && action == task.ActionCancel {
+			if err := l.deps.Store.MarkTaskStoppedWithoutExecutorTx(
+				ctx, tx, id, "任务尚未启动，已直接取消", time.Now().UTC(),
+			); err != nil {
+				return err
+			}
+			if err := l.deps.Store.RevokeUnusedApprovalsForTaskTx(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if werr != nil {
-		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
+		_ = l.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
 		return &pb.TaskControlResponse{Status: ToPB(status.As(werr))}, nil
 	}
 	if !updated {
-		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "状态已被并发修改")
+		_ = l.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "状态已被并发修改")
 		return &pb.TaskControlResponse{Status: ToPB(status.Conflict(
 			"任务 %s 的状态刚刚被改成了别的（你看到的是 %s），请刷新后重试", id, cur.Status))}, nil
 	}
-	if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, id); err != nil {
-		s.deps.Bus.Publish(event.Event{
+	if err := l.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, id); err != nil {
+		l.deps.Bus.Publish(event.Event{
 			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: cur.ProjectID,
 			Payload: `{"reason":"任务控制动作的 committed 标记失败"}`,
 		})
@@ -494,45 +963,66 @@ func (s *taskServer) control(ctx context.Context, id string, action task.Action)
 	// 把执行器里那只运行也停掉——此前取消只改状态，扫描线程会继续把流量跑完。
 	// 停不到（返回 false）= 任务已自然结束 / 还没开始，安静即可，不算错。
 	if action == task.ActionCancel {
-		s.deps.Executor.Cancel(id)
+		l.deps.Executor.Cancel(id)
 	}
 
-	after, gerr := s.deps.Store.GetTask(ctx, id)
+	after, gerr := l.deps.Store.GetTask(ctx, id)
 	if gerr != nil {
 		return &pb.TaskControlResponse{Status: ToPB(gerr)}, nil
 	}
-	publishTaskEvent(s.deps, after.ProjectID, after.ID, after.Status, after.Progress, "")
+	publishTaskEvent(l.deps, after.ProjectID, after.ID, after.Status, after.Progress, "")
 	return &pb.TaskControlResponse{Task: toPBOut(after), Status: OK()}, nil
 }
 
-// RetryTask 派生一个新任务（设计方案 §5.12.1：可重试 → **生成派生任务**）。
+// RetryTask 派生同组的新执行尝试。
 //
-// 关键点：派生任务**走与新建完全相同的路径**（工具校验 / 审计 / 幂等一项不少）。
-// 派生语义所有者已确认（2026-09-19）。
-//
-// ⚠️ 设计方案把「重试」与「重新执行」列为两个动作，但没有说明二者差别。
-// 本实现行为一致，只把 re_execute 标记写进新任务的 config 里以便追溯。
-// 二者的差别**留到执行器落地时再定义**（届时二者才有可观察的行为差异）；
-// 在那之前保持一致是如实反映，不是遗漏。
+// 人工重试保持保守语义：新尝试默认停在等待中，不绕过“开始执行”确认；
+// 未来 AuthorizationGuard 接在生命周期 start 前，也天然覆盖派生尝试。
 func (s *taskServer) RetryTask(ctx context.Context, req *pb.RetryTaskRequest) (*pb.RetryTaskResponse, error) {
-	origin, err := s.deps.Store.GetTask(ctx, req.GetId())
+	return newTaskLifecycle(s.deps).retryTask(ctx, req)
+}
+
+func (l *taskLifecycle) retryTask(
+	ctx context.Context, req *pb.RetryTaskRequest,
+) (*pb.RetryTaskResponse, error) {
+	origin, err := l.deps.Store.GetTask(ctx, req.GetId())
 	if err != nil {
 		return &pb.RetryTaskResponse{Status: ToPB(err)}, nil
 	}
-	// 原任务的工具也必须能解析（历史遗留数据可能没有）——
-	// 派生任务要走与新建相同的工具校验，没有定义就没法走。
-	//
-	// ⚠️ 这里必须走 resolveToolSpec（内置 + 外部登记**同一份口径**）。
-	// 原先只查 tools.Get（内置注册表），外部工具任务的 tool 是外部登记 id
-	// （t-xxxx），查不到 → 重试被误拒。fail-closed 所以不是安全洞，
-	// 但界面上外部工具任务的「重试 / 重新执行」是坏的（2026-09-19 复核抓到，
-	// 与 Start() 那次是同一类判据漂移）。
-	if _, _, terr := resolveToolSpec(ctx, s.deps, origin.Tool, "派生新任务"); terr != nil {
-		return &pb.RetryTaskResponse{Status: ToPB(terr)}, nil
-	}
 	action := task.ActionRetry
+	triggerKind := task.TriggerManualRetry
 	if req.GetReExecute() {
 		action = task.ActionReExecute
+		triggerKind = task.TriggerReExecute
+	}
+	if requested := trimEmpty(req.GetTriggerKind()); requested != "" {
+		if requested != triggerKind {
+			return &pb.RetryTaskResponse{Status: ToPB(status.InvalidArgument(
+				"trigger_kind「%s」与 re_execute=%t 不一致", requested, req.GetReExecute()))}, nil
+		}
+	}
+	idemKey := ""
+	if key := trimEmpty(req.GetIdemKey()); key != "" {
+		idemKey = "retry:" + origin.ID + ":" + key
+		if existing, gerr := l.deps.Store.GetTaskByIdemKey(
+			ctx, origin.ProjectID, idemKey,
+		); gerr == nil {
+			return &pb.RetryTaskResponse{Task: toPBOut(existing), Status: OK()}, nil
+		} else if gerr.Code != status.CodeNotFound {
+			return &pb.RetryTaskResponse{Status: ToPB(gerr)}, nil
+		}
+	}
+	proj, perr := l.deps.Store.GetProject(ctx, origin.ProjectID)
+	if perr != nil {
+		return &pb.RetryTaskResponse{Status: ToPB(perr)}, nil
+	}
+	if proj.Status == "archived" {
+		return &pb.RetryTaskResponse{
+			Status: ToPB(status.ProjectArchived(proj.ID, "重试或重新执行任务")),
+		}, nil
+	}
+	if _, _, terr := resolveToolSpec(ctx, l.deps, origin.Tool, "派生新任务"); terr != nil {
+		return &pb.RetryTaskResponse{Status: ToPB(terr)}, nil
 	}
 	if !task.Can(origin.Status, action) {
 		return &pb.RetryTaskResponse{Status: ToPB(status.InvalidArgument(
@@ -540,6 +1030,11 @@ func (s *taskServer) RetryTask(ctx context.Context, req *pb.RetryTaskRequest) (*
 			origin.Status, action, availableNames(task.AvailableActions(origin.Status))))}, nil
 	}
 
+	cfg, cfgErr := task.CopyExecutionConfig(origin.Config)
+	if cfgErr != nil {
+		return &pb.RetryTaskResponse{Status: ToPB(status.InvalidArgument(
+			"%s", cfgErr.Error()))}, nil
+	}
 	derived, terr := storage.NewTask(origin.ProjectID, origin.Type, origin.Tool,
 		origin.Target, origin.Source, origin.Ports)
 	if terr != nil {
@@ -547,22 +1042,170 @@ func (s *taskServer) RetryTask(ctx context.Context, req *pb.RetryTaskRequest) (*
 	}
 	derived.ParentTaskID = origin.ParentTaskID
 	derived.RetryOf = origin.ID
-	// 刻意**不继承 idem_key**：继承的话会撞唯一约束，幂等键是"同一次提交"的标识，
-	// 派生任务是新的一次提交。
-	derived.Config = storage.TaskConfigJSON(map[string]any{
-		"re_execute":    req.GetReExecute(),
-		"derived_from":  origin.ID,
-		"origin_config": origin.Config,
-	})
+	derived.PreviousTaskID = origin.ID
+	derived.AttemptGroupID = origin.AttemptGroupID
+	derived.AttemptNo = 0
+	if derived.AttemptGroupID == "" {
+		derived.AttemptGroupID = origin.ID
+	}
+	derived.IdemKey = idemKey
+	derived.Config = cfg
+	derived.TriggerKind = triggerKind
+	derived.SpecHash = task.SpecHash(
+		derived.ProjectID, derived.Type, derived.Tool, derived.Target,
+		derived.Ports, derived.Config,
+	)
+	if origin.HasOrigin {
+		derived.Origin = origin.Origin
+		derived.Origin.TaskID = ""
+		derived.HasOrigin = true
+	}
 
 	detail, _ := json.Marshal(map[string]any{
-		"task_id": derived.ID, "retry_of": origin.ID, "re_execute": req.GetReExecute(),
+		"task_id": derived.ID, "previous_task_id": origin.ID,
+		"attempt_group_id": derived.AttemptGroupID,
+		"trigger_kind":     triggerKind, "spec_hash": derived.SpecHash,
 	})
-	created, serr := createTaskWithAudit(ctx, s.deps, derived, "task_retry_intent", detail, audit.ActorUser)
-	if serr != nil {
-		return &pb.RetryTaskResponse{Status: ToPB(serr)}, nil
+	intentSeq, aerr := l.deps.Audit.Begin(ctx, audit.Record{
+		EventType: "task_retry_intent",
+		Actor:     audit.ActorUser,
+		Source:    audit.SourceUI,
+		ProjectID: origin.ProjectID,
+		Target:    origin.Target,
+		Detail:    string(detail),
+	})
+	if aerr != nil {
+		return &pb.RetryTaskResponse{Status: ToPB(aerr)}, nil
 	}
-	publishTaskEvent(s.deps, created.ProjectID, created.ID, created.Status, created.Progress, "")
+
+	var (
+		created     storage.TaskRow
+		existing    storage.TaskRow
+		hasExisting bool
+		blocked     *status.Error
+	)
+	guard := newAuthorizationGuard(l.deps)
+	werr := l.deps.Store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		if idemKey != "" {
+			row, gerr := l.deps.Store.GetTaskByIdemKeyTx(ctx, tx, origin.ProjectID, idemKey)
+			if gerr == nil {
+				existing = row
+				hasExisting = true
+				return nil
+			}
+			if gerr.Code != status.CodeNotFound {
+				return gerr
+			}
+		}
+		cur, gerr := l.deps.Store.GetTaskTx(ctx, tx, origin.ID)
+		if gerr != nil {
+			return gerr
+		}
+		if !task.Can(cur.Status, action) {
+			return status.InvalidArgument(
+				"当前状态「%s」不支持「%s」；可用操作：%s",
+				cur.Status, action, availableNames(task.AvailableActions(cur.Status)))
+		}
+		hasChild, cerr := l.deps.Store.HasChildAttemptTx(ctx, tx, cur.ID)
+		if cerr != nil {
+			return cerr
+		}
+		if hasChild {
+			return status.Conflict(
+				"这条尝试已经派生过新尝试，请刷新后对最新尝试继续操作")
+		}
+		derived.AttemptGroupID = cur.AttemptGroupID
+		if derived.AttemptGroupID == "" {
+			derived.AttemptGroupID = cur.ID
+		}
+		derived.PreviousTaskID = cur.ID
+		derived.RetryOf = cur.ID
+		derived.ParentTaskID = cur.ParentTaskID
+		derived.HasOrigin = cur.HasOrigin
+		if cur.HasOrigin {
+			derived.Origin = cur.Origin
+			derived.Origin.TaskID = ""
+		}
+		nextNo, nerr := l.deps.Store.NextAttemptNoTx(ctx, tx, derived.AttemptGroupID)
+		if nerr != nil {
+			return nerr
+		}
+		derived.AttemptNo = nextNo
+		derived.PlanVersionID = cur.PlanVersionID
+		derived.PlanStepID = cur.PlanStepID
+		eval := guard.evaluateNewAttemptTx(
+			ctx, tx, derived, triggerKind, audit.ActorUser, time.Now().UTC(),
+		)
+		if eval.Err != nil && eval.Decision.ID == "" {
+			blocked = eval.Err
+			return nil
+		}
+		if eval.DecisionResult == storage.DecisionDenied {
+			if err := l.deps.Store.CreateAuthorizationDecisionTx(ctx, tx, eval.Decision); err != nil {
+				return err
+			}
+			blocked = eval.Err
+			return nil
+		}
+		derived.AuthorizationDecisionID = eval.Decision.ID
+		if eval.Approval != nil {
+			derived.ApprovalRequestID = eval.Approval.ID
+		}
+		reason := "已被人工重试替代"
+		if action == task.ActionReExecute {
+			reason = "已被重新执行替代"
+		}
+		if err := l.deps.Store.SkipScheduledRetryJobsForOriginTx(
+			ctx, tx, cur.ID, reason,
+		); err != nil {
+			return err
+		}
+		created, cerr = l.deps.Store.CreateAttemptTx(ctx, tx, derived)
+		if cerr != nil {
+			return cerr
+		}
+		if cerr := l.deps.Store.CreateAuthorizationDecisionTx(ctx, tx, eval.Decision); cerr != nil {
+			return cerr
+		}
+		if eval.Approval != nil {
+			if cerr := l.deps.Store.CreateApprovalRequestTx(ctx, tx, *eval.Approval); cerr != nil {
+				return cerr
+			}
+		}
+		return nil
+	})
+	if werr != nil {
+		_ = l.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "派生尝试业务写入失败")
+		if idemKey != "" {
+			if row, gerr := l.deps.Store.GetTaskByIdemKey(
+				ctx, origin.ProjectID, idemKey,
+			); gerr == nil {
+				return &pb.RetryTaskResponse{Task: toPBOut(row), Status: OK()}, nil
+			}
+		}
+		return &pb.RetryTaskResponse{Status: ToPB(status.As(werr))}, nil
+	}
+	if hasExisting {
+		_ = l.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "幂等命中已有派生尝试")
+		publishTaskEvent(l.deps, existing.ProjectID, existing.ID,
+			existing.Status, existing.Progress, "")
+		return &pb.RetryTaskResponse{Task: toPBOut(existing), Status: OK()}, nil
+	}
+	if blocked != nil {
+		_ = l.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, blocked.Message)
+		return &pb.RetryTaskResponse{Status: ToPB(blocked)}, nil
+	}
+	if err := l.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, created.ID); err != nil {
+		l.deps.Bus.Publish(event.Event{
+			Type: event.AuditDegraded, Source: "core", Actor: audit.ActorSystem,
+			ProjectID: origin.ProjectID,
+			Payload:   `{"reason":"任务派生尝试的 committed 标记失败"}`,
+		})
+	}
+	if latest, gerr := l.deps.Store.GetTask(ctx, created.ID); gerr == nil {
+		created = latest
+	}
+	publishTaskEvent(l.deps, created.ProjectID, created.ID, created.Status, created.Progress, "")
 	return &pb.RetryTaskResponse{Task: toPBOut(created), Status: OK()}, nil
 }
 

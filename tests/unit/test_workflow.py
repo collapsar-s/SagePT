@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from types import SimpleNamespace
 
 from app.infrastructure.providers.specs import recon as recon_spec
 from app.infrastructure.providers.specs import workflows as workflow_spec
@@ -56,13 +57,14 @@ class TestWorkflowMappings(unittest.TestCase):
                             set(mapping.WORKFLOW_RUN_STATUS.values()))
 
     def test_workflow_event_names_are_translated(self) -> None:
-        """四个工作流事件的词都要在 EVENT_NAME 里（否则界面显示英文代号）。
+        """工作流事件（含 AI 草稿保存）的词都要在 EVENT_NAME 里。
 
         验收脚本里还有一条**全量**守卫（扫 core 里所有事件类型逐个查表），
-        这里钉的是工作流这四个确实收录了 —— 包内单测跑得快，能早一步发现。
+        这里钉的是工作流事件确实收录了 —— 包内单测跑得快，能早一步发现。
         """
         for name in ("workflow_started", "workflow_node_settled",
-                     "workflow_finished", "workflow_failed"):
+                     "workflow_finished", "workflow_failed",
+                     "workflow_changed"):
             self.assertIn(name, mapping.EVENT_NAME)
             self.assertNotEqual(mapping.event_name(name), name)
 
@@ -94,6 +96,26 @@ class TestWorkflowMappings(unittest.TestCase):
         """
         self.assertEqual(set(workflow_spec.WORKFLOW_STATUSES),
                          set(workflow_spec.WORKFLOW_STATUS_TONE))
+
+
+class TestWorkflowEventRefresh(unittest.TestCase):
+    def test_core_event_refreshes_list_but_not_canvas(self) -> None:
+        """`workflow_changed` 到达时列表重取；设计器不重建，避免抹掉未保存改动。"""
+        from app.ui.pages.workflow import page as workflow_page_module
+
+        calls: list[str] = []
+        list_like = SimpleNamespace(refresh=lambda: calls.append("refresh"))
+        page = SimpleNamespace(
+            stack=SimpleNamespace(currentWidget=lambda: list_like),
+            design_view=object(),
+        )
+        workflow_page_module.WorkflowPage.on_core_events(page)
+        self.assertEqual(calls, ["refresh"])
+
+        calls.clear()
+        page.design_view = list_like
+        workflow_page_module.WorkflowPage.on_core_events(page)
+        self.assertEqual(calls, [])
 
 
 class TestTriggerSpec(unittest.TestCase):
@@ -133,7 +155,8 @@ class TestNodeProps(unittest.TestCase):
         props = workflow_spec.node_props("condition", title="条件判断")
         note = next((p for p in props if p.get("kind") == "note"), None)
         self.assertIsNotNone(note, "条件节点应带 note 提示")
-        self.assertEqual(note["label"], "怎么用")
+        self.assertEqual(note["label"], "使用说明")
+        self.assertEqual(note["section"], "notes")
         titles = [sec["title"] for sec in note["sections"]]
         for need in ("运算符", "引用", "类型", "例子", "连线"):
             self.assertIn(need, titles, need)
@@ -144,8 +167,8 @@ class TestNodeProps(unittest.TestCase):
         for needle in ("照下方「可引用的产出字段」抄", "「是」「否」", "跳过"):
             self.assertIn(needle, joined, needle)
         # 提示出现在表达式字段的**后面**（阅读顺序：先输入框后提示）
-        labels = [p["label"] for p in props]
-        self.assertLess(labels.index("条件表达式"), labels.index("怎么用"))
+        keys = [p["key"] for p in props]
+        self.assertLess(keys.index("expression"), keys.index("usage"))
 
     def test_every_implemented_type_has_usage_note(self) -> None:
         """每个能用的节点类型都带一份用法提示（2026-10-11 所有者要求）。
@@ -164,32 +187,39 @@ class TestNodeProps(unittest.TestCase):
                                 f"{typ} 的「{sec.get('title')}」节是空的")
 
     def test_condition_has_expression_field(self) -> None:
-        """新建的条件节点**必须**带「条件表达式」字段。
+        """新建的条件节点**必须**带 expression 字段（专用条件编辑器）。
 
         少了它：界面上没地方填 → 保存必然被拒 → 使用者无从下手
         （本批实测踩到过：探针里新加的条件节点就填不了表达式）。
         """
         props = workflow_spec.node_props("condition", title="条件判断")
-        labels = [p["label"] for p in props]
-        self.assertIn("条件表达式", labels)
+        prop = next(p for p in props if p["key"] == "expression")
+        self.assertEqual(prop["kind"], "condition")
+        self.assertTrue(prop["required"])
+        self.assertTrue(prop["insert_refs"])
 
-    def test_tool_has_select_with_default(self) -> None:
+    def test_tool_has_resource_picker(self) -> None:
         props = workflow_spec.node_props("tool", title="工具")
         tool_prop = next(p for p in props if p["label"] == "工具")
-        self.assertEqual(tool_prop["kind"], "select")
-        self.assertTrue(tool_prop["options"])
-        # 默认值必须真的是选项之一：显示一个用户没选过的值、保存的却是空，最糟
-        self.assertIn(tool_prop["value"], tool_prop["options"])
+        self.assertEqual(tool_prop["key"], "tool")
+        self.assertEqual(tool_prop["kind"], "resource")
+        self.assertEqual(tool_prop["value"], "")
+        values = {item["value"] for item in tool_prop["options"]}
+        self.assertIn("内置 portscan", values)
+        self.assertFalse(tool_prop["unavailable"])
 
-    def test_unknown_saved_tool_stays_selectable(self) -> None:
-        """存的工具不在能力清单里时（历史数据 / 清单收窄过）也要能选中。
+    def test_unknown_saved_tool_stays_unavailable_and_preserved(self) -> None:
+        """存的工具不在能力清单里时保留原值、标不可用，绝不自动替换。
 
-        选不中的后果是：**下一次保存会把这个节点的工具改掉**。
         """
-        props = workflow_spec.node_props("tool", title="工具", tool_label="某个老工具")
+        props = workflow_spec.node_props(
+            "tool", title="工具", config={"tool": "某个老工具"})
         tool_prop = next(p for p in props if p["label"] == "工具")
-        self.assertIn("某个老工具", tool_prop["options"])
+        self.assertTrue(tool_prop["unavailable"])
         self.assertEqual(tool_prop["value"], "某个老工具")
+        unavailable = [o for o in tool_prop["options"] if o["value"] == "某个老工具"]
+        self.assertEqual(len(unavailable), 1)
+        self.assertTrue(unavailable[0]["unavailable"])
 
     def test_tool_has_target_and_ports_fields(self) -> None:
         """工具节点要有「目标」「端口」两项（第二批：给"换目标反复跑"用）。
@@ -203,9 +233,10 @@ class TestNodeProps(unittest.TestCase):
 
     def test_transform_has_expression_and_key_fields(self) -> None:
         props = workflow_spec.node_props("transform", title="数据转换")
-        labels = [p["label"] for p in props]
-        self.assertIn("取值表达式", labels)
-        self.assertIn("存成变量名", labels)
+        by_key = {p["key"]: p for p in props}
+        self.assertEqual(by_key["expression"]["kind"], "transform")
+        self.assertTrue(by_key["expression"]["insert_refs"])
+        self.assertEqual(by_key["key"]["kind"], "text")
 
     def test_retired_types_get_no_config_fields(self) -> None:
         """已裁定的两类（agent / notify）**不再列进节点库**，且**不给配置字段**。
@@ -235,30 +266,31 @@ class TestNodeProps(unittest.TestCase):
         self.assertEqual(sorted(listed), sorted(workflow_spec.IMPLEMENTED_NODE_TYPES))
 
     def test_skill_has_select_with_codes_and_target(self) -> None:
-        """技能节点（2026-10-11 技能批）要有「技能」下拉与「目标」「端口」。
-
-        下拉的 `data` 是 `{显示名: 技能id}` 对照 —— build_definition 靠它把
-        选中的名字翻回 id 落库；对照缺失时保存**保留原配置**（不抹）。
-        """
-        codes = {"端口探测": "sk-1", "子域名收集": "sk-2"}
+        """技能节点选择器保存稳定 id；已删除/停用的技能保留原值并标不可用。"""
+        choices = [
+            {"value": "sk-1", "label": "端口探测", "description": "绑定能力：端口",
+             "available": True},
+            {"value": "sk-2", "label": "子域名收集", "description": "绑定能力：子域名",
+             "available": True},
+        ]
         props = workflow_spec.node_props(
-            "skill", title="技能", skill_label="端口探测",
-            skill_options=["端口探测", "子域名收集"], skill_codes=codes)
+            "skill", title="技能", config={"skill": "sk-1"},
+            available_skills=choices)
         skill_prop = next(p for p in props if p["label"] == "技能")
-        self.assertEqual(skill_prop["kind"], "select")
-        self.assertEqual(skill_prop["value"], "端口探测")
-        self.assertEqual(skill_prop["data"], codes)
+        self.assertEqual(skill_prop["kind"], "resource")
+        self.assertEqual(skill_prop["value"], "sk-1")
+        self.assertFalse(skill_prop["unavailable"])
+        self.assertEqual({o["value"] for o in skill_prop["options"]}, {"sk-1", "sk-2"})
         labels = [p["label"] for p in props]
         self.assertIn("目标", labels)
         self.assertIn("端口", labels)
-        # 已存但已被删除的技能（id 翻不回名字）：原样显示 id 并补进选项，
-        # 否则下一次保存会把技能抹掉 —— 与「工具」同一条口径。
         props_gone = workflow_spec.node_props(
-            "skill", title="技能", skill_label="sk-gone",
-            skill_options=["端口探测"], skill_codes={"端口探测": "sk-1"})
+            "skill", title="技能", config={"skill": "sk-gone"},
+            available_skills=choices)
         gone_prop = next(p for p in props_gone if p["label"] == "技能")
-        self.assertIn("sk-gone", gone_prop["options"])
+        self.assertTrue(gone_prop["unavailable"])
         self.assertEqual(gone_prop["value"], "sk-gone")
+        self.assertIn("sk-gone", {o["value"] for o in gone_prop["options"]})
 
     def test_implemented_mirror_contains_skill(self) -> None:
         """镜像清单要与核心同步：skill 进来了（跨语言守卫在 audit 里比对全表）。"""
@@ -271,34 +303,39 @@ class TestNodeProps(unittest.TestCase):
         self.assertTrue(workflow_spec.is_node_implemented("loop"))
 
     def test_loop_has_over_max_policy_tool_fields(self) -> None:
-        """循环节点（批C）要有 遍历清单/最大次数/截断策略/工具（循环体）/目标/端口。
-
-        截断策略下拉与核心代号同源（first/sample）；缺省值真是选项之一。
-        """
+        """循环节点包含列表字段选择、可搜索工具、数字上限与截断策略。"""
         props = workflow_spec.node_props(
-            "loop", title="循环", over="{{n1.output.ports}}",
-            max_iterations="3", truncate_policy="取前 N 个", tool_label="端口")
-        labels = [p["label"] for p in props]
-        for need in ("遍历清单", "最大次数", "截断策略", "工具（循环体）", "目标", "端口"):
-            self.assertIn(need, labels)
-        policy_prop = next(p for p in props if p["label"] == "截断策略")
-        self.assertEqual(policy_prop["options"], workflow_spec.loop_policy_options())
-        self.assertIn(policy_prop["value"], policy_prop["options"])
-        tool_prop = next(p for p in props if p["label"] == "工具（循环体）")
-        self.assertEqual(tool_prop["kind"], "select")
+            "loop", title="循环",
+            config={"over": "{{n1.output.ports}}", "max_iterations": 3,
+                    "truncate_policy": "first", "tool": "内置 portscan"})
+        by_key = {p["key"]: p for p in props}
+        for need in ("over", "tool", "target", "ports", "max_iterations",
+                     "truncate_policy"):
+            self.assertIn(need, by_key)
+        self.assertEqual(by_key["over"]["kind"], "field_ref")
+        self.assertEqual(by_key["over"]["accept_types"], ["list"])
+        self.assertEqual(by_key["max_iterations"]["kind"], "number")
+        self.assertEqual(by_key["max_iterations"]["value"], 3)
+        self.assertEqual(by_key["tool"]["kind"], "resource")
+        self.assertEqual(by_key["tool"]["value"], "内置 portscan")
+        self.assertEqual(by_key["truncate_policy"]["value"], "first")
+        policy_codes = [o["value"] for o in by_key["truncate_policy"]["options"]]
+        self.assertEqual(policy_codes, ["first", "sample"])
 
     def test_http_has_url_method_headers_body_fields(self) -> None:
-        """HTTP 节点（批B）要有 请求地址/请求方法/请求头/请求体 四项。
-
-        方法下拉与核心白名单同源（HTTP_METHODS）；缺省值真的是选项之一。
-        """
+        """HTTP 节点四项；方法用落库代号，请求头使用键值编辑器。"""
         props = workflow_spec.node_props("http", title="HTTP")
-        labels = [p["label"] for p in props]
-        for need in ("请求地址", "请求方法", "请求头", "请求体"):
-            self.assertIn(need, labels)
-        method_prop = next(p for p in props if p["label"] == "请求方法")
-        self.assertEqual(method_prop["options"], workflow_spec.HTTP_METHODS)
-        self.assertIn(method_prop["value"], method_prop["options"])
+        by_key = {p["key"]: p for p in props}
+        for need in ("url", "method", "headers", "body"):
+            self.assertIn(need, by_key)
+        method_prop = by_key["method"]
+        self.assertEqual(
+            [o["value"] for o in method_prop["options"]],
+            workflow_spec.HTTP_METHODS,
+        )
+        self.assertIn(method_prop["value"], workflow_spec.HTTP_METHODS)
+        self.assertEqual(by_key["headers"]["kind"], "kv_json")
+        self.assertEqual(by_key["body"]["kind"], "multiline")
 
 
 class TestBuildDefinition(unittest.TestCase):
@@ -367,59 +404,59 @@ class TestBuildDefinition(unittest.TestCase):
         self.assertNotIn("width", defn["nodes"][2])
 
     def test_props_translate_back_into_config(self) -> None:
-        """界面形状 → 落库形状：工具翻回代号、表达式原样带走。"""
+        """界面形状 → 落库形状：按稳定 key 写回，label 不再参与映射。"""
         nodes = [{
             "id": "n1", "type": "tool", "title": "端口", "config": {},
-            "props": [{"label": "节点名称", "kind": "text", "value": "扫一下"},
-                      {"label": "工具", "kind": "select", "value": "端口"}],
+            "props": [{"key": "title", "label": "节点名称", "kind": "text", "value": "扫一下"},
+                      {"key": "tool", "label": "工具", "kind": "resource",
+                       "value": "内置 portscan"}],
         }]
         defn = json.loads(build_definition(nodes))
         node = defn["nodes"][0]
         self.assertEqual(node["title"], "扫一下")
-        self.assertEqual(node["config"]["tool"], recon_spec.tool_code("端口"))
-        # 显示名不落库：库里存的必须是代号
-        self.assertNotIn("工具", [k for k in node["config"]])
+        self.assertEqual(node["config"]["tool"], "内置 portscan")
 
-    def test_unknown_tool_label_keeps_existing_code(self) -> None:
-        """认不得的显示名**不覆盖**原有代号 —— 否则"打开就保存"会把工具抹掉。"""
+    def test_label_change_does_not_change_config_key(self) -> None:
+        """中文 label 改名不影响写回：稳定 key 才是契约。"""
         nodes = [{
             "id": "n1", "type": "tool", "title": "工具",
             "config": {"tool": "内置 portscan"},
-            "props": [{"label": "工具", "kind": "select", "value": "某个不认识的名字"}],
+            "props": [{"key": "target", "label": "目标（新名字）", "value": "10.0.0.1"}],
         }]
         defn = json.loads(build_definition(nodes))
         self.assertEqual(defn["nodes"][0]["config"]["tool"], "内置 portscan")
+        self.assertEqual(defn["nodes"][0]["config"]["target"], "10.0.0.1")
+        self.assertNotIn("目标（新名字）", defn["nodes"][0]["config"])
 
     def test_skill_prop_translates_back_to_id(self) -> None:
-        """技能下拉翻回**技能 id** 落库（id 才是稳定标识，改名不断引用）。"""
+        """技能值本身已是稳定 id，按 key 原样落库。"""
         nodes = [{
             "id": "n1", "type": "skill", "title": "技能", "config": {},
-            "props": [{"label": "节点名称", "kind": "text", "value": "跑技能"},
-                      {"label": "技能", "kind": "select", "value": "端口探测",
-                       "data": {"端口探测": "sk-1", "子域名收集": "sk-2"}}],
+            "props": [{"key": "title", "value": "跑技能"},
+                      {"key": "skill", "value": "sk-1"}],
         }]
         node = json.loads(build_definition(nodes))["nodes"][0]
         self.assertEqual(node["config"]["skill"], "sk-1")
 
     def test_unknown_skill_name_keeps_existing_config(self) -> None:
-        """data 对照里没有的名字**不覆盖**原配置 —— "打开就保存"不许抹技能。"""
+        """未知技能 id 保留在 props 里时，保存不会抹掉它。"""
         nodes = [{
             "id": "n1", "type": "skill", "title": "技能",
             "config": {"skill": "sk-keep"},
-            "props": [{"label": "技能", "kind": "select", "value": "不认识的名字",
-                       "data": {"端口探测": "sk-1"}}],
+            "props": [{"key": "skill", "kind": "resource", "value": "sk-gone",
+                       "unavailable": True}],
         }]
         cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
-        self.assertEqual(cfg["skill"], "sk-keep")
+        self.assertEqual(cfg["skill"], "sk-gone")
 
     def test_http_props_translate_back_into_config(self) -> None:
         """HTTP 节点四项照实写回 config（URL 必填是核心的事，这里只搬运）。"""
         nodes = [{
             "id": "n1", "type": "http", "title": "HTTP", "config": {},
-            "props": [{"label": "请求地址", "kind": "text", "value": "http://127.0.0.1:9/api"},
-                      {"label": "请求方法", "kind": "select", "value": "POST"},
-                      {"label": "请求头", "kind": "text", "value": '{"X-Token": "abc"}'},
-                      {"label": "请求体", "kind": "text", "value": '{"a":1}'}],
+            "props": [{"key": "url", "value": "http://127.0.0.1:9/api"},
+                      {"key": "method", "value": "POST"},
+                      {"key": "headers", "kind": "kv_json", "value": '{"X-Token": "abc"}'},
+                      {"key": "body", "kind": "multiline", "value": '{"a":1}'}],
         }]
         cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
         self.assertEqual(cfg["url"], "http://127.0.0.1:9/api")
@@ -428,30 +465,39 @@ class TestBuildDefinition(unittest.TestCase):
         self.assertEqual(cfg["body"], '{"a":1}')
 
     def test_loop_props_translate_back_into_config(self) -> None:
-        """循环节点五项写回 config：清单/次数/策略（翻代号）/工具（翻代号）。"""
+        """循环节点写回现有 config 键，值保持核心代号。"""
         nodes = [{
             "id": "n1", "type": "loop", "title": "循环", "config": {},
-            "props": [{"label": "遍历清单", "kind": "text", "value": "{{n1.output.ports}}"},
-                      {"label": "最大次数", "kind": "text", "value": "3"},
-                      {"label": "截断策略", "kind": "select", "value": "均匀抽样"},
-                      {"label": "工具（循环体）", "kind": "select", "value": "端口"},
-                      {"label": "目标", "kind": "text", "value": "127.0.0.1"}],
+            "props": [{"key": "over", "kind": "field_ref", "value": "{{n1.output.ports}}"},
+                      {"key": "max_iterations", "kind": "number", "value": 3},
+                      {"key": "truncate_policy", "kind": "select", "value": "sample"},
+                      {"key": "tool", "kind": "resource", "value": "内置 portscan"},
+                      {"key": "target", "kind": "text", "value": "127.0.0.1"}],
         }]
         cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
         self.assertEqual(cfg["over"], "{{n1.output.ports}}")
         self.assertEqual(cfg["max_iterations"], 3)
         self.assertEqual(cfg["truncate_policy"], "sample")
-        self.assertEqual(cfg["tool"], recon_spec.tool_code("端口"))
+        self.assertEqual(cfg["tool"], "内置 portscan")
         self.assertEqual(cfg["target"], "127.0.0.1")
 
     def test_loop_max_iterations_non_numeric_stored_verbatim(self) -> None:
         """最大次数填了非数字：原样存（让核心报人话），这一层不装懂。"""
         nodes = [{
             "id": "n1", "type": "loop", "title": "循环", "config": {},
-            "props": [{"label": "最大次数", "kind": "text", "value": "好多个"}],
+            "props": [{"key": "max_iterations", "kind": "number", "value": "好多个"}],
         }]
         cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
         self.assertEqual(cfg["max_iterations"], "好多个")
+
+    def test_loop_cleared_max_iterations_removes_key(self) -> None:
+        nodes = [{
+            "id": "n1", "type": "loop", "title": "循环",
+            "config": {"max_iterations": 3},
+            "props": [{"key": "max_iterations", "kind": "number", "value": None}],
+        }]
+        cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
+        self.assertNotIn("max_iterations", cfg)
 
     def test_unknown_config_keys_are_preserved(self) -> None:
         """本批不认识的配置项要原样带走（将来加参数时不会因为界面没字段就被丢）。"""
@@ -465,9 +511,9 @@ class TestBuildDefinition(unittest.TestCase):
         nodes = [{
             "id": "n1", "type": "tool", "title": "工具", "config": {},
             "props": [
-                {"label": "工具", "kind": "select", "value": "端口"},
-                {"label": "目标", "kind": "text", "value": "127.0.0.1"},
-                {"label": "端口", "kind": "text", "value": "80,443"},
+                {"key": "tool", "kind": "resource", "value": "内置 portscan"},
+                {"key": "target", "kind": "text", "value": "127.0.0.1"},
+                {"key": "ports", "kind": "text", "value": "80,443"},
             ],
         }]
         cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
@@ -482,7 +528,7 @@ class TestBuildDefinition(unittest.TestCase):
         nodes = [{
             "id": "n1", "type": "tool", "title": "工具",
             "config": {"tool": "内置 portscan", "target": "老目标"},
-            "props": [{"label": "目标", "kind": "text", "value": ""}],
+            "props": [{"key": "target", "kind": "text", "value": ""}],
         }]
         cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
         self.assertEqual(cfg["target"], "")
@@ -490,12 +536,23 @@ class TestBuildDefinition(unittest.TestCase):
     def test_transform_key_is_written_back(self) -> None:
         nodes = [{
             "id": "n1", "type": "transform", "title": "转换", "config": {},
-            "props": [{"label": "取值表达式", "kind": "text", "value": "{{n2.output.count}}"},
-                      {"label": "存成变量名", "kind": "text", "value": "alive_count"}],
+            "props": [{"key": "expression", "kind": "transform", "value": "{{n2.output.count}}"},
+                      {"key": "key", "kind": "text", "value": "alive_count"}],
         }]
         cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
         self.assertEqual(cfg["expression"], "{{n2.output.count}}")
         self.assertEqual(cfg["key"], "alive_count")
+
+    def test_readonly_and_note_props_are_not_written_to_config(self) -> None:
+        nodes = [{
+            "id": "n1", "type": "start", "title": "开始", "config": {},
+            "props": [{"key": "info", "kind": "readonly", "value": "x"},
+                      {"key": "usage", "kind": "note", "value": "y"},
+                      {"key": "output_fields", "kind": "fields", "value": None}],
+        }]
+        cfg = json.loads(build_definition(nodes))["nodes"][0]["config"]
+        for key in ("info", "usage", "output_fields"):
+            self.assertNotIn(key, cfg)
 
     def test_node_view_includes_output_fields(self) -> None:
         """核心给的产出字段表要变成右栏的**只读**清单项（kind="fields"）。"""
@@ -560,17 +617,58 @@ class JoinStrategySpecTest(unittest.TestCase):
         defn = json.loads(build_definition([{
             "id": "n4", "type": "transform", "title": "汇聚",
             "config": {},
-            "props": [{"label": "汇聚策略", "value": "任一失败就停"}],
+            "props": [{"key": "join_strategy", "kind": "select", "value": "fail_fast"}],
         }]))
         self.assertEqual(defn["nodes"][0]["config"]["join_strategy"], "fail_fast")
 
-    def test_build_definition_keeps_config_on_unknown_name(self) -> None:
+    def test_join_strategy_prop_marks_unknown_value_unavailable(self) -> None:
+        prop = workflow_spec.make_join_strategy_prop({"join_strategy": "看心情"})
+        self.assertEqual(prop["key"], "join_strategy")
+        self.assertEqual(prop["section"], "advanced")
+        self.assertEqual(prop["value"], "看心情")
+        self.assertTrue(prop["unavailable"])
+        self.assertTrue(any(
+            option["value"] == "看心情" and option["unavailable"]
+            for option in prop["options"]
+        ))
+
+    def test_build_definition_preserves_join_strategy_without_prop(self) -> None:
         defn = json.loads(build_definition([{
             "id": "n4", "type": "transform", "title": "汇聚",
-            "config": {"join_strategy": "last"},
-            "props": [{"label": "汇聚策略", "value": "看心情"}],
+            "config": {"join_strategy": "last"}, "props": [],
         }]))
         self.assertEqual(defn["nodes"][0]["config"]["join_strategy"], "last")
+
+
+class WorkflowPhaseOneViewTest(unittest.TestCase):
+    def test_build_definition_distinguishes_legacy_and_declared_inputs(self) -> None:
+        legacy = json.loads(build_definition([]))
+        self.assertNotIn("inputs", legacy)
+        declared = json.loads(build_definition([], inputs=[]))
+        self.assertEqual(declared["inputs"], [])
+        with_input = json.loads(build_definition([], inputs=[{
+            "name": "host", "type": "string", "required": True,
+        }]))
+        self.assertEqual(with_input["inputs"][0]["name"], "host")
+
+    def test_workflow_view_exposes_declared_inputs_and_project_requirement(self) -> None:
+        from app.infrastructure.providers import api_provider as api_provider_module
+        from app.infrastructure.rpc.gen.core.v1 import workflow_pb2
+
+        w = workflow_pb2.Workflow(
+            id="w1", name="流程", inputs_declared=True, requires_project=False,
+        )
+        w.inputs.add(name="count", type="number", required=True, default_json="3",
+                     description="次数")
+        view = api_provider_module._workflow_view(w)
+        self.assertTrue(view["inputs_declared"])
+        self.assertFalse(view["requires_project"])
+        self.assertEqual(view["input_schema"][0]["default"], 3)
+
+    def test_stop_and_resume_statuses_are_translated(self) -> None:
+        self.assertEqual(mapping.workflow_run_status("cancelling"), "正在取消")
+        self.assertEqual(mapping.workflow_run_status("stopped"), "已停止")
+        self.assertIn("已停止", workflow_spec.RUN_STATUS_TONE)
 
 
 if __name__ == "__main__":

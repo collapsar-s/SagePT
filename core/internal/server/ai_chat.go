@@ -14,10 +14,11 @@ import (
 	"github.com/sagept/sagept/core/internal/aibridge"
 	"github.com/sagept/sagept/core/internal/aichat"
 	"github.com/sagept/sagept/core/internal/audit"
+	"github.com/sagept/sagept/core/internal/capability"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/executionauth"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
-	"github.com/sagept/sagept/core/internal/tools"
 )
 
 // Chat 是 AI 对话的编排入口（gRPC 服务端流，照 SubscribeEvents 先例）。
@@ -38,36 +39,71 @@ func (s *aiServer) Chat(req *pb.ChatRequest, stream pb.AIService_ChatServer) err
 	if sessionID == "" || content == "" {
 		return grpcstatus.Error(codes.InvalidArgument, "会话编号与提问内容都不能为空")
 	}
+	if _, serr := projectIDFromContext(ctx); serr != nil {
+		return scopeGrpcError(serr)
+	}
 	sess, serr := s.deps.Store.GetSession(ctx, sessionID)
 	if serr != nil {
-		return grpcstatus.Error(codes.NotFound, serr.Message)
+		return scopeGrpcError(serr)
 	}
 
 	// 历史窗口在**追加本轮提问之前**读：本轮内容单独作为 user 消息给模型，
 	// 不与历史重复。
-	historyRows, _, herr := s.deps.Store.ListMessages(ctx, sessionID, 200, 0)
+	historyRows, _, herr := s.deps.Store.ListRecentMessages(ctx, sessionID, 200)
 	if herr != nil {
 		return herr
 	}
 	history := make([]aichat.HistoryMessage, 0, len(historyRows))
 	for _, row := range historyRows {
+		// Historical messages from a session assigned after quarantine stay
+		// read-only in the ledger and never enter the new model context.
+		if sess.LegacyHistory && isLegacyHistoryMessage(row.CreatedAt, sess.LegacyCutoverAt) {
+			continue
+		}
 		history = append(history, aichat.HistoryMessage{Role: row.Role, Content: row.Content})
 	}
 	history = aichat.Window(history, aichat.DefaultHistoryMaxChars)
 
-	// ① 用户这一问先留痕（fail-closed：拿不到审计就不做事 —— 跨库无法回滚）。
 	userMsg := storage.NewMessage(sessionID, storage.AIMessageRoleUser, req.GetContent())
-	if err := s.appendMessageWithAudit(ctx, userMsg, "ai_message_user_intent",
+	replyMsg := storage.NewMessage(sessionID, storage.AIMessageRoleAssistant, "")
+	catalog := capabilityToolCatalog(ctx, s.deps, sess, capability.CallerAIChat)
+	toolsJSON, terr := json.Marshal(catalog)
+	if terr != nil {
+		stream.Send(&pb.ChatEvent{MessageId: replyMsg.ID, Payload: &pb.ChatEvent_Error{
+			Error: &pb.ChatError{Code: "AI_CHAT_FAILED",
+				Message: "想把这轮可用的平台能力清单交给 AI 时出错了，这一轮对话没有开始：" + terr.Error()},
+		}})
+		return nil
+	}
+	allowedCapabilities := make([]string, 0, len(catalog))
+	for _, item := range catalog {
+		if id, ok := item["capability_id"].(string); ok {
+			allowedCapabilities = append(allowedCapabilities, id)
+		}
+	}
+	auth, aerr := issueExecutionAuthorization(ctx, s.deps, executionauth.IssueRequest{
+		Kind: executionauth.KindChat, ProjectID: sess.ProjectID, SessionID: sess.ID,
+		Caller: "ai_chat", UserMessageID: userMsg.ID,
+		Capabilities: allowedCapabilities,
+	})
+	if aerr != nil {
+		return scopeGrpcError(aerr)
+	}
+	defer s.deps.ExecAuth.Revoke(auth.Token)
+	initialAuth, authCtx, verr := validateExecutionAuthorization(
+		ctx, s.deps, auth.Token, executionauth.KindChat, "")
+	if verr != nil || initialAuth.SessionID != sess.ID ||
+		initialAuth.ProjectID != sess.ProjectID {
+		if verr == nil {
+			verr = status.ProjectScopeClosed("对话执行授权与会话不匹配")
+		}
+		return scopeGrpcError(verr)
+	}
+	if err := s.appendMessageWithAudit(authCtx, userMsg, "ai_message_user_intent",
 		audit.ActorUser, audit.SourceUI, ""); err != nil {
 		return err
 	}
 
-	// ② AI 回复的消息提前拿到 id：流的第一个事件就带上它，
-	//    界面可以把打字机增量挂到同一条气泡上（消息在收尾时才落账）。
-	replyMsg := storage.NewMessage(sessionID, storage.AIMessageRoleAssistant, "")
-
-	// AI 层未接线（Deps.AIBridge 为 nil）：AI 不可用 ≠ 核心不可用 ——
-	// 用事件流如实说，而不是让调用方等到天荒地老。
 	if s.deps.AIBridge == nil {
 		stream.Send(&pb.ChatEvent{MessageId: replyMsg.ID, Payload: &pb.ChatEvent_Error{
 			Error: &pb.ChatError{Code: "AI_CHAT_FAILED",
@@ -76,58 +112,30 @@ func (s *aiServer) Chat(req *pb.ChatRequest, stream pb.AIService_ChatServer) err
 		return nil
 	}
 
-	// ③ 调桥：llm.chat（Python 侧跑循环：调模型 → 决定调工具 → tool.invoke → 再调模型）。
-	//    增量经通知帧回来（req_id 严格配对，不会串台），这里只做转发 —— 不攒批。
-	//
-	//    随请求下发**本轮提供给模型的能力清单**（2026-09-28）：
-	//    **按已启用技能派生**（技能中心生效链路）——
-	//
-	//        已启用技能 → 它们绑定的工具 → tools.AITools 生成清单
-	//
-	//    判据（去重、解析得出来吗、有没有模型侧调用名）全在 tools 侧 —— 这里只负责
-	//    "把已启用的技能读出来"，不在这里再判一次（同一条语义两处实现，正是本项目
-	//    反复吃亏的形态）。
-	//    绑定按技能名稳定排序：同一工具被多个技能绑定时，参数约定的合并取
-	//    "第一份"的属性定义（C-42），顺序稳定结果才稳定。
-	enabledSkills, serr := s.deps.Store.ListEnabledSkills(ctx)
-	if serr != nil {
-		// 读不出来就不发一份空清单：空清单会让使用者以为"AI 没这个能力"，
-		// 而其实是核心这边读库失败了 —— 两件事必须分得开。
-		stream.Send(&pb.ChatEvent{MessageId: replyMsg.ID, Payload: &pb.ChatEvent_Error{
-			Error: &pb.ChatError{Code: "AI_CHAT_FAILED",
-				Message: "想读出这一轮 AI 可用的能力清单时出错了，这一轮对话没有开始：" + serr.Message},
-		}})
-		return nil
-	}
-	boundTools := make([]tools.AISkillBinding, 0, len(enabledSkills))
-	for _, sk := range enabledSkills {
-		boundTools = append(boundTools, tools.AISkillBinding{Tool: sk.Tool, Schema: sk.InputSchema})
-	}
-	toolsJSON, terr := json.Marshal(tools.AITools(
-		s.deps.Store.GetSettingWithDefault(ctx, tools.ExternalSettingKey, ""), boundTools))
-	if terr != nil {
-		// 理论上到不了（清单里全是字符串与一段固定 schema）。真到了也不静默降级：
-		// 如实说"这一轮 AI 不会动手"，而不是悄悄发一份空清单让使用者以为 AI 不肯干。
-		stream.Send(&pb.ChatEvent{MessageId: replyMsg.ID, Payload: &pb.ChatEvent_Error{
-			Error: &pb.ChatError{Code: "AI_CHAT_FAILED",
-				Message: "想把这轮可用的工具清单交给 AI 时出错了，这一轮对话没有开始：" + terr.Error()},
-		}})
-		return nil
-	}
 	onEvent := func(method string, params json.RawMessage) {
+		if authCtx.Err() != nil {
+			return
+		}
 		ev := chatEventFromNotification(replyMsg.ID, method, params)
 		if ev != nil {
-			_ = stream.Send(ev) // 客户端断开时 Send 失败，ctx 会收掉整条链
+			_ = stream.Send(ev)
 		}
 	}
-	raw, cerr := s.deps.AIBridge.Chat(ctx,
-		aibridgeChatParams(sess, content, history, req.GetChannelId(), toolsJSON), onEvent)
+	bridgeParams := aibridgeChatParams(content, history, req.GetChannelId(), toolsJSON, auth.Token)
+	raw, cerr := s.deps.AIBridge.Chat(authCtx, bridgeParams, onEvent)
 	if cerr != nil {
-		// 桥上的失败（模型连不上 / AI 进程不在 / 上限中止）：用户消息已留痕，
-		// AI 回复没有发生 —— 事件带完整原因（含"想做什么"），不发空气事件。
-		stream.Send(&pb.ChatEvent{MessageId: replyMsg.ID, Payload: &pb.ChatEvent_Error{
-			Error: &pb.ChatError{Code: "AI_CHAT_FAILED", Message: cerr.Error()},
-		}})
+		if authCtx.Err() == nil {
+			stream.Send(&pb.ChatEvent{MessageId: replyMsg.ID, Payload: &pb.ChatEvent_Error{
+				Error: &pb.ChatError{Code: "AI_CHAT_FAILED", Message: cerr.Error()},
+			}})
+		}
+		return nil
+	}
+
+	finalAuth, finalCtx, ferr := validateExecutionAuthorization(
+		ctx, s.deps, auth.Token, executionauth.KindChat, "")
+	if ferr != nil || finalCtx.Err() != nil ||
+		finalAuth.SessionID != sess.ID || finalAuth.ProjectID != sess.ProjectID {
 		return nil
 	}
 
@@ -160,6 +168,9 @@ func (s *aiServer) Chat(req *pb.ChatRequest, stream pb.AIService_ChatServer) err
 	}
 
 	replyMsg.Content = reply.Text
+	// 回复时间以**真正落账时刻**为准；NewMessage 在调用模型前只为先拿稳定 id，
+	// 不能把 AI 回复的时间记成提问开始的时刻。
+	replyMsg.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	replyMsg.TokenUsed = reply.Usage.CompletionTokens
 	replyMsg.Untrusted = reply.Untrusted
 	// 输入 token 逐条落账（迁移 0022）：会话级总花费按条折算的另一半依据。
@@ -174,8 +185,9 @@ func (s *aiServer) Chat(req *pb.ChatRequest, stream pb.AIService_ChatServer) err
 	if len(reply.ToolCalls) > 0 {
 		encoded, _ := json.Marshal(reply.ToolCalls)
 		replyMsg.ToolCalls = string(encoded)
+		replyMsg.RagRefs = s.buildCitationsJSON(finalCtx, sess.ProjectID, reply.ToolCalls)
 	}
-	if err := s.appendMessageWithAudit(ctx, replyMsg, "ai_message_assistant_intent",
+	if err := s.appendMessageWithAudit(finalCtx, replyMsg, "ai_message_assistant_intent",
 		audit.ActorAIAgent, audit.SourceAI, reply.Model); err != nil {
 		return err
 	}
@@ -191,27 +203,45 @@ func (s *aiServer) Chat(req *pb.ChatRequest, stream pb.AIService_ChatServer) err
 	for _, tc := range reply.ToolCalls {
 		done.ToolCalls = append(done.ToolCalls, toPBToolCall(tc))
 	}
+	done.Citations = toPBCitations(s.resolveStoredCitations(finalCtx, sess, replyMsg))
 	stream.Send(&pb.ChatEvent{MessageId: replyMsg.ID, Payload: &pb.ChatEvent_Done{Done: done}})
 	return nil
 }
 
 // storageToolCall 是账本里 tool_calls 列（JSON）的条目形状。
 type storageToolCall struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
-	TaskID    string `json:"task_id,omitempty"`
-	Status    string `json:"status,omitempty"`
-	Summary   string `json:"summary,omitempty"`
-	Error     string `json:"error,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Arguments    string `json:"arguments"`
+	TaskID       string `json:"task_id,omitempty"`
+	Status       string `json:"status,omitempty"`
+	Summary      string `json:"summary,omitempty"`
+	Error        string `json:"error,omitempty"`
+	CapabilityID string `json:"capability_id,omitempty"`
+	// Data 是能力返回的白名单结构化摘要。它随账本 tool_calls JSON 列一起
+	// 落库，重开会话时结果卡仍能还原；完整能力结果不在这里重复存大字段。
+	Data any `json:"data,omitempty"`
 }
 
 func toPBToolCall(tc storageToolCall) *pb.ChatToolCall {
 	return &pb.ChatToolCall{
 		Id: tc.ID, Name: tc.Name, Arguments: tc.Arguments,
 		TaskId: tc.TaskID, Status: tc.Status,
-		Summary: tc.Summary, // 任务失败时这里放的是错误原文（界面如实显示）
+		Summary:      tc.Summary, // 任务失败时这里放的是错误原文（界面如实显示）
+		DataJson:     toolCallDataJSON(tc.Data),
+		CapabilityId: tc.CapabilityID,
 	}
+}
+
+func toolCallDataJSON(data any) string {
+	if data == nil {
+		return ""
+	}
+	raw, err := json.Marshal(data)
+	if err != nil || string(raw) == "null" {
+		return ""
+	}
+	return string(raw)
 }
 
 // chatEventFromNotification 把专线通知帧翻译成界面事件。
@@ -247,12 +277,14 @@ func chatEventFromNotification(messageID, method string, params json.RawMessage)
 			ToolCall: &pb.ChatToolCall{Id: p.ID, Name: p.Name, Arguments: p.Arguments}}}
 	case "tool.result":
 		var p struct {
-			ID      string `json:"id"`
-			Name    string `json:"name"`
-			TaskID  string `json:"task_id"`
-			Status  string `json:"status"`
-			Summary string `json:"summary"`
-			Error   string `json:"error"`
+			ID           string          `json:"id"`
+			Name         string          `json:"name"`
+			TaskID       string          `json:"task_id"`
+			Status       string          `json:"status"`
+			Summary      string          `json:"summary"`
+			Error        string          `json:"error"`
+			CapabilityID string          `json:"capability_id"`
+			Data         json.RawMessage `json:"data"`
 		}
 		if json.Unmarshal(params, &p) != nil {
 			return nil
@@ -261,9 +293,14 @@ func chatEventFromNotification(messageID, method string, params json.RawMessage)
 		if summary == "" {
 			summary = p.Error // 失败时把原因说出去，不发空气事件
 		}
+		dataJSON := strings.TrimSpace(string(p.Data))
+		if dataJSON == "null" {
+			dataJSON = ""
+		}
 		return &pb.ChatEvent{MessageId: messageID, Payload: &pb.ChatEvent_ToolResult{
 			ToolResult: &pb.ChatToolCall{Id: p.ID, Name: p.Name, TaskId: p.TaskID,
-				Status: p.Status, Summary: summary}}}
+				Status: p.Status, Summary: summary, DataJson: dataJSON,
+				CapabilityId: p.CapabilityID}}}
 	default:
 		return nil
 	}
@@ -277,6 +314,10 @@ func chatEventFromNotification(messageID, method string, params json.RawMessage)
 func (s *aiServer) appendMessageWithAudit(
 	ctx context.Context, msg storage.AIMessageRow, intentEvent, actor, source, sessionModel string,
 ) error {
+	projectID, serr := projectIDFromContext(ctx)
+	if serr != nil {
+		return serr
+	}
 	detail, _ := json.Marshal(map[string]any{
 		"message_id": msg.ID, "session_id": msg.SessionID,
 		"role": msg.Role, "token_used": msg.TokenUsed,
@@ -285,6 +326,7 @@ func (s *aiServer) appendMessageWithAudit(
 		EventType: intentEvent,
 		Actor:     actor,
 		Source:    source,
+		ProjectID: projectID,
 		Target:    msg.SessionID,
 		Detail:    string(detail),
 	})
@@ -318,19 +360,19 @@ func (s *aiServer) appendMessageWithAudit(
 //
 // toolsJSON 是本轮提供给模型的能力清单（已序列化，见调用方）——
 // **AI 层只负责把它翻成各家协议要的形状，不许自己拼一份**（唯一出处是核心）。
-func aibridgeChatParams(sess storage.AISessionRow, content string,
-	history []aichat.HistoryMessage, channelID string, toolsJSON json.RawMessage) aibridge.ChatStreamParams {
+func aibridgeChatParams(content string,
+	history []aichat.HistoryMessage, channelID string, toolsJSON json.RawMessage,
+	executionAuth string) aibridge.ChatStreamParams {
 	msgs := make([]aibridge.ChatHistoryMessage, 0, len(history))
 	for _, h := range history {
 		msgs = append(msgs, aibridge.ChatHistoryMessage{Role: h.Role, Content: h.Content})
 	}
 	def := aichat.DefaultLimits().Sanitize()
 	return aibridge.ChatStreamParams{
-		SessionID: sess.ID,
-		ProjectID: sess.ProjectID,
-		Content:   content,
-		History:   msgs,
-		ChannelID: strings.TrimSpace(channelID),
+		ExecutionAuth: executionAuth,
+		Content:       content,
+		History:       msgs,
+		ChannelID:     strings.TrimSpace(channelID),
 		// 对话路径只装三级硬上限（§5.4）。二批起 ChatLimits 不再是 aichat.Limits
 		// 的同形镜像（智能体多了四个字段），这里显式装填 —— 新字段零值 =
 		// 不启用，对话侧行为与二批前逐字节一致（思考型模型的长思考不受影响）。

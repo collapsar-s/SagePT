@@ -173,16 +173,14 @@ class AgentRun(_message.Message):
     def __init__(self, id: _Optional[str] = ..., agent_id: _Optional[str] = ..., agent_name: _Optional[str] = ..., goal: _Optional[str] = ..., project_id: _Optional[str] = ..., status: _Optional[str] = ..., finish_reason: _Optional[str] = ..., iterations: _Optional[int] = ..., max_iterations: _Optional[int] = ..., model: _Optional[str] = ..., text: _Optional[str] = ..., thinking: _Optional[str] = ..., tool_calls: _Optional[str] = ..., untrusted: _Optional[bool] = ..., prompt_tokens: _Optional[int] = ..., token_used: _Optional[int] = ..., error: _Optional[str] = ..., elapsed_ms: _Optional[int] = ..., created_at: _Optional[str] = ..., updated_at: _Optional[str] = ..., max_tool_calls: _Optional[int] = ...) -> None: ...
 
 class RunAgentRequest(_message.Message):
-    __slots__ = ("agent_id", "goal", "project_id", "channel_id")
+    __slots__ = ("agent_id", "goal", "channel_id")
     AGENT_ID_FIELD_NUMBER: _ClassVar[int]
     GOAL_FIELD_NUMBER: _ClassVar[int]
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_ID_FIELD_NUMBER: _ClassVar[int]
     agent_id: str
     goal: str
-    project_id: str
     channel_id: str
-    def __init__(self, agent_id: _Optional[str] = ..., goal: _Optional[str] = ..., project_id: _Optional[str] = ..., channel_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, agent_id: _Optional[str] = ..., goal: _Optional[str] = ..., channel_id: _Optional[str] = ...) -> None: ...
 
 class AgentRunEvent(_message.Message):
     __slots__ = ("run_id", "delta", "thinking_delta", "tool_call", "tool_result", "error", "done", "retry")

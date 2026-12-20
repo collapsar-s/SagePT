@@ -76,6 +76,10 @@ class ToolSpec:
     name: str
     description: str
     parameters: dict[str, Any] = field(default_factory=dict)
+    # 核心能力注册表的稳定标识（如 knowledge.search）。非空表示这个工具
+    # 走 capability.invoke；空表示它仍是智能体运行的技能工具（tool.invoke）。
+    # ⚠️ 只做协议搬运，是否允许调用由核心统一入口判定。
+    capability_id: str = ""
 
 
 @dataclass(frozen=True)

@@ -55,13 +55,10 @@ var resetBusinessTables = []string{
 	"dashboard_trend",
 }
 
-// resetNullProjectRefs 是普通档**保留**但外键指向 projects 的表：
-// `ON DELETE CASCADE` 会把它们连同项目一起删掉，而它们不在承诺范围里
-// （AI 会话历史是使用者的对话账本；工作流定义是使用者的资产）。
-// 清空项目前先把 project_id 置空 —— **行保留**：工作流变回全局模板、
-// AI 会话变回跨项目。这是"清项目"而不是"清掉挂在项目上的一切"。
-// ⚠️ 出厂档整表清空，不存在这个问题（全部一起走）。
-var resetNullProjectRefs = []string{"ai_sessions", "workflows"}
+// 项目隔离后，AI 会话和项目工作流不能再通过“把 project_id 置空”保留成
+// 跨项目对象。普通档删除项目时由外键级联删除项目内会话/运行/项目工作流；
+// 显式归属平台的目录对象不受影响。这里不保留任何“解除项目绑定”的例外。
+var resetNullProjectRefs = []string{}
 
 // ResetBusinessData 清空业务数据，逐表行数如实回报 + 审计链记一笔。
 func (s *systemServer) ResetBusinessData(ctx context.Context, req *pb.ResetBusinessDataRequest) (*pb.ResetBusinessDataResponse, error) {
@@ -89,6 +86,41 @@ func (s *systemServer) ResetBusinessData(ctx context.Context, req *pb.ResetBusin
 		}
 		// ② 按白名单清表（子表在前）
 		for _, table := range resetBusinessTables {
+			if table == "projects" {
+				// 项目知识正文表没有数据库外键；在删除项目前显式删项目切片
+				// 与文档，保留显式归属平台/系统的知识目录。
+				if _, err := tx.ExecContext(ctx, `
+					DELETE FROM knowledge_chunks
+					 WHERE doc_id IN (
+					   SELECT id FROM knowledge_docs WHERE owner_kind = 'project'
+					 )`); err != nil {
+					return fmt.Errorf("清空项目知识切片失败: %w", err)
+				}
+				res, err := tx.ExecContext(ctx,
+					`DELETE FROM knowledge_docs WHERE owner_kind = 'project'`)
+				if err != nil {
+					return fmt.Errorf("清空项目知识文档失败: %w", err)
+				}
+				if n, _ := res.RowsAffected(); n > 0 {
+					counts["knowledge_docs"] = n
+					total += n
+				}
+				// agent_skills 是历史无外键连接表，项目智能体/技能随项目级联删除
+				// 前必须清掉其绑定，不能留下指向已删对象的孤儿行。
+				if res, err := tx.ExecContext(ctx, `
+					DELETE FROM agent_skills
+					 WHERE agent_id IN (
+					   SELECT id FROM agents WHERE owner_kind = 'project'
+					 )
+					    OR skill_id IN (
+					   SELECT id FROM skills WHERE owner_kind = 'project'
+					 )`); err != nil {
+					return fmt.Errorf("清空项目智能体技能绑定失败: %w", err)
+				} else if n, _ := res.RowsAffected(); n > 0 {
+					counts["agent_skills"] = n
+					total += n
+				}
+			}
 			res, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s`, table))
 			if err != nil {
 				return fmt.Errorf("清空 %s 失败: %w", table, err)
@@ -101,6 +133,11 @@ func (s *systemServer) ResetBusinessData(ctx context.Context, req *pb.ResetBusin
 	})
 	if werr != nil {
 		return &pb.ResetBusinessDataResponse{Status: ToPB(status.As(werr))}, nil
+	}
+	if s.deps.Scopes != nil {
+		// 所有项目都已删除：旧窗口的作用域必须立即失效，不能等到下一次请求
+		// 或租约到期才失效。
+		s.deps.Scopes.InvalidateAll()
 	}
 	s.auditReset(ctx, "business_data_reset", counts, unbound, total)
 	return &pb.ResetBusinessDataResponse{Deleted: counts, Total: total, Status: OK()}, nil
@@ -235,14 +272,26 @@ func (s *systemServer) resetFactory(ctx context.Context) (*pb.ResetBusinessDataR
 				return fmt.Errorf("恢复触发器失败: %w", err)
 			}
 		}
+		// 恢复出厂后是干净数据库，不能因为隔离状态行被清空而永远停在
+		// ISOLATION_MIGRATION_REQUIRED。迁移台账仍保留，因此这里直接登记
+		// “无待归类项”的完成态。
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR REPLACE INTO isolation_migration
+			  (id, state, legacy_items, updated_at)
+			VALUES (1, 'complete', 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`); err != nil {
+			return fmt.Errorf("重置隔离状态失败: %w", err)
+		}
 		return nil
 	})
 	if werr != nil {
 		return &pb.ResetBusinessDataResponse{Status: ToPB(status.As(werr))}, nil
 	}
+	if s.deps.Scopes != nil {
+		s.deps.Scopes.InvalidateAll()
+	}
 	s.auditReset(ctx, "factory_reset", counts, nil, total)
-	// 向量库尽力清一遍（文档表已空 → 全部是孤儿）。AI 不在不算失败：
-	// 数据库清空已完成，残留向量在恢复 / 重建前由「对账」清掉，调用方如实转告。
+	// P1 已关闭旧全局向量集合的查询与维护入口；恢复出厂不再向 AI 请求对账
+	// 全局向量库。残留向量在 P4 按作用域重建前不可查询，状态如实回报 false。
 	return &pb.ResetBusinessDataResponse{
 		Deleted: counts, Total: total, VectorSwept: s.sweepVectors(ctx), Status: OK(),
 	}, nil
@@ -277,16 +326,8 @@ func (s *systemServer) auditReset(ctx context.Context, event string,
 	})
 }
 
-// sweepVectors 恢复出厂后把向量库的孤儿向量清一遍。
-//
-// 尽力而为：AI 进程不在 / 专线没接线 → 返回 false（**不算失败** —— 数据库清空
-// 已完成；残留向量在恢复或重建前由「对账」清掉，调用方如实转告）。
-func (s *systemServer) sweepVectors(ctx context.Context) bool {
-	if s.deps.AIBridge == nil {
-		return false
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, aiVectorReconcileTimeout)
-	defer cancel()
-	raw, err := s.deps.AIBridge.Request(reqCtx, "vector.reconcile", map[string]any{})
-	return err == nil && raw != nil
+// sweepVectors 在 P1 固定返回 false：旧全局向量集合已故障关闭，不再向 AI
+// 查询“全部文档 id”做全局对账；P4 会按作用域重建索引后再恢复清理能力。
+func (s *systemServer) sweepVectors(context.Context) bool {
+	return false
 }

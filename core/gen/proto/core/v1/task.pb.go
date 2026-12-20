@@ -35,6 +35,673 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// TaskOrigin 是任务创建时的结构化来源关系。只保存引用与展示标签，
+// 不复制消息正文、日志或密钥。
+type TaskOrigin struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Channel       string                 `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`                      // ui/ai/workflow/scheduler/mcp
+	RootRef       string                 `protobuf:"bytes,2,opt,name=root_ref,json=rootRef,proto3" json:"root_ref,omitempty"`       // 会话 / 工作流运行 / 计划等根对象编号
+	ParentRef     string                 `protobuf:"bytes,3,opt,name=parent_ref,json=parentRef,proto3" json:"parent_ref,omitempty"` // 消息 / 节点等中间对象编号
+	ItemRef       string                 `protobuf:"bytes,4,opt,name=item_ref,json=itemRef,proto3" json:"item_ref,omitempty"`       // 工具调用 / 具体步骤 / 触发记录编号
+	Label         string                 `protobuf:"bytes,5,opt,name=label,proto3" json:"label,omitempty"`                          // 短展示标签
+	CreatedAt     string                 `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // RFC 3339 UTC
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TaskOrigin) Reset() {
+	*x = TaskOrigin{}
+	mi := &file_core_v1_task_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskOrigin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskOrigin) ProtoMessage() {}
+
+func (x *TaskOrigin) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskOrigin.ProtoReflect.Descriptor instead.
+func (*TaskOrigin) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *TaskOrigin) GetChannel() string {
+	if x != nil {
+		return x.Channel
+	}
+	return ""
+}
+
+func (x *TaskOrigin) GetRootRef() string {
+	if x != nil {
+		return x.RootRef
+	}
+	return ""
+}
+
+func (x *TaskOrigin) GetParentRef() string {
+	if x != nil {
+		return x.ParentRef
+	}
+	return ""
+}
+
+func (x *TaskOrigin) GetItemRef() string {
+	if x != nil {
+		return x.ItemRef
+	}
+	return ""
+}
+
+func (x *TaskOrigin) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *TaskOrigin) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+// AuthorizationBaseline 是项目授权基线的版本化事实。
+type AuthorizationBaseline struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Id                    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ProjectId             string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Version               int32                  `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
+	Status                string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"` // active / superseded / revoked / expired
+	AllowedActions        []string               `protobuf:"bytes,5,rep,name=allowed_actions,json=allowedActions,proto3" json:"allowed_actions,omitempty"`
+	AllowedTargets        []string               `protobuf:"bytes,6,rep,name=allowed_targets,json=allowedTargets,proto3" json:"allowed_targets,omitempty"`
+	AllowedPorts          string                 `protobuf:"bytes,7,opt,name=allowed_ports,json=allowedPorts,proto3" json:"allowed_ports,omitempty"`                              // 端口列表/范围；空或 * = 不限
+	ApprovalRequiredRisks []string               `protobuf:"bytes,8,rep,name=approval_required_risks,json=approvalRequiredRisks,proto3" json:"approval_required_risks,omitempty"` // low / high / destructive
+	NotBefore             string                 `protobuf:"bytes,9,opt,name=not_before,json=notBefore,proto3" json:"not_before,omitempty"`
+	ExpiresAt             string                 `protobuf:"bytes,10,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	BudgetJson            string                 `protobuf:"bytes,11,opt,name=budget_json,json=budgetJson,proto3" json:"budget_json,omitempty"`
+	CreatedBy             string                 `protobuf:"bytes,12,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreatedAt             string                 `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	SupersededBy          string                 `protobuf:"bytes,14,opt,name=superseded_by,json=supersededBy,proto3" json:"superseded_by,omitempty"`
+	RevokedBy             string                 `protobuf:"bytes,15,opt,name=revoked_by,json=revokedBy,proto3" json:"revoked_by,omitempty"`
+	RevokedAt             string                 `protobuf:"bytes,16,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
+	RevokeReason          string                 `protobuf:"bytes,17,opt,name=revoke_reason,json=revokeReason,proto3" json:"revoke_reason,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *AuthorizationBaseline) Reset() {
+	*x = AuthorizationBaseline{}
+	mi := &file_core_v1_task_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthorizationBaseline) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthorizationBaseline) ProtoMessage() {}
+
+func (x *AuthorizationBaseline) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthorizationBaseline.ProtoReflect.Descriptor instead.
+func (*AuthorizationBaseline) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *AuthorizationBaseline) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetVersion() int32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *AuthorizationBaseline) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetAllowedActions() []string {
+	if x != nil {
+		return x.AllowedActions
+	}
+	return nil
+}
+
+func (x *AuthorizationBaseline) GetAllowedTargets() []string {
+	if x != nil {
+		return x.AllowedTargets
+	}
+	return nil
+}
+
+func (x *AuthorizationBaseline) GetAllowedPorts() string {
+	if x != nil {
+		return x.AllowedPorts
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetApprovalRequiredRisks() []string {
+	if x != nil {
+		return x.ApprovalRequiredRisks
+	}
+	return nil
+}
+
+func (x *AuthorizationBaseline) GetNotBefore() string {
+	if x != nil {
+		return x.NotBefore
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetBudgetJson() string {
+	if x != nil {
+		return x.BudgetJson
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetSupersededBy() string {
+	if x != nil {
+		return x.SupersededBy
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetRevokedBy() string {
+	if x != nil {
+		return x.RevokedBy
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetRevokedAt() string {
+	if x != nil {
+		return x.RevokedAt
+	}
+	return ""
+}
+
+func (x *AuthorizationBaseline) GetRevokeReason() string {
+	if x != nil {
+		return x.RevokeReason
+	}
+	return ""
+}
+
+type AuthorizationDecision struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ProjectId       string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	BaselineId      string                 `protobuf:"bytes,3,opt,name=baseline_id,json=baselineId,proto3" json:"baseline_id,omitempty"`
+	BaselineVersion int32                  `protobuf:"varint,4,opt,name=baseline_version,json=baselineVersion,proto3" json:"baseline_version,omitempty"`
+	TaskId          string                 `protobuf:"bytes,5,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	AttemptGroupId  string                 `protobuf:"bytes,6,opt,name=attempt_group_id,json=attemptGroupId,proto3" json:"attempt_group_id,omitempty"`
+	AttemptNo       int32                  `protobuf:"varint,7,opt,name=attempt_no,json=attemptNo,proto3" json:"attempt_no,omitempty"`
+	Action          string                 `protobuf:"bytes,8,opt,name=action,proto3" json:"action,omitempty"`
+	TriggerKind     string                 `protobuf:"bytes,9,opt,name=trigger_kind,json=triggerKind,proto3" json:"trigger_kind,omitempty"`
+	ToolId          string                 `protobuf:"bytes,10,opt,name=tool_id,json=toolId,proto3" json:"tool_id,omitempty"`
+	ToolVersion     string                 `protobuf:"bytes,11,opt,name=tool_version,json=toolVersion,proto3" json:"tool_version,omitempty"`
+	ToolFingerprint string                 `protobuf:"bytes,12,opt,name=tool_fingerprint,json=toolFingerprint,proto3" json:"tool_fingerprint,omitempty"`
+	RiskLevel       string                 `protobuf:"bytes,13,opt,name=risk_level,json=riskLevel,proto3" json:"risk_level,omitempty"`
+	Target          string                 `protobuf:"bytes,14,opt,name=target,proto3" json:"target,omitempty"`
+	Ports           []int32                `protobuf:"varint,15,rep,packed,name=ports,proto3" json:"ports,omitempty"`
+	SpecHash        string                 `protobuf:"bytes,16,opt,name=spec_hash,json=specHash,proto3" json:"spec_hash,omitempty"`
+	OriginSummary   string                 `protobuf:"bytes,17,opt,name=origin_summary,json=originSummary,proto3" json:"origin_summary,omitempty"` // JSON；只含引用与标签，不含正文/密钥
+	Decision        string                 `protobuf:"bytes,18,opt,name=decision,proto3" json:"decision,omitempty"`                                // allowed / denied / approval_required
+	ReasonCode      string                 `protobuf:"bytes,19,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
+	ReasonMessage   string                 `protobuf:"bytes,20,opt,name=reason_message,json=reasonMessage,proto3" json:"reason_message,omitempty"`
+	ExpiresAt       string                 `protobuf:"bytes,21,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	CreatedBy       string                 `protobuf:"bytes,22,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreatedAt       string                 `protobuf:"bytes,23,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	PlanRef         string                 `protobuf:"bytes,24,opt,name=plan_ref,json=planRef,proto3" json:"plan_ref,omitempty"` // 绑定的执行计划版本 id；未绑定为空
+	StepRef         string                 `protobuf:"bytes,25,opt,name=step_ref,json=stepRef,proto3" json:"step_ref,omitempty"` // 绑定的执行计划步骤 id；未绑定为空
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *AuthorizationDecision) Reset() {
+	*x = AuthorizationDecision{}
+	mi := &file_core_v1_task_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthorizationDecision) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthorizationDecision) ProtoMessage() {}
+
+func (x *AuthorizationDecision) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthorizationDecision.ProtoReflect.Descriptor instead.
+func (*AuthorizationDecision) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *AuthorizationDecision) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetBaselineId() string {
+	if x != nil {
+		return x.BaselineId
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetBaselineVersion() int32 {
+	if x != nil {
+		return x.BaselineVersion
+	}
+	return 0
+}
+
+func (x *AuthorizationDecision) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetAttemptGroupId() string {
+	if x != nil {
+		return x.AttemptGroupId
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetAttemptNo() int32 {
+	if x != nil {
+		return x.AttemptNo
+	}
+	return 0
+}
+
+func (x *AuthorizationDecision) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetTriggerKind() string {
+	if x != nil {
+		return x.TriggerKind
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetToolId() string {
+	if x != nil {
+		return x.ToolId
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetToolVersion() string {
+	if x != nil {
+		return x.ToolVersion
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetToolFingerprint() string {
+	if x != nil {
+		return x.ToolFingerprint
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetRiskLevel() string {
+	if x != nil {
+		return x.RiskLevel
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetPorts() []int32 {
+	if x != nil {
+		return x.Ports
+	}
+	return nil
+}
+
+func (x *AuthorizationDecision) GetSpecHash() string {
+	if x != nil {
+		return x.SpecHash
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetOriginSummary() string {
+	if x != nil {
+		return x.OriginSummary
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetDecision() string {
+	if x != nil {
+		return x.Decision
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetReasonCode() string {
+	if x != nil {
+		return x.ReasonCode
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetReasonMessage() string {
+	if x != nil {
+		return x.ReasonMessage
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetPlanRef() string {
+	if x != nil {
+		return x.PlanRef
+	}
+	return ""
+}
+
+func (x *AuthorizationDecision) GetStepRef() string {
+	if x != nil {
+		return x.StepRef
+	}
+	return ""
+}
+
+type ApprovalRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ProjectId      string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	DecisionId     string                 `protobuf:"bytes,3,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`
+	TaskId         string                 `protobuf:"bytes,4,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	AttemptGroupId string                 `protobuf:"bytes,5,opt,name=attempt_group_id,json=attemptGroupId,proto3" json:"attempt_group_id,omitempty"`
+	AttemptNo      int32                  `protobuf:"varint,6,opt,name=attempt_no,json=attemptNo,proto3" json:"attempt_no,omitempty"`
+	SpecHash       string                 `protobuf:"bytes,7,opt,name=spec_hash,json=specHash,proto3" json:"spec_hash,omitempty"`
+	ScopeSnapshot  string                 `protobuf:"bytes,8,opt,name=scope_snapshot,json=scopeSnapshot,proto3" json:"scope_snapshot,omitempty"` // JSON；脱敏后的动作/目标/端口/工具/预算摘要
+	Status         string                 `protobuf:"bytes,9,opt,name=status,proto3" json:"status,omitempty"`                                    // pending / approved / rejected / expired / revoked / consumed
+	RequestedBy    string                 `protobuf:"bytes,10,opt,name=requested_by,json=requestedBy,proto3" json:"requested_by,omitempty"`
+	RequestedAt    string                 `protobuf:"bytes,11,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
+	DecidedBy      string                 `protobuf:"bytes,12,opt,name=decided_by,json=decidedBy,proto3" json:"decided_by,omitempty"`
+	DecidedAt      string                 `protobuf:"bytes,13,opt,name=decided_at,json=decidedAt,proto3" json:"decided_at,omitempty"`
+	DecisionReason string                 `protobuf:"bytes,14,opt,name=decision_reason,json=decisionReason,proto3" json:"decision_reason,omitempty"`
+	ExpiresAt      string                 `protobuf:"bytes,15,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	ConsumedAt     string                 `protobuf:"bytes,16,opt,name=consumed_at,json=consumedAt,proto3" json:"consumed_at,omitempty"`
+	ConsumedBy     string                 `protobuf:"bytes,17,opt,name=consumed_by,json=consumedBy,proto3" json:"consumed_by,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ApprovalRequest) Reset() {
+	*x = ApprovalRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApprovalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApprovalRequest) ProtoMessage() {}
+
+func (x *ApprovalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApprovalRequest.ProtoReflect.Descriptor instead.
+func (*ApprovalRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ApprovalRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetDecisionId() string {
+	if x != nil {
+		return x.DecisionId
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetAttemptGroupId() string {
+	if x != nil {
+		return x.AttemptGroupId
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetAttemptNo() int32 {
+	if x != nil {
+		return x.AttemptNo
+	}
+	return 0
+}
+
+func (x *ApprovalRequest) GetSpecHash() string {
+	if x != nil {
+		return x.SpecHash
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetScopeSnapshot() string {
+	if x != nil {
+		return x.ScopeSnapshot
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetRequestedBy() string {
+	if x != nil {
+		return x.RequestedBy
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetRequestedAt() string {
+	if x != nil {
+		return x.RequestedAt
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetDecidedBy() string {
+	if x != nil {
+		return x.DecidedBy
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetDecidedAt() string {
+	if x != nil {
+		return x.DecidedAt
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetDecisionReason() string {
+	if x != nil {
+		return x.DecisionReason
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetConsumedAt() string {
+	if x != nil {
+		return x.ConsumedAt
+	}
+	return ""
+}
+
+func (x *ApprovalRequest) GetConsumedBy() string {
+	if x != nil {
+		return x.ConsumedBy
+	}
+	return ""
+}
+
 type Task struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -47,25 +714,53 @@ type Task struct {
 	Ports        []int32                `protobuf:"varint,8,rep,packed,name=ports,proto3" json:"ports,omitempty"`             // 计划扫描的端口；空 = 仅常用端口
 	Source       string                 `protobuf:"bytes,9,opt,name=source,proto3" json:"source,omitempty"`                   // ui / ai / mcp / workflow / scheduler
 	IdemKey      string                 `protobuf:"bytes,10,opt,name=idem_key,json=idemKey,proto3" json:"idem_key,omitempty"` // 幂等键
-	Status       string                 `protobuf:"bytes,12,opt,name=status,proto3" json:"status,omitempty"`                  // pending/queued/running/paused/succeeded/failed/
+	Status       string                 `protobuf:"bytes,12,opt,name=status,proto3" json:"status,omitempty"`                  // pending/queued/running/finalizing/paused/succeeded/failed/
 	// cancelled/interrupted
-	Progress         int32  `protobuf:"varint,13,opt,name=progress,proto3" json:"progress,omitempty"`                                         // 0-100
-	Config           string `protobuf:"bytes,14,opt,name=config,proto3" json:"config,omitempty"`                                              // JSON
-	ResultSummary    string `protobuf:"bytes,15,opt,name=result_summary,json=resultSummary,proto3" json:"result_summary,omitempty"`           // JSON：端口数 / 服务数 / 漏洞数
-	CommittedBatches int32  `protobuf:"varint,16,opt,name=committed_batches,json=committedBatches,proto3" json:"committed_batches,omitempty"` // 已成功提交的批次数
-	TotalBatches     int32  `protobuf:"varint,17,opt,name=total_batches,json=totalBatches,proto3" json:"total_batches,omitempty"`             // 总批次数（运行时确定）
-	ResultComplete   bool   `protobuf:"varint,18,opt,name=result_complete,json=resultComplete,proto3" json:"result_complete,omitempty"`       // true = 全部批次提交完成
-	Error            string `protobuf:"bytes,19,opt,name=error,proto3" json:"error,omitempty"`                                                // JSON：{code, message, details}
-	CreatedAt        string `protobuf:"bytes,20,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`                       // RFC 3339 UTC
-	StartedAt        string `protobuf:"bytes,21,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
-	FinishedAt       string `protobuf:"bytes,22,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	Progress                int32       `protobuf:"varint,13,opt,name=progress,proto3" json:"progress,omitempty"`                                         // 0-100
+	Config                  string      `protobuf:"bytes,14,opt,name=config,proto3" json:"config,omitempty"`                                              // JSON
+	ResultSummary           string      `protobuf:"bytes,15,opt,name=result_summary,json=resultSummary,proto3" json:"result_summary,omitempty"`           // JSON：端口数 / 服务数 / 漏洞数
+	CommittedBatches        int32       `protobuf:"varint,16,opt,name=committed_batches,json=committedBatches,proto3" json:"committed_batches,omitempty"` // 已成功提交的批次数
+	TotalBatches            int32       `protobuf:"varint,17,opt,name=total_batches,json=totalBatches,proto3" json:"total_batches,omitempty"`             // 总批次数（运行时确定）
+	ResultComplete          bool        `protobuf:"varint,18,opt,name=result_complete,json=resultComplete,proto3" json:"result_complete,omitempty"`       // true = 全部批次提交完成
+	Error                   string      `protobuf:"bytes,19,opt,name=error,proto3" json:"error,omitempty"`                                                // JSON：{code, message, details}
+	CreatedAt               string      `protobuf:"bytes,20,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`                       // RFC 3339 UTC
+	StartedAt               string      `protobuf:"bytes,21,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	FinishedAt              string      `protobuf:"bytes,22,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	ResultJson              string      `protobuf:"bytes,23,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`               // 工具的结构化产出（有专属结果表的工具仍从专属接口读）
+	AttemptGroupId          string      `protobuf:"bytes,24,opt,name=attempt_group_id,json=attemptGroupId,proto3" json:"attempt_group_id,omitempty"` // 同一逻辑任务的尝试分组
+	AttemptNo               int32       `protobuf:"varint,25,opt,name=attempt_no,json=attemptNo,proto3" json:"attempt_no,omitempty"`                 // 组内尝试序号（1 起）
+	PreviousTaskId          string      `protobuf:"bytes,26,opt,name=previous_task_id,json=previousTaskId,proto3" json:"previous_task_id,omitempty"` // 直接前驱尝试
+	TriggerKind             string      `protobuf:"bytes,27,opt,name=trigger_kind,json=triggerKind,proto3" json:"trigger_kind,omitempty"`            // initial/manual_retry/auto_retry/re_execute
+	SpecHash                string      `protobuf:"bytes,28,opt,name=spec_hash,json=specHash,proto3" json:"spec_hash,omitempty"`                     // 规范化执行参数摘要；历史任务可能为空
+	Origin                  *TaskOrigin `protobuf:"bytes,29,opt,name=origin,proto3" json:"origin,omitempty"`                                         // 结构化来源；历史任务可能没有
+	AuthorizationDecisionId string      `protobuf:"bytes,30,opt,name=authorization_decision_id,json=authorizationDecisionId,proto3" json:"authorization_decision_id,omitempty"`
+	ApprovalRequestId       string      `protobuf:"bytes,31,opt,name=approval_request_id,json=approvalRequestId,proto3" json:"approval_request_id,omitempty"`
+	AuthorizationState      string      `protobuf:"bytes,32,opt,name=authorization_state,json=authorizationState,proto3" json:"authorization_state,omitempty"` // unrecorded/allowed/approval_required/approved/
+	// rejected/expired/revoked/superseded/consumed/denied
+	StopState           string `protobuf:"bytes,33,opt,name=stop_state,json=stopState,proto3" json:"stop_state,omitempty"` // ""/stop_requested/stop_confirmed/stop_unconfirmed
+	AuthorizationReason string `protobuf:"bytes,34,opt,name=authorization_reason,json=authorizationReason,proto3" json:"authorization_reason,omitempty"`
+	StopReason          string `protobuf:"bytes,35,opt,name=stop_reason,json=stopReason,proto3" json:"stop_reason,omitempty"`
+	PlanVersionId       string `protobuf:"bytes,36,opt,name=plan_version_id,json=planVersionId,proto3" json:"plan_version_id,omitempty"`
+	PlanStepId          string `protobuf:"bytes,37,opt,name=plan_step_id,json=planStepId,proto3" json:"plan_step_id,omitempty"`
+	PlanKey             string `protobuf:"bytes,38,opt,name=plan_key,json=planKey,proto3" json:"plan_key,omitempty"`
+	PlanVersionNo       int32  `protobuf:"varint,39,opt,name=plan_version_no,json=planVersionNo,proto3" json:"plan_version_no,omitempty"`
+	PlanStatus          string `protobuf:"bytes,40,opt,name=plan_status,json=planStatus,proto3" json:"plan_status,omitempty"` // 含到期折算；未绑定为空
+	PlanStepNo          int32  `protobuf:"varint,41,opt,name=plan_step_no,json=planStepNo,proto3" json:"plan_step_no,omitempty"`
+	PlanStepKey         string `protobuf:"bytes,42,opt,name=plan_step_key,json=planStepKey,proto3" json:"plan_step_key,omitempty"`
+	PlanTitle           string `protobuf:"bytes,43,opt,name=plan_title,json=planTitle,proto3" json:"plan_title,omitempty"`
+	PlanStepTitle       string `protobuf:"bytes,44,opt,name=plan_step_title,json=planStepTitle,proto3" json:"plan_step_title,omitempty"`
+	PlanStepAction      string `protobuf:"bytes,45,opt,name=plan_step_action,json=planStepAction,proto3" json:"plan_step_action,omitempty"`
+	PlanBaselineId      string `protobuf:"bytes,46,opt,name=plan_baseline_id,json=planBaselineId,proto3" json:"plan_baseline_id,omitempty"`
+	PlanBaselineVersion int32  `protobuf:"varint,47,opt,name=plan_baseline_version,json=planBaselineVersion,proto3" json:"plan_baseline_version,omitempty"`
+	PlanContentHash     string `protobuf:"bytes,48,opt,name=plan_content_hash,json=planContentHash,proto3" json:"plan_content_hash,omitempty"`
+	PlanStepSpecHash    string `protobuf:"bytes,49,opt,name=plan_step_spec_hash,json=planStepSpecHash,proto3" json:"plan_step_spec_hash,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Task) Reset() {
 	*x = Task{}
-	mi := &file_core_v1_task_proto_msgTypes[0]
+	mi := &file_core_v1_task_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77,7 +772,7 @@ func (x *Task) String() string {
 func (*Task) ProtoMessage() {}
 
 func (x *Task) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[0]
+	mi := &file_core_v1_task_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -90,7 +785,7 @@ func (x *Task) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Task.ProtoReflect.Descriptor instead.
 func (*Task) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{0}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Task) GetId() string {
@@ -240,24 +935,218 @@ func (x *Task) GetFinishedAt() string {
 	return ""
 }
 
+func (x *Task) GetResultJson() string {
+	if x != nil {
+		return x.ResultJson
+	}
+	return ""
+}
+
+func (x *Task) GetAttemptGroupId() string {
+	if x != nil {
+		return x.AttemptGroupId
+	}
+	return ""
+}
+
+func (x *Task) GetAttemptNo() int32 {
+	if x != nil {
+		return x.AttemptNo
+	}
+	return 0
+}
+
+func (x *Task) GetPreviousTaskId() string {
+	if x != nil {
+		return x.PreviousTaskId
+	}
+	return ""
+}
+
+func (x *Task) GetTriggerKind() string {
+	if x != nil {
+		return x.TriggerKind
+	}
+	return ""
+}
+
+func (x *Task) GetSpecHash() string {
+	if x != nil {
+		return x.SpecHash
+	}
+	return ""
+}
+
+func (x *Task) GetOrigin() *TaskOrigin {
+	if x != nil {
+		return x.Origin
+	}
+	return nil
+}
+
+func (x *Task) GetAuthorizationDecisionId() string {
+	if x != nil {
+		return x.AuthorizationDecisionId
+	}
+	return ""
+}
+
+func (x *Task) GetApprovalRequestId() string {
+	if x != nil {
+		return x.ApprovalRequestId
+	}
+	return ""
+}
+
+func (x *Task) GetAuthorizationState() string {
+	if x != nil {
+		return x.AuthorizationState
+	}
+	return ""
+}
+
+func (x *Task) GetStopState() string {
+	if x != nil {
+		return x.StopState
+	}
+	return ""
+}
+
+func (x *Task) GetAuthorizationReason() string {
+	if x != nil {
+		return x.AuthorizationReason
+	}
+	return ""
+}
+
+func (x *Task) GetStopReason() string {
+	if x != nil {
+		return x.StopReason
+	}
+	return ""
+}
+
+func (x *Task) GetPlanVersionId() string {
+	if x != nil {
+		return x.PlanVersionId
+	}
+	return ""
+}
+
+func (x *Task) GetPlanStepId() string {
+	if x != nil {
+		return x.PlanStepId
+	}
+	return ""
+}
+
+func (x *Task) GetPlanKey() string {
+	if x != nil {
+		return x.PlanKey
+	}
+	return ""
+}
+
+func (x *Task) GetPlanVersionNo() int32 {
+	if x != nil {
+		return x.PlanVersionNo
+	}
+	return 0
+}
+
+func (x *Task) GetPlanStatus() string {
+	if x != nil {
+		return x.PlanStatus
+	}
+	return ""
+}
+
+func (x *Task) GetPlanStepNo() int32 {
+	if x != nil {
+		return x.PlanStepNo
+	}
+	return 0
+}
+
+func (x *Task) GetPlanStepKey() string {
+	if x != nil {
+		return x.PlanStepKey
+	}
+	return ""
+}
+
+func (x *Task) GetPlanTitle() string {
+	if x != nil {
+		return x.PlanTitle
+	}
+	return ""
+}
+
+func (x *Task) GetPlanStepTitle() string {
+	if x != nil {
+		return x.PlanStepTitle
+	}
+	return ""
+}
+
+func (x *Task) GetPlanStepAction() string {
+	if x != nil {
+		return x.PlanStepAction
+	}
+	return ""
+}
+
+func (x *Task) GetPlanBaselineId() string {
+	if x != nil {
+		return x.PlanBaselineId
+	}
+	return ""
+}
+
+func (x *Task) GetPlanBaselineVersion() int32 {
+	if x != nil {
+		return x.PlanBaselineVersion
+	}
+	return 0
+}
+
+func (x *Task) GetPlanContentHash() string {
+	if x != nil {
+		return x.PlanContentHash
+	}
+	return ""
+}
+
+func (x *Task) GetPlanStepSpecHash() string {
+	if x != nil {
+		return x.PlanStepSpecHash
+	}
+	return ""
+}
+
 type CreateTaskRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 必填
 	ParentTaskId  string                 `protobuf:"bytes,2,opt,name=parent_task_id,json=parentTaskId,proto3" json:"parent_task_id,omitempty"`
 	Type          string                 `protobuf:"bytes,3,opt,name=type,proto3" json:"type,omitempty"`     // 必填
 	Tool          string                 `protobuf:"bytes,4,opt,name=tool,proto3" json:"tool,omitempty"`     // 必填
 	Target        string                 `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"` // 必填
 	Ports         []int32                `protobuf:"varint,6,rep,packed,name=ports,proto3" json:"ports,omitempty"`
-	Source        string                 `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`                  // 必填
-	IdemKey       string                 `protobuf:"bytes,8,opt,name=idem_key,json=idemKey,proto3" json:"idem_key,omitempty"` // 幂等键，重复提交返回同一个任务
-	Config        string                 `protobuf:"bytes,9,opt,name=config,proto3" json:"config,omitempty"`                  // JSON
+	Source        string                 `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`                                       // 必填
+	IdemKey       string                 `protobuf:"bytes,8,opt,name=idem_key,json=idemKey,proto3" json:"idem_key,omitempty"`                      // 幂等键，重复提交返回同一个任务
+	Config        string                 `protobuf:"bytes,9,opt,name=config,proto3" json:"config,omitempty"`                                       // JSON
+	RequestId     string                 `protobuf:"bytes,10,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`               // 本次创建操作的稳定请求编号（无 idem_key 时作为幂等键）
+	Origin        *TaskOrigin            `protobuf:"bytes,11,opt,name=origin,proto3" json:"origin,omitempty"`                                      // 来源引用
+	TriggerKind   string                 `protobuf:"bytes,12,opt,name=trigger_kind,json=triggerKind,proto3" json:"trigger_kind,omitempty"`         // 新任务固定 initial；兼容字段会校验
+	StartPolicy   string                 `protobuf:"bytes,13,opt,name=start_policy,json=startPolicy,proto3" json:"start_policy,omitempty"`         // manual（默认）/ auto
+	PlanVersionId string                 `protobuf:"bytes,14,opt,name=plan_version_id,json=planVersionId,proto3" json:"plan_version_id,omitempty"` // 可选：绑定执行计划版本（须与 plan_step_id 同时提供）
+	PlanStepId    string                 `protobuf:"bytes,15,opt,name=plan_step_id,json=planStepId,proto3" json:"plan_step_id,omitempty"`          // 可选：绑定执行计划步骤
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateTaskRequest) Reset() {
 	*x = CreateTaskRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[1]
+	mi := &file_core_v1_task_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -269,7 +1158,7 @@ func (x *CreateTaskRequest) String() string {
 func (*CreateTaskRequest) ProtoMessage() {}
 
 func (x *CreateTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[1]
+	mi := &file_core_v1_task_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -282,14 +1171,7 @@ func (x *CreateTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTaskRequest.ProtoReflect.Descriptor instead.
 func (*CreateTaskRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *CreateTaskRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
+	return file_core_v1_task_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateTaskRequest) GetParentTaskId() string {
@@ -348,6 +1230,48 @@ func (x *CreateTaskRequest) GetConfig() string {
 	return ""
 }
 
+func (x *CreateTaskRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *CreateTaskRequest) GetOrigin() *TaskOrigin {
+	if x != nil {
+		return x.Origin
+	}
+	return nil
+}
+
+func (x *CreateTaskRequest) GetTriggerKind() string {
+	if x != nil {
+		return x.TriggerKind
+	}
+	return ""
+}
+
+func (x *CreateTaskRequest) GetStartPolicy() string {
+	if x != nil {
+		return x.StartPolicy
+	}
+	return ""
+}
+
+func (x *CreateTaskRequest) GetPlanVersionId() string {
+	if x != nil {
+		return x.PlanVersionId
+	}
+	return ""
+}
+
+func (x *CreateTaskRequest) GetPlanStepId() string {
+	if x != nil {
+		return x.PlanStepId
+	}
+	return ""
+}
+
 type CreateTaskResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
@@ -358,7 +1282,7 @@ type CreateTaskResponse struct {
 
 func (x *CreateTaskResponse) Reset() {
 	*x = CreateTaskResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[2]
+	mi := &file_core_v1_task_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -370,7 +1294,7 @@ func (x *CreateTaskResponse) String() string {
 func (*CreateTaskResponse) ProtoMessage() {}
 
 func (x *CreateTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[2]
+	mi := &file_core_v1_task_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -383,7 +1307,7 @@ func (x *CreateTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTaskResponse.ProtoReflect.Descriptor instead.
 func (*CreateTaskResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{2}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateTaskResponse) GetTask() *Task {
@@ -409,7 +1333,7 @@ type GetTaskRequest struct {
 
 func (x *GetTaskRequest) Reset() {
 	*x = GetTaskRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[3]
+	mi := &file_core_v1_task_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -421,7 +1345,7 @@ func (x *GetTaskRequest) String() string {
 func (*GetTaskRequest) ProtoMessage() {}
 
 func (x *GetTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[3]
+	mi := &file_core_v1_task_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -434,7 +1358,7 @@ func (x *GetTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTaskRequest.ProtoReflect.Descriptor instead.
 func (*GetTaskRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{3}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetTaskRequest) GetId() string {
@@ -454,7 +1378,7 @@ type GetTaskResponse struct {
 
 func (x *GetTaskResponse) Reset() {
 	*x = GetTaskResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[4]
+	mi := &file_core_v1_task_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -466,7 +1390,7 @@ func (x *GetTaskResponse) String() string {
 func (*GetTaskResponse) ProtoMessage() {}
 
 func (x *GetTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[4]
+	mi := &file_core_v1_task_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -479,7 +1403,7 @@ func (x *GetTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTaskResponse.ProtoReflect.Descriptor instead.
 func (*GetTaskResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{4}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetTaskResponse) GetTask() *Task {
@@ -498,19 +1422,19 @@ func (x *GetTaskResponse) GetStatus() *Status {
 
 type ListTasksRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 空 = 全部项目
 	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Source        string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	Type          string                 `protobuf:"bytes,4,opt,name=type,proto3" json:"type,omitempty"`
 	Keyword       string                 `protobuf:"bytes,5,opt,name=keyword,proto3" json:"keyword,omitempty"`
 	Page          *PageRequest           `protobuf:"bytes,6,opt,name=page,proto3" json:"page,omitempty"`
+	Statuses      []string               `protobuf:"bytes,7,rep,name=statuses,proto3" json:"statuses,omitempty"` // 新客户端用多值状态筛选；status 保留兼容
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListTasksRequest) Reset() {
 	*x = ListTasksRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[5]
+	mi := &file_core_v1_task_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -522,7 +1446,7 @@ func (x *ListTasksRequest) String() string {
 func (*ListTasksRequest) ProtoMessage() {}
 
 func (x *ListTasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[5]
+	mi := &file_core_v1_task_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -535,14 +1459,7 @@ func (x *ListTasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTasksRequest.ProtoReflect.Descriptor instead.
 func (*ListTasksRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *ListTasksRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
+	return file_core_v1_task_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListTasksRequest) GetStatus() string {
@@ -580,6 +1497,13 @@ func (x *ListTasksRequest) GetPage() *PageRequest {
 	return nil
 }
 
+func (x *ListTasksRequest) GetStatuses() []string {
+	if x != nil {
+		return x.Statuses
+	}
+	return nil
+}
+
 type ListTasksResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Tasks         []*Task                `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
@@ -591,7 +1515,7 @@ type ListTasksResponse struct {
 
 func (x *ListTasksResponse) Reset() {
 	*x = ListTasksResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[6]
+	mi := &file_core_v1_task_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -603,7 +1527,7 @@ func (x *ListTasksResponse) String() string {
 func (*ListTasksResponse) ProtoMessage() {}
 
 func (x *ListTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[6]
+	mi := &file_core_v1_task_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -616,7 +1540,7 @@ func (x *ListTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTasksResponse.ProtoReflect.Descriptor instead.
 func (*ListTasksResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{6}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListTasksResponse) GetTasks() []*Task {
@@ -640,16 +1564,119 @@ func (x *ListTasksResponse) GetStatus() *Status {
 	return nil
 }
 
+type ListTaskAttemptsRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	TaskId         string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`                           // 按该任务所属分组查询
+	AttemptGroupId string                 `protobuf:"bytes,2,opt,name=attempt_group_id,json=attemptGroupId,proto3" json:"attempt_group_id,omitempty"` // 也可直接指定分组
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ListTaskAttemptsRequest) Reset() {
+	*x = ListTaskAttemptsRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTaskAttemptsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTaskAttemptsRequest) ProtoMessage() {}
+
+func (x *ListTaskAttemptsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTaskAttemptsRequest.ProtoReflect.Descriptor instead.
+func (*ListTaskAttemptsRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListTaskAttemptsRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ListTaskAttemptsRequest) GetAttemptGroupId() string {
+	if x != nil {
+		return x.AttemptGroupId
+	}
+	return ""
+}
+
+type ListTaskAttemptsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Attempts      []*Task                `protobuf:"bytes,1,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTaskAttemptsResponse) Reset() {
+	*x = ListTaskAttemptsResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTaskAttemptsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTaskAttemptsResponse) ProtoMessage() {}
+
+func (x *ListTaskAttemptsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTaskAttemptsResponse.ProtoReflect.Descriptor instead.
+func (*ListTaskAttemptsResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ListTaskAttemptsResponse) GetAttempts() []*Task {
+	if x != nil {
+		return x.Attempts
+	}
+	return nil
+}
+
+func (x *ListTaskAttemptsResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
 type WatchTasksRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 空 = 订阅全部
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WatchTasksRequest) Reset() {
 	*x = WatchTasksRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[7]
+	mi := &file_core_v1_task_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -661,7 +1688,7 @@ func (x *WatchTasksRequest) String() string {
 func (*WatchTasksRequest) ProtoMessage() {}
 
 func (x *WatchTasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[7]
+	mi := &file_core_v1_task_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -674,14 +1701,7 @@ func (x *WatchTasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchTasksRequest.ProtoReflect.Descriptor instead.
 func (*WatchTasksRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *WatchTasksRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
+	return file_core_v1_task_proto_rawDescGZIP(), []int{13}
 }
 
 // 任务状态变化事件（server-streaming）
@@ -698,7 +1718,7 @@ type TaskEvent struct {
 
 func (x *TaskEvent) Reset() {
 	*x = TaskEvent{}
-	mi := &file_core_v1_task_proto_msgTypes[8]
+	mi := &file_core_v1_task_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -710,7 +1730,7 @@ func (x *TaskEvent) String() string {
 func (*TaskEvent) ProtoMessage() {}
 
 func (x *TaskEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[8]
+	mi := &file_core_v1_task_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -723,7 +1743,7 @@ func (x *TaskEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskEvent.ProtoReflect.Descriptor instead.
 func (*TaskEvent) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{8}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TaskEvent) GetTaskId() string {
@@ -770,7 +1790,7 @@ type TaskControlRequest struct {
 
 func (x *TaskControlRequest) Reset() {
 	*x = TaskControlRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[9]
+	mi := &file_core_v1_task_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -782,7 +1802,7 @@ func (x *TaskControlRequest) String() string {
 func (*TaskControlRequest) ProtoMessage() {}
 
 func (x *TaskControlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[9]
+	mi := &file_core_v1_task_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -795,7 +1815,7 @@ func (x *TaskControlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskControlRequest.ProtoReflect.Descriptor instead.
 func (*TaskControlRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{9}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *TaskControlRequest) GetId() string {
@@ -815,7 +1835,7 @@ type TaskControlResponse struct {
 
 func (x *TaskControlResponse) Reset() {
 	*x = TaskControlResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[10]
+	mi := &file_core_v1_task_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -827,7 +1847,7 @@ func (x *TaskControlResponse) String() string {
 func (*TaskControlResponse) ProtoMessage() {}
 
 func (x *TaskControlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[10]
+	mi := &file_core_v1_task_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -840,7 +1860,7 @@ func (x *TaskControlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskControlResponse.ProtoReflect.Descriptor instead.
 func (*TaskControlResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{10}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TaskControlResponse) GetTask() *Task {
@@ -860,14 +1880,16 @@ func (x *TaskControlResponse) GetStatus() *Status {
 type RetryTaskRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	ReExecute     bool                   `protobuf:"varint,2,opt,name=re_execute,json=reExecute,proto3" json:"re_execute,omitempty"` // true = 重新执行（新建派生任务），false = 重试
+	ReExecute     bool                   `protobuf:"varint,2,opt,name=re_execute,json=reExecute,proto3" json:"re_execute,omitempty"`      // true = 重新执行（新建派生任务），false = 重试
+	IdemKey       string                 `protobuf:"bytes,3,opt,name=idem_key,json=idemKey,proto3" json:"idem_key,omitempty"`             // 单次重试/重跑请求的幂等键；同一键重复提交返回同一条派生任务
+	TriggerKind   string                 `protobuf:"bytes,4,opt,name=trigger_kind,json=triggerKind,proto3" json:"trigger_kind,omitempty"` // 可选校验：manual_retry / re_execute
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RetryTaskRequest) Reset() {
 	*x = RetryTaskRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[11]
+	mi := &file_core_v1_task_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -879,7 +1901,7 @@ func (x *RetryTaskRequest) String() string {
 func (*RetryTaskRequest) ProtoMessage() {}
 
 func (x *RetryTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[11]
+	mi := &file_core_v1_task_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -892,7 +1914,7 @@ func (x *RetryTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryTaskRequest.ProtoReflect.Descriptor instead.
 func (*RetryTaskRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{11}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RetryTaskRequest) GetId() string {
@@ -909,6 +1931,20 @@ func (x *RetryTaskRequest) GetReExecute() bool {
 	return false
 }
 
+func (x *RetryTaskRequest) GetIdemKey() string {
+	if x != nil {
+		return x.IdemKey
+	}
+	return ""
+}
+
+func (x *RetryTaskRequest) GetTriggerKind() string {
+	if x != nil {
+		return x.TriggerKind
+	}
+	return ""
+}
+
 type RetryTaskResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
@@ -919,7 +1955,7 @@ type RetryTaskResponse struct {
 
 func (x *RetryTaskResponse) Reset() {
 	*x = RetryTaskResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[12]
+	mi := &file_core_v1_task_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -931,7 +1967,7 @@ func (x *RetryTaskResponse) String() string {
 func (*RetryTaskResponse) ProtoMessage() {}
 
 func (x *RetryTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[12]
+	mi := &file_core_v1_task_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -944,7 +1980,7 @@ func (x *RetryTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryTaskResponse.ProtoReflect.Descriptor instead.
 func (*RetryTaskResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{12}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RetryTaskResponse) GetTask() *Task {
@@ -972,7 +2008,7 @@ type StartTaskRequest struct {
 
 func (x *StartTaskRequest) Reset() {
 	*x = StartTaskRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[13]
+	mi := &file_core_v1_task_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -984,7 +2020,7 @@ func (x *StartTaskRequest) String() string {
 func (*StartTaskRequest) ProtoMessage() {}
 
 func (x *StartTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[13]
+	mi := &file_core_v1_task_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -997,7 +2033,7 @@ func (x *StartTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartTaskRequest.ProtoReflect.Descriptor instead.
 func (*StartTaskRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{13}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *StartTaskRequest) GetId() string {
@@ -1017,7 +2053,7 @@ type StartTaskResponse struct {
 
 func (x *StartTaskResponse) Reset() {
 	*x = StartTaskResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[14]
+	mi := &file_core_v1_task_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1029,7 +2065,7 @@ func (x *StartTaskResponse) String() string {
 func (*StartTaskResponse) ProtoMessage() {}
 
 func (x *StartTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[14]
+	mi := &file_core_v1_task_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1042,7 +2078,7 @@ func (x *StartTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartTaskResponse.ProtoReflect.Descriptor instead.
 func (*StartTaskResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{14}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *StartTaskResponse) GetTask() *Task {
@@ -1078,7 +2114,7 @@ type ScanResult struct {
 
 func (x *ScanResult) Reset() {
 	*x = ScanResult{}
-	mi := &file_core_v1_task_proto_msgTypes[15]
+	mi := &file_core_v1_task_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +2126,7 @@ func (x *ScanResult) String() string {
 func (*ScanResult) ProtoMessage() {}
 
 func (x *ScanResult) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[15]
+	mi := &file_core_v1_task_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +2139,7 @@ func (x *ScanResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScanResult.ProtoReflect.Descriptor instead.
 func (*ScanResult) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{15}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ScanResult) GetId() string {
@@ -1181,7 +2217,7 @@ type TaskLog struct {
 
 func (x *TaskLog) Reset() {
 	*x = TaskLog{}
-	mi := &file_core_v1_task_proto_msgTypes[16]
+	mi := &file_core_v1_task_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1193,7 +2229,7 @@ func (x *TaskLog) String() string {
 func (*TaskLog) ProtoMessage() {}
 
 func (x *TaskLog) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[16]
+	mi := &file_core_v1_task_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1206,7 +2242,7 @@ func (x *TaskLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskLog.ProtoReflect.Descriptor instead.
 func (*TaskLog) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{16}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *TaskLog) GetSeq() int32 {
@@ -1242,7 +2278,7 @@ type GetTaskOutputRequest struct {
 
 func (x *GetTaskOutputRequest) Reset() {
 	*x = GetTaskOutputRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[17]
+	mi := &file_core_v1_task_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1254,7 +2290,7 @@ func (x *GetTaskOutputRequest) String() string {
 func (*GetTaskOutputRequest) ProtoMessage() {}
 
 func (x *GetTaskOutputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[17]
+	mi := &file_core_v1_task_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1267,7 +2303,7 @@ func (x *GetTaskOutputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTaskOutputRequest.ProtoReflect.Descriptor instead.
 func (*GetTaskOutputRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{17}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetTaskOutputRequest) GetId() string {
@@ -1288,7 +2324,7 @@ type GetTaskOutputResponse struct {
 
 func (x *GetTaskOutputResponse) Reset() {
 	*x = GetTaskOutputResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[18]
+	mi := &file_core_v1_task_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1300,7 +2336,7 @@ func (x *GetTaskOutputResponse) String() string {
 func (*GetTaskOutputResponse) ProtoMessage() {}
 
 func (x *GetTaskOutputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[18]
+	mi := &file_core_v1_task_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1313,7 +2349,7 @@ func (x *GetTaskOutputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTaskOutputResponse.ProtoReflect.Descriptor instead.
 func (*GetTaskOutputResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{18}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetTaskOutputResponse) GetResults() []*ScanResult {
@@ -1353,7 +2389,7 @@ type GetTaskLogsRequest struct {
 
 func (x *GetTaskLogsRequest) Reset() {
 	*x = GetTaskLogsRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[19]
+	mi := &file_core_v1_task_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1365,7 +2401,7 @@ func (x *GetTaskLogsRequest) String() string {
 func (*GetTaskLogsRequest) ProtoMessage() {}
 
 func (x *GetTaskLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[19]
+	mi := &file_core_v1_task_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1378,7 +2414,7 @@ func (x *GetTaskLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTaskLogsRequest.ProtoReflect.Descriptor instead.
 func (*GetTaskLogsRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{19}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetTaskLogsRequest) GetId() string {
@@ -1412,7 +2448,7 @@ type GetTaskLogsResponse struct {
 
 func (x *GetTaskLogsResponse) Reset() {
 	*x = GetTaskLogsResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[20]
+	mi := &file_core_v1_task_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1424,7 +2460,7 @@ func (x *GetTaskLogsResponse) String() string {
 func (*GetTaskLogsResponse) ProtoMessage() {}
 
 func (x *GetTaskLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[20]
+	mi := &file_core_v1_task_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1437,7 +2473,7 @@ func (x *GetTaskLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTaskLogsResponse.ProtoReflect.Descriptor instead.
 func (*GetTaskLogsResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{20}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GetTaskLogsResponse) GetLogs() []*TaskLog {
@@ -1454,13 +2490,332 @@ func (x *GetTaskLogsResponse) GetStatus() *Status {
 	return nil
 }
 
+// 任务业务状态变化流水。它只记录创建、开始、取消、收尾等状态变化；
+// 进度百分比刷新不写这里，避免时间线被大量重复进度淹没。
+type TaskTransition struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Seq           int32                  `protobuf:"varint,3,opt,name=seq,proto3" json:"seq,omitempty"`
+	FromStatus    string                 `protobuf:"bytes,4,opt,name=from_status,json=fromStatus,proto3" json:"from_status,omitempty"`
+	ToStatus      string                 `protobuf:"bytes,5,opt,name=to_status,json=toStatus,proto3" json:"to_status,omitempty"`
+	Event         string                 `protobuf:"bytes,6,opt,name=event,proto3" json:"event,omitempty"`
+	OccurredAt    string                 `protobuf:"bytes,7,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TaskTransition) Reset() {
+	*x = TaskTransition{}
+	mi := &file_core_v1_task_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskTransition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskTransition) ProtoMessage() {}
+
+func (x *TaskTransition) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskTransition.ProtoReflect.Descriptor instead.
+func (*TaskTransition) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *TaskTransition) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *TaskTransition) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *TaskTransition) GetSeq() int32 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *TaskTransition) GetFromStatus() string {
+	if x != nil {
+		return x.FromStatus
+	}
+	return ""
+}
+
+func (x *TaskTransition) GetToStatus() string {
+	if x != nil {
+		return x.ToStatus
+	}
+	return ""
+}
+
+func (x *TaskTransition) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+func (x *TaskTransition) GetOccurredAt() string {
+	if x != nil {
+		return x.OccurredAt
+	}
+	return ""
+}
+
+type ListTaskTransitionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	AfterSeq      int32                  `protobuf:"varint,2,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTaskTransitionsRequest) Reset() {
+	*x = ListTaskTransitionsRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTaskTransitionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTaskTransitionsRequest) ProtoMessage() {}
+
+func (x *ListTaskTransitionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTaskTransitionsRequest.ProtoReflect.Descriptor instead.
+func (*ListTaskTransitionsRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ListTaskTransitionsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ListTaskTransitionsRequest) GetAfterSeq() int32 {
+	if x != nil {
+		return x.AfterSeq
+	}
+	return 0
+}
+
+func (x *ListTaskTransitionsRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ListTaskTransitionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Transitions   []*TaskTransition      `protobuf:"bytes,1,rep,name=transitions,proto3" json:"transitions,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTaskTransitionsResponse) Reset() {
+	*x = ListTaskTransitionsResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTaskTransitionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTaskTransitionsResponse) ProtoMessage() {}
+
+func (x *ListTaskTransitionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTaskTransitionsResponse.ProtoReflect.Descriptor instead.
+func (*ListTaskTransitionsResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ListTaskTransitionsResponse) GetTransitions() []*TaskTransition {
+	if x != nil {
+		return x.Transitions
+	}
+	return nil
+}
+
+func (x *ListTaskTransitionsResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+// 任务结果分页读：包含 open / closed / filtered，供详情页按需加载。
+// GetTaskOutput 保留兼容旧调用；新界面不再用它一次搬完整结果与日志。
+type ListTaskResultsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Page          *PageRequest           `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTaskResultsRequest) Reset() {
+	*x = ListTaskResultsRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTaskResultsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTaskResultsRequest) ProtoMessage() {}
+
+func (x *ListTaskResultsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTaskResultsRequest.ProtoReflect.Descriptor instead.
+func (*ListTaskResultsRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ListTaskResultsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ListTaskResultsRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+type ListTaskResultsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Results       []*ScanResult          `protobuf:"bytes,1,rep,name=results,proto3" json:"results,omitempty"`
+	Page          *PageResponse          `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	Status        *Status                `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTaskResultsResponse) Reset() {
+	*x = ListTaskResultsResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTaskResultsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTaskResultsResponse) ProtoMessage() {}
+
+func (x *ListTaskResultsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTaskResultsResponse.ProtoReflect.Descriptor instead.
+func (*ListTaskResultsResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ListTaskResultsResponse) GetResults() []*ScanResult {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
+func (x *ListTaskResultsResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+func (x *ListTaskResultsResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
 // 端口发现（2026-09-19 结果入库批次）：open 的探测产出。
 // 只返回 state='open' 的结果 —— closed / filtered 是"扫过但没发现"的证据，
 // 属任务详情页的输出，不进发现结果列表。
 type ListScanResultsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // 空 = 全部项目
-	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`          // 空 = 全部任务
+	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"` // 空 = 全部任务
 	Page          *PageRequest           `protobuf:"bytes,3,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1468,7 +2823,7 @@ type ListScanResultsRequest struct {
 
 func (x *ListScanResultsRequest) Reset() {
 	*x = ListScanResultsRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[21]
+	mi := &file_core_v1_task_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1480,7 +2835,7 @@ func (x *ListScanResultsRequest) String() string {
 func (*ListScanResultsRequest) ProtoMessage() {}
 
 func (x *ListScanResultsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[21]
+	mi := &file_core_v1_task_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1493,14 +2848,7 @@ func (x *ListScanResultsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListScanResultsRequest.ProtoReflect.Descriptor instead.
 func (*ListScanResultsRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{21}
-}
-
-func (x *ListScanResultsRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
+	return file_core_v1_task_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ListScanResultsRequest) GetTaskId() string {
@@ -1528,7 +2876,7 @@ type ListScanResultsResponse struct {
 
 func (x *ListScanResultsResponse) Reset() {
 	*x = ListScanResultsResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[22]
+	mi := &file_core_v1_task_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1540,7 +2888,7 @@ func (x *ListScanResultsResponse) String() string {
 func (*ListScanResultsResponse) ProtoMessage() {}
 
 func (x *ListScanResultsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[22]
+	mi := &file_core_v1_task_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1553,7 +2901,7 @@ func (x *ListScanResultsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListScanResultsResponse.ProtoReflect.Descriptor instead.
 func (*ListScanResultsResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{22}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListScanResultsResponse) GetResults() []*ScanResult {
@@ -1595,7 +2943,7 @@ type Finding struct {
 
 func (x *Finding) Reset() {
 	*x = Finding{}
-	mi := &file_core_v1_task_proto_msgTypes[23]
+	mi := &file_core_v1_task_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1607,7 +2955,7 @@ func (x *Finding) String() string {
 func (*Finding) ProtoMessage() {}
 
 func (x *Finding) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[23]
+	mi := &file_core_v1_task_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1620,7 +2968,7 @@ func (x *Finding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Finding.ProtoReflect.Descriptor instead.
 func (*Finding) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{23}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Finding) GetId() string {
@@ -1682,7 +3030,6 @@ func (x *Finding) GetFoundAt() string {
 // 通用发现查询：子域名等非端口产出从这里出，后续类型不再加 RPC。
 type ListFindingsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`       // 空 = 全部项目
 	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`                // 空 = 全部任务
 	FindingType   string                 `protobuf:"bytes,3,opt,name=finding_type,json=findingType,proto3" json:"finding_type,omitempty"` // subdomain 等，空 = 全部
 	Page          *PageRequest           `protobuf:"bytes,4,opt,name=page,proto3" json:"page,omitempty"`
@@ -1692,7 +3039,7 @@ type ListFindingsRequest struct {
 
 func (x *ListFindingsRequest) Reset() {
 	*x = ListFindingsRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[24]
+	mi := &file_core_v1_task_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1704,7 +3051,7 @@ func (x *ListFindingsRequest) String() string {
 func (*ListFindingsRequest) ProtoMessage() {}
 
 func (x *ListFindingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[24]
+	mi := &file_core_v1_task_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1717,14 +3064,7 @@ func (x *ListFindingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFindingsRequest.ProtoReflect.Descriptor instead.
 func (*ListFindingsRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{24}
-}
-
-func (x *ListFindingsRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
-	}
-	return ""
+	return file_core_v1_task_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListFindingsRequest) GetTaskId() string {
@@ -1759,7 +3099,7 @@ type ListFindingsResponse struct {
 
 func (x *ListFindingsResponse) Reset() {
 	*x = ListFindingsResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[25]
+	mi := &file_core_v1_task_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1771,7 +3111,7 @@ func (x *ListFindingsResponse) String() string {
 func (*ListFindingsResponse) ProtoMessage() {}
 
 func (x *ListFindingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[25]
+	mi := &file_core_v1_task_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1784,7 +3124,7 @@ func (x *ListFindingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFindingsResponse.ProtoReflect.Descriptor instead.
 func (*ListFindingsResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{25}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ListFindingsResponse) GetFindings() []*Finding {
@@ -1825,7 +3165,7 @@ type ReviewFindingRequest struct {
 
 func (x *ReviewFindingRequest) Reset() {
 	*x = ReviewFindingRequest{}
-	mi := &file_core_v1_task_proto_msgTypes[26]
+	mi := &file_core_v1_task_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1837,7 +3177,7 @@ func (x *ReviewFindingRequest) String() string {
 func (*ReviewFindingRequest) ProtoMessage() {}
 
 func (x *ReviewFindingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[26]
+	mi := &file_core_v1_task_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1850,7 +3190,7 @@ func (x *ReviewFindingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewFindingRequest.ProtoReflect.Descriptor instead.
 func (*ReviewFindingRequest) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{26}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ReviewFindingRequest) GetId() string {
@@ -1877,7 +3217,7 @@ type ReviewFindingResponse struct {
 
 func (x *ReviewFindingResponse) Reset() {
 	*x = ReviewFindingResponse{}
-	mi := &file_core_v1_task_proto_msgTypes[27]
+	mi := &file_core_v1_task_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1889,7 +3229,7 @@ func (x *ReviewFindingResponse) String() string {
 func (*ReviewFindingResponse) ProtoMessage() {}
 
 func (x *ReviewFindingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_core_v1_task_proto_msgTypes[27]
+	mi := &file_core_v1_task_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1902,7 +3242,7 @@ func (x *ReviewFindingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewFindingResponse.ProtoReflect.Descriptor instead.
 func (*ReviewFindingResponse) Descriptor() ([]byte, []int) {
-	return file_core_v1_task_proto_rawDescGZIP(), []int{27}
+	return file_core_v1_task_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ReviewFindingResponse) GetFinding() *Finding {
@@ -1919,11 +3259,894 @@ func (x *ReviewFindingResponse) GetStatus() *Status {
 	return nil
 }
 
+type GetAuthorizationBaselineRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAuthorizationBaselineRequest) Reset() {
+	*x = GetAuthorizationBaselineRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAuthorizationBaselineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAuthorizationBaselineRequest) ProtoMessage() {}
+
+func (x *GetAuthorizationBaselineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAuthorizationBaselineRequest.ProtoReflect.Descriptor instead.
+func (*GetAuthorizationBaselineRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{39}
+}
+
+type GetAuthorizationBaselineResponse struct {
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	Active        *AuthorizationBaseline   `protobuf:"bytes,1,opt,name=active,proto3" json:"active,omitempty"` // 无有效基线时缺席
+	History       []*AuthorizationBaseline `protobuf:"bytes,2,rep,name=history,proto3" json:"history,omitempty"`
+	Status        *Status                  `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAuthorizationBaselineResponse) Reset() {
+	*x = GetAuthorizationBaselineResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAuthorizationBaselineResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAuthorizationBaselineResponse) ProtoMessage() {}
+
+func (x *GetAuthorizationBaselineResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAuthorizationBaselineResponse.ProtoReflect.Descriptor instead.
+func (*GetAuthorizationBaselineResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *GetAuthorizationBaselineResponse) GetActive() *AuthorizationBaseline {
+	if x != nil {
+		return x.Active
+	}
+	return nil
+}
+
+func (x *GetAuthorizationBaselineResponse) GetHistory() []*AuthorizationBaseline {
+	if x != nil {
+		return x.History
+	}
+	return nil
+}
+
+func (x *GetAuthorizationBaselineResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+type CreateAuthorizationBaselineRequest struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	AllowedActions        []string               `protobuf:"bytes,2,rep,name=allowed_actions,json=allowedActions,proto3" json:"allowed_actions,omitempty"`
+	AllowedTargets        []string               `protobuf:"bytes,3,rep,name=allowed_targets,json=allowedTargets,proto3" json:"allowed_targets,omitempty"`
+	AllowedPorts          string                 `protobuf:"bytes,4,opt,name=allowed_ports,json=allowedPorts,proto3" json:"allowed_ports,omitempty"`
+	ApprovalRequiredRisks []string               `protobuf:"bytes,5,rep,name=approval_required_risks,json=approvalRequiredRisks,proto3" json:"approval_required_risks,omitempty"`
+	NotBefore             string                 `protobuf:"bytes,6,opt,name=not_before,json=notBefore,proto3" json:"not_before,omitempty"`
+	ExpiresAt             string                 `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	BudgetJson            string                 `protobuf:"bytes,8,opt,name=budget_json,json=budgetJson,proto3" json:"budget_json,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *CreateAuthorizationBaselineRequest) Reset() {
+	*x = CreateAuthorizationBaselineRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateAuthorizationBaselineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateAuthorizationBaselineRequest) ProtoMessage() {}
+
+func (x *CreateAuthorizationBaselineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateAuthorizationBaselineRequest.ProtoReflect.Descriptor instead.
+func (*CreateAuthorizationBaselineRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *CreateAuthorizationBaselineRequest) GetAllowedActions() []string {
+	if x != nil {
+		return x.AllowedActions
+	}
+	return nil
+}
+
+func (x *CreateAuthorizationBaselineRequest) GetAllowedTargets() []string {
+	if x != nil {
+		return x.AllowedTargets
+	}
+	return nil
+}
+
+func (x *CreateAuthorizationBaselineRequest) GetAllowedPorts() string {
+	if x != nil {
+		return x.AllowedPorts
+	}
+	return ""
+}
+
+func (x *CreateAuthorizationBaselineRequest) GetApprovalRequiredRisks() []string {
+	if x != nil {
+		return x.ApprovalRequiredRisks
+	}
+	return nil
+}
+
+func (x *CreateAuthorizationBaselineRequest) GetNotBefore() string {
+	if x != nil {
+		return x.NotBefore
+	}
+	return ""
+}
+
+func (x *CreateAuthorizationBaselineRequest) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
+}
+
+func (x *CreateAuthorizationBaselineRequest) GetBudgetJson() string {
+	if x != nil {
+		return x.BudgetJson
+	}
+	return ""
+}
+
+type CreateAuthorizationBaselineResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Baseline      *AuthorizationBaseline `protobuf:"bytes,1,opt,name=baseline,proto3" json:"baseline,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	StoppedTasks  int32                  `protobuf:"varint,3,opt,name=stopped_tasks,json=stoppedTasks,proto3" json:"stopped_tasks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateAuthorizationBaselineResponse) Reset() {
+	*x = CreateAuthorizationBaselineResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateAuthorizationBaselineResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateAuthorizationBaselineResponse) ProtoMessage() {}
+
+func (x *CreateAuthorizationBaselineResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateAuthorizationBaselineResponse.ProtoReflect.Descriptor instead.
+func (*CreateAuthorizationBaselineResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *CreateAuthorizationBaselineResponse) GetBaseline() *AuthorizationBaseline {
+	if x != nil {
+		return x.Baseline
+	}
+	return nil
+}
+
+func (x *CreateAuthorizationBaselineResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *CreateAuthorizationBaselineResponse) GetStoppedTasks() int32 {
+	if x != nil {
+		return x.StoppedTasks
+	}
+	return 0
+}
+
+type RevokeAuthorizationBaselineRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeAuthorizationBaselineRequest) Reset() {
+	*x = RevokeAuthorizationBaselineRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeAuthorizationBaselineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeAuthorizationBaselineRequest) ProtoMessage() {}
+
+func (x *RevokeAuthorizationBaselineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeAuthorizationBaselineRequest.ProtoReflect.Descriptor instead.
+func (*RevokeAuthorizationBaselineRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *RevokeAuthorizationBaselineRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RevokeAuthorizationBaselineRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type RevokeAuthorizationBaselineResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Baseline      *AuthorizationBaseline `protobuf:"bytes,1,opt,name=baseline,proto3" json:"baseline,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	StoppedTasks  int32                  `protobuf:"varint,3,opt,name=stopped_tasks,json=stoppedTasks,proto3" json:"stopped_tasks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeAuthorizationBaselineResponse) Reset() {
+	*x = RevokeAuthorizationBaselineResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeAuthorizationBaselineResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeAuthorizationBaselineResponse) ProtoMessage() {}
+
+func (x *RevokeAuthorizationBaselineResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeAuthorizationBaselineResponse.ProtoReflect.Descriptor instead.
+func (*RevokeAuthorizationBaselineResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *RevokeAuthorizationBaselineResponse) GetBaseline() *AuthorizationBaseline {
+	if x != nil {
+		return x.Baseline
+	}
+	return nil
+}
+
+func (x *RevokeAuthorizationBaselineResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *RevokeAuthorizationBaselineResponse) GetStoppedTasks() int32 {
+	if x != nil {
+		return x.StoppedTasks
+	}
+	return 0
+}
+
+type GetTaskAuthorizationRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTaskAuthorizationRequest) Reset() {
+	*x = GetTaskAuthorizationRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTaskAuthorizationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTaskAuthorizationRequest) ProtoMessage() {}
+
+func (x *GetTaskAuthorizationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTaskAuthorizationRequest.ProtoReflect.Descriptor instead.
+func (*GetTaskAuthorizationRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *GetTaskAuthorizationRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type GetTaskAuthorizationResponse struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Decision            *AuthorizationDecision `protobuf:"bytes,1,opt,name=decision,proto3" json:"decision,omitempty"`
+	Approval            *ApprovalRequest       `protobuf:"bytes,2,opt,name=approval,proto3" json:"approval,omitempty"`
+	Baseline            *AuthorizationBaseline `protobuf:"bytes,3,opt,name=baseline,proto3" json:"baseline,omitempty"`                                      // 任务决定所引用的基线
+	CurrentBaseline     *AuthorizationBaseline `protobuf:"bytes,4,opt,name=current_baseline,json=currentBaseline,proto3" json:"current_baseline,omitempty"` // 项目当前有效基线
+	AuthorizationState  string                 `protobuf:"bytes,5,opt,name=authorization_state,json=authorizationState,proto3" json:"authorization_state,omitempty"`
+	AuthorizationReason string                 `protobuf:"bytes,6,opt,name=authorization_reason,json=authorizationReason,proto3" json:"authorization_reason,omitempty"`
+	StopState           string                 `protobuf:"bytes,7,opt,name=stop_state,json=stopState,proto3" json:"stop_state,omitempty"`
+	StopRequestedAt     string                 `protobuf:"bytes,8,opt,name=stop_requested_at,json=stopRequestedAt,proto3" json:"stop_requested_at,omitempty"`
+	StopConfirmedAt     string                 `protobuf:"bytes,9,opt,name=stop_confirmed_at,json=stopConfirmedAt,proto3" json:"stop_confirmed_at,omitempty"`
+	StopUnconfirmedAt   string                 `protobuf:"bytes,10,opt,name=stop_unconfirmed_at,json=stopUnconfirmedAt,proto3" json:"stop_unconfirmed_at,omitempty"`
+	StopReason          string                 `protobuf:"bytes,11,opt,name=stop_reason,json=stopReason,proto3" json:"stop_reason,omitempty"`
+	Status              *Status                `protobuf:"bytes,12,opt,name=status,proto3" json:"status,omitempty"`
+	Plan                *ExecutionPlan         `protobuf:"bytes,13,opt,name=plan,proto3" json:"plan,omitempty"`
+	PlanStep            *ExecutionPlanStep     `protobuf:"bytes,14,opt,name=plan_step,json=planStep,proto3" json:"plan_step,omitempty"`
+	PlanStatus          string                 `protobuf:"bytes,15,opt,name=plan_status,json=planStatus,proto3" json:"plan_status,omitempty"`
+	PlanSupported       bool                   `protobuf:"varint,16,opt,name=plan_supported,json=planSupported,proto3" json:"plan_supported,omitempty"` // 当前核心是否支持执行计划能力
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *GetTaskAuthorizationResponse) Reset() {
+	*x = GetTaskAuthorizationResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTaskAuthorizationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTaskAuthorizationResponse) ProtoMessage() {}
+
+func (x *GetTaskAuthorizationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTaskAuthorizationResponse.ProtoReflect.Descriptor instead.
+func (*GetTaskAuthorizationResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *GetTaskAuthorizationResponse) GetDecision() *AuthorizationDecision {
+	if x != nil {
+		return x.Decision
+	}
+	return nil
+}
+
+func (x *GetTaskAuthorizationResponse) GetApproval() *ApprovalRequest {
+	if x != nil {
+		return x.Approval
+	}
+	return nil
+}
+
+func (x *GetTaskAuthorizationResponse) GetBaseline() *AuthorizationBaseline {
+	if x != nil {
+		return x.Baseline
+	}
+	return nil
+}
+
+func (x *GetTaskAuthorizationResponse) GetCurrentBaseline() *AuthorizationBaseline {
+	if x != nil {
+		return x.CurrentBaseline
+	}
+	return nil
+}
+
+func (x *GetTaskAuthorizationResponse) GetAuthorizationState() string {
+	if x != nil {
+		return x.AuthorizationState
+	}
+	return ""
+}
+
+func (x *GetTaskAuthorizationResponse) GetAuthorizationReason() string {
+	if x != nil {
+		return x.AuthorizationReason
+	}
+	return ""
+}
+
+func (x *GetTaskAuthorizationResponse) GetStopState() string {
+	if x != nil {
+		return x.StopState
+	}
+	return ""
+}
+
+func (x *GetTaskAuthorizationResponse) GetStopRequestedAt() string {
+	if x != nil {
+		return x.StopRequestedAt
+	}
+	return ""
+}
+
+func (x *GetTaskAuthorizationResponse) GetStopConfirmedAt() string {
+	if x != nil {
+		return x.StopConfirmedAt
+	}
+	return ""
+}
+
+func (x *GetTaskAuthorizationResponse) GetStopUnconfirmedAt() string {
+	if x != nil {
+		return x.StopUnconfirmedAt
+	}
+	return ""
+}
+
+func (x *GetTaskAuthorizationResponse) GetStopReason() string {
+	if x != nil {
+		return x.StopReason
+	}
+	return ""
+}
+
+func (x *GetTaskAuthorizationResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *GetTaskAuthorizationResponse) GetPlan() *ExecutionPlan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
+func (x *GetTaskAuthorizationResponse) GetPlanStep() *ExecutionPlanStep {
+	if x != nil {
+		return x.PlanStep
+	}
+	return nil
+}
+
+func (x *GetTaskAuthorizationResponse) GetPlanStatus() string {
+	if x != nil {
+		return x.PlanStatus
+	}
+	return ""
+}
+
+func (x *GetTaskAuthorizationResponse) GetPlanSupported() bool {
+	if x != nil {
+		return x.PlanSupported
+	}
+	return false
+}
+
+type ListApprovalRequestsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	TaskId        string                 `protobuf:"bytes,3,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListApprovalRequestsRequest) Reset() {
+	*x = ListApprovalRequestsRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListApprovalRequestsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListApprovalRequestsRequest) ProtoMessage() {}
+
+func (x *ListApprovalRequestsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListApprovalRequestsRequest.ProtoReflect.Descriptor instead.
+func (*ListApprovalRequestsRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *ListApprovalRequestsRequest) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *ListApprovalRequestsRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+type ListApprovalRequestsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Approvals     []*ApprovalRequest     `protobuf:"bytes,1,rep,name=approvals,proto3" json:"approvals,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListApprovalRequestsResponse) Reset() {
+	*x = ListApprovalRequestsResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListApprovalRequestsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListApprovalRequestsResponse) ProtoMessage() {}
+
+func (x *ListApprovalRequestsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListApprovalRequestsResponse.ProtoReflect.Descriptor instead.
+func (*ListApprovalRequestsResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *ListApprovalRequestsResponse) GetApprovals() []*ApprovalRequest {
+	if x != nil {
+		return x.Approvals
+	}
+	return nil
+}
+
+func (x *ListApprovalRequestsResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+type DecideApprovalRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Approve       bool                   `protobuf:"varint,2,opt,name=approve,proto3" json:"approve,omitempty"`
+	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DecideApprovalRequest) Reset() {
+	*x = DecideApprovalRequest{}
+	mi := &file_core_v1_task_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecideApprovalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecideApprovalRequest) ProtoMessage() {}
+
+func (x *DecideApprovalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecideApprovalRequest.ProtoReflect.Descriptor instead.
+func (*DecideApprovalRequest) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *DecideApprovalRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DecideApprovalRequest) GetApprove() bool {
+	if x != nil {
+		return x.Approve
+	}
+	return false
+}
+
+func (x *DecideApprovalRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type DecideApprovalResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Approval      *ApprovalRequest       `protobuf:"bytes,1,opt,name=approval,proto3" json:"approval,omitempty"`
+	Status        *Status                `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DecideApprovalResponse) Reset() {
+	*x = DecideApprovalResponse{}
+	mi := &file_core_v1_task_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecideApprovalResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecideApprovalResponse) ProtoMessage() {}
+
+func (x *DecideApprovalResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_core_v1_task_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecideApprovalResponse.ProtoReflect.Descriptor instead.
+func (*DecideApprovalResponse) Descriptor() ([]byte, []int) {
+	return file_core_v1_task_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *DecideApprovalResponse) GetApproval() *ApprovalRequest {
+	if x != nil {
+		return x.Approval
+	}
+	return nil
+}
+
+func (x *DecideApprovalResponse) GetStatus() *Status {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
 var File_core_v1_task_proto protoreflect.FileDescriptor
 
 const file_core_v1_task_proto_rawDesc = "" +
 	"\n" +
-	"\x12core/v1/task.proto\x12\acore.v1\x1a\x14core/v1/common.proto\"\xe2\x04\n" +
+	"\x12core/v1/task.proto\x12\acore.v1\x1a\x14core/v1/common.proto\x1a\x1ccore/v1/execution_plan.proto\"\xb0\x01\n" +
+	"\n" +
+	"TaskOrigin\x12\x18\n" +
+	"\achannel\x18\x01 \x01(\tR\achannel\x12\x19\n" +
+	"\broot_ref\x18\x02 \x01(\tR\arootRef\x12\x1d\n" +
+	"\n" +
+	"parent_ref\x18\x03 \x01(\tR\tparentRef\x12\x19\n" +
+	"\bitem_ref\x18\x04 \x01(\tR\aitemRef\x12\x14\n" +
+	"\x05label\x18\x05 \x01(\tR\x05label\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x06 \x01(\tR\tcreatedAt\"\xcc\x04\n" +
+	"\x15AuthorizationBaseline\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\x05R\aversion\x12\x16\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status\x12'\n" +
+	"\x0fallowed_actions\x18\x05 \x03(\tR\x0eallowedActions\x12'\n" +
+	"\x0fallowed_targets\x18\x06 \x03(\tR\x0eallowedTargets\x12#\n" +
+	"\rallowed_ports\x18\a \x01(\tR\fallowedPorts\x126\n" +
+	"\x17approval_required_risks\x18\b \x03(\tR\x15approvalRequiredRisks\x12\x1d\n" +
+	"\n" +
+	"not_before\x18\t \x01(\tR\tnotBefore\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\n" +
+	" \x01(\tR\texpiresAt\x12\x1f\n" +
+	"\vbudget_json\x18\v \x01(\tR\n" +
+	"budgetJson\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\f \x01(\tR\tcreatedBy\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\r \x01(\tR\tcreatedAt\x12#\n" +
+	"\rsuperseded_by\x18\x0e \x01(\tR\fsupersededBy\x12\x1d\n" +
+	"\n" +
+	"revoked_by\x18\x0f \x01(\tR\trevokedBy\x12\x1d\n" +
+	"\n" +
+	"revoked_at\x18\x10 \x01(\tR\trevokedAt\x12#\n" +
+	"\rrevoke_reason\x18\x11 \x01(\tR\frevokeReason\"\x9e\x06\n" +
+	"\x15AuthorizationDecision\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x1f\n" +
+	"\vbaseline_id\x18\x03 \x01(\tR\n" +
+	"baselineId\x12)\n" +
+	"\x10baseline_version\x18\x04 \x01(\x05R\x0fbaselineVersion\x12\x17\n" +
+	"\atask_id\x18\x05 \x01(\tR\x06taskId\x12(\n" +
+	"\x10attempt_group_id\x18\x06 \x01(\tR\x0eattemptGroupId\x12\x1d\n" +
+	"\n" +
+	"attempt_no\x18\a \x01(\x05R\tattemptNo\x12\x16\n" +
+	"\x06action\x18\b \x01(\tR\x06action\x12!\n" +
+	"\ftrigger_kind\x18\t \x01(\tR\vtriggerKind\x12\x17\n" +
+	"\atool_id\x18\n" +
+	" \x01(\tR\x06toolId\x12!\n" +
+	"\ftool_version\x18\v \x01(\tR\vtoolVersion\x12)\n" +
+	"\x10tool_fingerprint\x18\f \x01(\tR\x0ftoolFingerprint\x12\x1d\n" +
+	"\n" +
+	"risk_level\x18\r \x01(\tR\triskLevel\x12\x16\n" +
+	"\x06target\x18\x0e \x01(\tR\x06target\x12\x14\n" +
+	"\x05ports\x18\x0f \x03(\x05R\x05ports\x12\x1b\n" +
+	"\tspec_hash\x18\x10 \x01(\tR\bspecHash\x12%\n" +
+	"\x0eorigin_summary\x18\x11 \x01(\tR\roriginSummary\x12\x1a\n" +
+	"\bdecision\x18\x12 \x01(\tR\bdecision\x12\x1f\n" +
+	"\vreason_code\x18\x13 \x01(\tR\n" +
+	"reasonCode\x12%\n" +
+	"\x0ereason_message\x18\x14 \x01(\tR\rreasonMessage\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x15 \x01(\tR\texpiresAt\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x16 \x01(\tR\tcreatedBy\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x17 \x01(\tR\tcreatedAt\x12\x19\n" +
+	"\bplan_ref\x18\x18 \x01(\tR\aplanRef\x12\x19\n" +
+	"\bstep_ref\x18\x19 \x01(\tR\astepRef\"\xad\x04\n" +
+	"\x0fApprovalRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x1f\n" +
+	"\vdecision_id\x18\x03 \x01(\tR\n" +
+	"decisionId\x12\x17\n" +
+	"\atask_id\x18\x04 \x01(\tR\x06taskId\x12(\n" +
+	"\x10attempt_group_id\x18\x05 \x01(\tR\x0eattemptGroupId\x12\x1d\n" +
+	"\n" +
+	"attempt_no\x18\x06 \x01(\x05R\tattemptNo\x12\x1b\n" +
+	"\tspec_hash\x18\a \x01(\tR\bspecHash\x12%\n" +
+	"\x0escope_snapshot\x18\b \x01(\tR\rscopeSnapshot\x12\x16\n" +
+	"\x06status\x18\t \x01(\tR\x06status\x12!\n" +
+	"\frequested_by\x18\n" +
+	" \x01(\tR\vrequestedBy\x12!\n" +
+	"\frequested_at\x18\v \x01(\tR\vrequestedAt\x12\x1d\n" +
+	"\n" +
+	"decided_by\x18\f \x01(\tR\tdecidedBy\x12\x1d\n" +
+	"\n" +
+	"decided_at\x18\r \x01(\tR\tdecidedAt\x12'\n" +
+	"\x0fdecision_reason\x18\x0e \x01(\tR\x0edecisionReason\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x0f \x01(\tR\texpiresAt\x12\x1f\n" +
+	"\vconsumed_at\x18\x10 \x01(\tR\n" +
+	"consumedAt\x12\x1f\n" +
+	"\vconsumed_by\x18\x11 \x01(\tR\n" +
+	"consumedBy\"\x91\r\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -1950,10 +4173,43 @@ const file_core_v1_task_proto_rawDesc = "" +
 	"\n" +
 	"started_at\x18\x15 \x01(\tR\tstartedAt\x12\x1f\n" +
 	"\vfinished_at\x18\x16 \x01(\tR\n" +
-	"finishedAt\"\xf9\x01\n" +
-	"\x11CreateTaskRequest\x12\x1d\n" +
+	"finishedAt\x12\x1f\n" +
+	"\vresult_json\x18\x17 \x01(\tR\n" +
+	"resultJson\x12(\n" +
+	"\x10attempt_group_id\x18\x18 \x01(\tR\x0eattemptGroupId\x12\x1d\n" +
 	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12$\n" +
+	"attempt_no\x18\x19 \x01(\x05R\tattemptNo\x12(\n" +
+	"\x10previous_task_id\x18\x1a \x01(\tR\x0epreviousTaskId\x12!\n" +
+	"\ftrigger_kind\x18\x1b \x01(\tR\vtriggerKind\x12\x1b\n" +
+	"\tspec_hash\x18\x1c \x01(\tR\bspecHash\x12+\n" +
+	"\x06origin\x18\x1d \x01(\v2\x13.core.v1.TaskOriginR\x06origin\x12:\n" +
+	"\x19authorization_decision_id\x18\x1e \x01(\tR\x17authorizationDecisionId\x12.\n" +
+	"\x13approval_request_id\x18\x1f \x01(\tR\x11approvalRequestId\x12/\n" +
+	"\x13authorization_state\x18  \x01(\tR\x12authorizationState\x12\x1d\n" +
+	"\n" +
+	"stop_state\x18! \x01(\tR\tstopState\x121\n" +
+	"\x14authorization_reason\x18\" \x01(\tR\x13authorizationReason\x12\x1f\n" +
+	"\vstop_reason\x18# \x01(\tR\n" +
+	"stopReason\x12&\n" +
+	"\x0fplan_version_id\x18$ \x01(\tR\rplanVersionId\x12 \n" +
+	"\fplan_step_id\x18% \x01(\tR\n" +
+	"planStepId\x12\x19\n" +
+	"\bplan_key\x18& \x01(\tR\aplanKey\x12&\n" +
+	"\x0fplan_version_no\x18' \x01(\x05R\rplanVersionNo\x12\x1f\n" +
+	"\vplan_status\x18( \x01(\tR\n" +
+	"planStatus\x12 \n" +
+	"\fplan_step_no\x18) \x01(\x05R\n" +
+	"planStepNo\x12\"\n" +
+	"\rplan_step_key\x18* \x01(\tR\vplanStepKey\x12\x1d\n" +
+	"\n" +
+	"plan_title\x18+ \x01(\tR\tplanTitle\x12&\n" +
+	"\x0fplan_step_title\x18, \x01(\tR\rplanStepTitle\x12(\n" +
+	"\x10plan_step_action\x18- \x01(\tR\x0eplanStepAction\x12(\n" +
+	"\x10plan_baseline_id\x18. \x01(\tR\x0eplanBaselineId\x122\n" +
+	"\x15plan_baseline_version\x18/ \x01(\x05R\x13planBaselineVersion\x12*\n" +
+	"\x11plan_content_hash\x180 \x01(\tR\x0fplanContentHash\x12-\n" +
+	"\x13plan_step_spec_hash\x181 \x01(\tR\x10planStepSpecHash\"\xb6\x03\n" +
+	"\x11CreateTaskRequest\x12$\n" +
 	"\x0eparent_task_id\x18\x02 \x01(\tR\fparentTaskId\x12\x12\n" +
 	"\x04type\x18\x03 \x01(\tR\x04type\x12\x12\n" +
 	"\x04tool\x18\x04 \x01(\tR\x04tool\x12\x16\n" +
@@ -1961,7 +4217,16 @@ const file_core_v1_task_proto_rawDesc = "" +
 	"\x05ports\x18\x06 \x03(\x05R\x05ports\x12\x16\n" +
 	"\x06source\x18\a \x01(\tR\x06source\x12\x19\n" +
 	"\bidem_key\x18\b \x01(\tR\aidemKey\x12\x16\n" +
-	"\x06config\x18\t \x01(\tR\x06config\"`\n" +
+	"\x06config\x18\t \x01(\tR\x06config\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\n" +
+	" \x01(\tR\trequestId\x12+\n" +
+	"\x06origin\x18\v \x01(\v2\x13.core.v1.TaskOriginR\x06origin\x12!\n" +
+	"\ftrigger_kind\x18\f \x01(\tR\vtriggerKind\x12!\n" +
+	"\fstart_policy\x18\r \x01(\tR\vstartPolicy\x12&\n" +
+	"\x0fplan_version_id\x18\x0e \x01(\tR\rplanVersionId\x12 \n" +
+	"\fplan_step_id\x18\x0f \x01(\tR\n" +
+	"planStepId\"`\n" +
 	"\x12CreateTaskResponse\x12!\n" +
 	"\x04task\x18\x01 \x01(\v2\r.core.v1.TaskR\x04task\x12'\n" +
 	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\" \n" +
@@ -1969,22 +4234,25 @@ const file_core_v1_task_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"]\n" +
 	"\x0fGetTaskResponse\x12!\n" +
 	"\x04task\x18\x01 \x01(\v2\r.core.v1.TaskR\x04task\x12'\n" +
-	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"\xb9\x01\n" +
-	"\x10ListTasksRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"\xb6\x01\n" +
+	"\x10ListTasksRequest\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x16\n" +
 	"\x06source\x18\x03 \x01(\tR\x06source\x12\x12\n" +
 	"\x04type\x18\x04 \x01(\tR\x04type\x12\x18\n" +
 	"\akeyword\x18\x05 \x01(\tR\akeyword\x12(\n" +
-	"\x04page\x18\x06 \x01(\v2\x14.core.v1.PageRequestR\x04page\"\x8c\x01\n" +
+	"\x04page\x18\x06 \x01(\v2\x14.core.v1.PageRequestR\x04page\x12\x1a\n" +
+	"\bstatuses\x18\a \x03(\tR\bstatuses\"\x8c\x01\n" +
 	"\x11ListTasksResponse\x12#\n" +
 	"\x05tasks\x18\x01 \x03(\v2\r.core.v1.TaskR\x05tasks\x12)\n" +
 	"\x04page\x18\x02 \x01(\v2\x15.core.v1.PageResponseR\x04page\x12'\n" +
-	"\x06status\x18\x03 \x01(\v2\x0f.core.v1.StatusR\x06status\"2\n" +
-	"\x11WatchTasksRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\"\x8e\x01\n" +
+	"\x06status\x18\x03 \x01(\v2\x0f.core.v1.StatusR\x06status\"\\\n" +
+	"\x17ListTaskAttemptsRequest\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12(\n" +
+	"\x10attempt_group_id\x18\x02 \x01(\tR\x0eattemptGroupId\"n\n" +
+	"\x18ListTaskAttemptsResponse\x12)\n" +
+	"\battempts\x18\x01 \x03(\v2\r.core.v1.TaskR\battempts\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"\x13\n" +
+	"\x11WatchTasksRequest\"\x8e\x01\n" +
 	"\tTaskEvent\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1a\n" +
@@ -1996,11 +4264,13 @@ const file_core_v1_task_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"a\n" +
 	"\x13TaskControlResponse\x12!\n" +
 	"\x04task\x18\x01 \x01(\v2\r.core.v1.TaskR\x04task\x12'\n" +
-	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"A\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"\x7f\n" +
 	"\x10RetryTaskRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
-	"re_execute\x18\x02 \x01(\bR\treExecute\"_\n" +
+	"re_execute\x18\x02 \x01(\bR\treExecute\x12\x19\n" +
+	"\bidem_key\x18\x03 \x01(\tR\aidemKey\x12!\n" +
+	"\ftrigger_kind\x18\x04 \x01(\tR\vtriggerKind\"_\n" +
 	"\x11RetryTaskResponse\x12!\n" +
 	"\x04task\x18\x01 \x01(\v2\r.core.v1.TaskR\x04task\x12'\n" +
 	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"\"\n" +
@@ -2038,10 +4308,32 @@ const file_core_v1_task_proto_rawDesc = "" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\"d\n" +
 	"\x13GetTaskLogsResponse\x12$\n" +
 	"\x04logs\x18\x01 \x03(\v2\x10.core.v1.TaskLogR\x04logs\x12'\n" +
-	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"z\n" +
-	"\x16ListScanResultsRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x17\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"\xc0\x01\n" +
+	"\x0eTaskTransition\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
+	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12\x10\n" +
+	"\x03seq\x18\x03 \x01(\x05R\x03seq\x12\x1f\n" +
+	"\vfrom_status\x18\x04 \x01(\tR\n" +
+	"fromStatus\x12\x1b\n" +
+	"\tto_status\x18\x05 \x01(\tR\btoStatus\x12\x14\n" +
+	"\x05event\x18\x06 \x01(\tR\x05event\x12\x1f\n" +
+	"\voccurred_at\x18\a \x01(\tR\n" +
+	"occurredAt\"_\n" +
+	"\x1aListTaskTransitionsRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\tafter_seq\x18\x02 \x01(\x05R\bafterSeq\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"\x81\x01\n" +
+	"\x1bListTaskTransitionsResponse\x129\n" +
+	"\vtransitions\x18\x01 \x03(\v2\x17.core.v1.TaskTransitionR\vtransitions\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"R\n" +
+	"\x16ListTaskResultsRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12(\n" +
+	"\x04page\x18\x02 \x01(\v2\x14.core.v1.PageRequestR\x04page\"\x9c\x01\n" +
+	"\x17ListTaskResultsResponse\x12-\n" +
+	"\aresults\x18\x01 \x03(\v2\x13.core.v1.ScanResultR\aresults\x12)\n" +
+	"\x04page\x18\x02 \x01(\v2\x15.core.v1.PageResponseR\x04page\x12'\n" +
+	"\x06status\x18\x03 \x01(\v2\x0f.core.v1.StatusR\x06status\"[\n" +
+	"\x16ListScanResultsRequest\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12(\n" +
 	"\x04page\x18\x03 \x01(\v2\x14.core.v1.PageRequestR\x04page\"\x9c\x01\n" +
 	"\x17ListScanResultsResponse\x12-\n" +
@@ -2057,10 +4349,8 @@ const file_core_v1_task_proto_rawDesc = "" +
 	"\x05value\x18\x05 \x01(\tR\x05value\x12#\n" +
 	"\rsource_target\x18\x06 \x01(\tR\fsourceTarget\x12!\n" +
 	"\fingest_state\x18\a \x01(\tR\vingestState\x12\x19\n" +
-	"\bfound_at\x18\b \x01(\tR\afoundAt\"\x9a\x01\n" +
-	"\x13ListFindingsRequest\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x17\n" +
+	"\bfound_at\x18\b \x01(\tR\afoundAt\"{\n" +
+	"\x13ListFindingsRequest\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12!\n" +
 	"\ffinding_type\x18\x03 \x01(\tR\vfindingType\x12(\n" +
 	"\x04page\x18\x04 \x01(\v2\x14.core.v1.PageRequestR\x04page\"\x98\x01\n" +
@@ -2073,12 +4363,76 @@ const file_core_v1_task_proto_rawDesc = "" +
 	"\x05state\x18\x02 \x01(\tR\x05state\"l\n" +
 	"\x15ReviewFindingResponse\x12*\n" +
 	"\afinding\x18\x01 \x01(\v2\x10.core.v1.FindingR\afinding\x12'\n" +
-	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status2\xf4\x06\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"!\n" +
+	"\x1fGetAuthorizationBaselineRequest\"\xbd\x01\n" +
+	" GetAuthorizationBaselineResponse\x126\n" +
+	"\x06active\x18\x01 \x01(\v2\x1e.core.v1.AuthorizationBaselineR\x06active\x128\n" +
+	"\ahistory\x18\x02 \x03(\v2\x1e.core.v1.AuthorizationBaselineR\ahistory\x12'\n" +
+	"\x06status\x18\x03 \x01(\v2\x0f.core.v1.StatusR\x06status\"\xb2\x02\n" +
+	"\"CreateAuthorizationBaselineRequest\x12'\n" +
+	"\x0fallowed_actions\x18\x02 \x03(\tR\x0eallowedActions\x12'\n" +
+	"\x0fallowed_targets\x18\x03 \x03(\tR\x0eallowedTargets\x12#\n" +
+	"\rallowed_ports\x18\x04 \x01(\tR\fallowedPorts\x126\n" +
+	"\x17approval_required_risks\x18\x05 \x03(\tR\x15approvalRequiredRisks\x12\x1d\n" +
+	"\n" +
+	"not_before\x18\x06 \x01(\tR\tnotBefore\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\a \x01(\tR\texpiresAt\x12\x1f\n" +
+	"\vbudget_json\x18\b \x01(\tR\n" +
+	"budgetJson\"\xaf\x01\n" +
+	"#CreateAuthorizationBaselineResponse\x12:\n" +
+	"\bbaseline\x18\x01 \x01(\v2\x1e.core.v1.AuthorizationBaselineR\bbaseline\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\x12#\n" +
+	"\rstopped_tasks\x18\x03 \x01(\x05R\fstoppedTasks\"L\n" +
+	"\"RevokeAuthorizationBaselineRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xaf\x01\n" +
+	"#RevokeAuthorizationBaselineResponse\x12:\n" +
+	"\bbaseline\x18\x01 \x01(\v2\x1e.core.v1.AuthorizationBaselineR\bbaseline\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\x12#\n" +
+	"\rstopped_tasks\x18\x03 \x01(\x05R\fstoppedTasks\"-\n" +
+	"\x1bGetTaskAuthorizationRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x99\x06\n" +
+	"\x1cGetTaskAuthorizationResponse\x12:\n" +
+	"\bdecision\x18\x01 \x01(\v2\x1e.core.v1.AuthorizationDecisionR\bdecision\x124\n" +
+	"\bapproval\x18\x02 \x01(\v2\x18.core.v1.ApprovalRequestR\bapproval\x12:\n" +
+	"\bbaseline\x18\x03 \x01(\v2\x1e.core.v1.AuthorizationBaselineR\bbaseline\x12I\n" +
+	"\x10current_baseline\x18\x04 \x01(\v2\x1e.core.v1.AuthorizationBaselineR\x0fcurrentBaseline\x12/\n" +
+	"\x13authorization_state\x18\x05 \x01(\tR\x12authorizationState\x121\n" +
+	"\x14authorization_reason\x18\x06 \x01(\tR\x13authorizationReason\x12\x1d\n" +
+	"\n" +
+	"stop_state\x18\a \x01(\tR\tstopState\x12*\n" +
+	"\x11stop_requested_at\x18\b \x01(\tR\x0fstopRequestedAt\x12*\n" +
+	"\x11stop_confirmed_at\x18\t \x01(\tR\x0fstopConfirmedAt\x12.\n" +
+	"\x13stop_unconfirmed_at\x18\n" +
+	" \x01(\tR\x11stopUnconfirmedAt\x12\x1f\n" +
+	"\vstop_reason\x18\v \x01(\tR\n" +
+	"stopReason\x12'\n" +
+	"\x06status\x18\f \x01(\v2\x0f.core.v1.StatusR\x06status\x12*\n" +
+	"\x04plan\x18\r \x01(\v2\x16.core.v1.ExecutionPlanR\x04plan\x127\n" +
+	"\tplan_step\x18\x0e \x01(\v2\x1a.core.v1.ExecutionPlanStepR\bplanStep\x12\x1f\n" +
+	"\vplan_status\x18\x0f \x01(\tR\n" +
+	"planStatus\x12%\n" +
+	"\x0eplan_supported\x18\x10 \x01(\bR\rplanSupported\"N\n" +
+	"\x1bListApprovalRequestsRequest\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x17\n" +
+	"\atask_id\x18\x03 \x01(\tR\x06taskId\"\x7f\n" +
+	"\x1cListApprovalRequestsResponse\x126\n" +
+	"\tapprovals\x18\x01 \x03(\v2\x18.core.v1.ApprovalRequestR\tapprovals\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status\"Y\n" +
+	"\x15DecideApprovalRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aapprove\x18\x02 \x01(\bR\aapprove\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"w\n" +
+	"\x16DecideApprovalResponse\x124\n" +
+	"\bapproval\x18\x01 \x01(\v2\x18.core.v1.ApprovalRequestR\bapproval\x12'\n" +
+	"\x06status\x18\x02 \x01(\v2\x0f.core.v1.StatusR\x06status2\x87\x0e\n" +
 	"\vTaskService\x12E\n" +
 	"\n" +
 	"CreateTask\x12\x1a.core.v1.CreateTaskRequest\x1a\x1b.core.v1.CreateTaskResponse\x12<\n" +
 	"\aGetTask\x12\x17.core.v1.GetTaskRequest\x1a\x18.core.v1.GetTaskResponse\x12B\n" +
-	"\tListTasks\x12\x19.core.v1.ListTasksRequest\x1a\x1a.core.v1.ListTasksResponse\x12>\n" +
+	"\tListTasks\x12\x19.core.v1.ListTasksRequest\x1a\x1a.core.v1.ListTasksResponse\x12W\n" +
+	"\x10ListTaskAttempts\x12 .core.v1.ListTaskAttemptsRequest\x1a!.core.v1.ListTaskAttemptsResponse\x12>\n" +
 	"\n" +
 	"WatchTasks\x12\x1a.core.v1.WatchTasksRequest\x1a\x12.core.v1.TaskEvent0\x01\x12G\n" +
 	"\n" +
@@ -2086,10 +4440,18 @@ const file_core_v1_task_proto_rawDesc = "" +
 	"\tRetryTask\x12\x19.core.v1.RetryTaskRequest\x1a\x1a.core.v1.RetryTaskResponse\x12B\n" +
 	"\tStartTask\x12\x19.core.v1.StartTaskRequest\x1a\x1a.core.v1.StartTaskResponse\x12N\n" +
 	"\rGetTaskOutput\x12\x1d.core.v1.GetTaskOutputRequest\x1a\x1e.core.v1.GetTaskOutputResponse\x12H\n" +
-	"\vGetTaskLogs\x12\x1b.core.v1.GetTaskLogsRequest\x1a\x1c.core.v1.GetTaskLogsResponse\x12T\n" +
+	"\vGetTaskLogs\x12\x1b.core.v1.GetTaskLogsRequest\x1a\x1c.core.v1.GetTaskLogsResponse\x12`\n" +
+	"\x13ListTaskTransitions\x12#.core.v1.ListTaskTransitionsRequest\x1a$.core.v1.ListTaskTransitionsResponse\x12T\n" +
+	"\x0fListTaskResults\x12\x1f.core.v1.ListTaskResultsRequest\x1a .core.v1.ListTaskResultsResponse\x12T\n" +
 	"\x0fListScanResults\x12\x1f.core.v1.ListScanResultsRequest\x1a .core.v1.ListScanResultsResponse\x12K\n" +
 	"\fListFindings\x12\x1c.core.v1.ListFindingsRequest\x1a\x1d.core.v1.ListFindingsResponse\x12N\n" +
-	"\rReviewFinding\x12\x1d.core.v1.ReviewFindingRequest\x1a\x1e.core.v1.ReviewFindingResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
+	"\rReviewFinding\x12\x1d.core.v1.ReviewFindingRequest\x1a\x1e.core.v1.ReviewFindingResponse\x12o\n" +
+	"\x18GetAuthorizationBaseline\x12(.core.v1.GetAuthorizationBaselineRequest\x1a).core.v1.GetAuthorizationBaselineResponse\x12x\n" +
+	"\x1bCreateAuthorizationBaseline\x12+.core.v1.CreateAuthorizationBaselineRequest\x1a,.core.v1.CreateAuthorizationBaselineResponse\x12x\n" +
+	"\x1bRevokeAuthorizationBaseline\x12+.core.v1.RevokeAuthorizationBaselineRequest\x1a,.core.v1.RevokeAuthorizationBaselineResponse\x12c\n" +
+	"\x14GetTaskAuthorization\x12$.core.v1.GetTaskAuthorizationRequest\x1a%.core.v1.GetTaskAuthorizationResponse\x12c\n" +
+	"\x14ListApprovalRequests\x12$.core.v1.ListApprovalRequestsRequest\x1a%.core.v1.ListApprovalRequestsResponse\x12Q\n" +
+	"\x0eDecideApproval\x12\x1e.core.v1.DecideApprovalRequest\x1a\x1f.core.v1.DecideApprovalResponseB8Z6github.com/sagept/sagept/core/gen/proto/core/v1;corev1b\x06proto3"
 
 var (
 	file_core_v1_task_proto_rawDescOnce sync.Once
@@ -2103,99 +4465,170 @@ func file_core_v1_task_proto_rawDescGZIP() []byte {
 	return file_core_v1_task_proto_rawDescData
 }
 
-var file_core_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_core_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_core_v1_task_proto_goTypes = []any{
-	(*Task)(nil),                    // 0: core.v1.Task
-	(*CreateTaskRequest)(nil),       // 1: core.v1.CreateTaskRequest
-	(*CreateTaskResponse)(nil),      // 2: core.v1.CreateTaskResponse
-	(*GetTaskRequest)(nil),          // 3: core.v1.GetTaskRequest
-	(*GetTaskResponse)(nil),         // 4: core.v1.GetTaskResponse
-	(*ListTasksRequest)(nil),        // 5: core.v1.ListTasksRequest
-	(*ListTasksResponse)(nil),       // 6: core.v1.ListTasksResponse
-	(*WatchTasksRequest)(nil),       // 7: core.v1.WatchTasksRequest
-	(*TaskEvent)(nil),               // 8: core.v1.TaskEvent
-	(*TaskControlRequest)(nil),      // 9: core.v1.TaskControlRequest
-	(*TaskControlResponse)(nil),     // 10: core.v1.TaskControlResponse
-	(*RetryTaskRequest)(nil),        // 11: core.v1.RetryTaskRequest
-	(*RetryTaskResponse)(nil),       // 12: core.v1.RetryTaskResponse
-	(*StartTaskRequest)(nil),        // 13: core.v1.StartTaskRequest
-	(*StartTaskResponse)(nil),       // 14: core.v1.StartTaskResponse
-	(*ScanResult)(nil),              // 15: core.v1.ScanResult
-	(*TaskLog)(nil),                 // 16: core.v1.TaskLog
-	(*GetTaskOutputRequest)(nil),    // 17: core.v1.GetTaskOutputRequest
-	(*GetTaskOutputResponse)(nil),   // 18: core.v1.GetTaskOutputResponse
-	(*GetTaskLogsRequest)(nil),      // 19: core.v1.GetTaskLogsRequest
-	(*GetTaskLogsResponse)(nil),     // 20: core.v1.GetTaskLogsResponse
-	(*ListScanResultsRequest)(nil),  // 21: core.v1.ListScanResultsRequest
-	(*ListScanResultsResponse)(nil), // 22: core.v1.ListScanResultsResponse
-	(*Finding)(nil),                 // 23: core.v1.Finding
-	(*ListFindingsRequest)(nil),     // 24: core.v1.ListFindingsRequest
-	(*ListFindingsResponse)(nil),    // 25: core.v1.ListFindingsResponse
-	(*ReviewFindingRequest)(nil),    // 26: core.v1.ReviewFindingRequest
-	(*ReviewFindingResponse)(nil),   // 27: core.v1.ReviewFindingResponse
-	(*Status)(nil),                  // 28: core.v1.Status
-	(*PageRequest)(nil),             // 29: core.v1.PageRequest
-	(*PageResponse)(nil),            // 30: core.v1.PageResponse
+	(*TaskOrigin)(nil),                          // 0: core.v1.TaskOrigin
+	(*AuthorizationBaseline)(nil),               // 1: core.v1.AuthorizationBaseline
+	(*AuthorizationDecision)(nil),               // 2: core.v1.AuthorizationDecision
+	(*ApprovalRequest)(nil),                     // 3: core.v1.ApprovalRequest
+	(*Task)(nil),                                // 4: core.v1.Task
+	(*CreateTaskRequest)(nil),                   // 5: core.v1.CreateTaskRequest
+	(*CreateTaskResponse)(nil),                  // 6: core.v1.CreateTaskResponse
+	(*GetTaskRequest)(nil),                      // 7: core.v1.GetTaskRequest
+	(*GetTaskResponse)(nil),                     // 8: core.v1.GetTaskResponse
+	(*ListTasksRequest)(nil),                    // 9: core.v1.ListTasksRequest
+	(*ListTasksResponse)(nil),                   // 10: core.v1.ListTasksResponse
+	(*ListTaskAttemptsRequest)(nil),             // 11: core.v1.ListTaskAttemptsRequest
+	(*ListTaskAttemptsResponse)(nil),            // 12: core.v1.ListTaskAttemptsResponse
+	(*WatchTasksRequest)(nil),                   // 13: core.v1.WatchTasksRequest
+	(*TaskEvent)(nil),                           // 14: core.v1.TaskEvent
+	(*TaskControlRequest)(nil),                  // 15: core.v1.TaskControlRequest
+	(*TaskControlResponse)(nil),                 // 16: core.v1.TaskControlResponse
+	(*RetryTaskRequest)(nil),                    // 17: core.v1.RetryTaskRequest
+	(*RetryTaskResponse)(nil),                   // 18: core.v1.RetryTaskResponse
+	(*StartTaskRequest)(nil),                    // 19: core.v1.StartTaskRequest
+	(*StartTaskResponse)(nil),                   // 20: core.v1.StartTaskResponse
+	(*ScanResult)(nil),                          // 21: core.v1.ScanResult
+	(*TaskLog)(nil),                             // 22: core.v1.TaskLog
+	(*GetTaskOutputRequest)(nil),                // 23: core.v1.GetTaskOutputRequest
+	(*GetTaskOutputResponse)(nil),               // 24: core.v1.GetTaskOutputResponse
+	(*GetTaskLogsRequest)(nil),                  // 25: core.v1.GetTaskLogsRequest
+	(*GetTaskLogsResponse)(nil),                 // 26: core.v1.GetTaskLogsResponse
+	(*TaskTransition)(nil),                      // 27: core.v1.TaskTransition
+	(*ListTaskTransitionsRequest)(nil),          // 28: core.v1.ListTaskTransitionsRequest
+	(*ListTaskTransitionsResponse)(nil),         // 29: core.v1.ListTaskTransitionsResponse
+	(*ListTaskResultsRequest)(nil),              // 30: core.v1.ListTaskResultsRequest
+	(*ListTaskResultsResponse)(nil),             // 31: core.v1.ListTaskResultsResponse
+	(*ListScanResultsRequest)(nil),              // 32: core.v1.ListScanResultsRequest
+	(*ListScanResultsResponse)(nil),             // 33: core.v1.ListScanResultsResponse
+	(*Finding)(nil),                             // 34: core.v1.Finding
+	(*ListFindingsRequest)(nil),                 // 35: core.v1.ListFindingsRequest
+	(*ListFindingsResponse)(nil),                // 36: core.v1.ListFindingsResponse
+	(*ReviewFindingRequest)(nil),                // 37: core.v1.ReviewFindingRequest
+	(*ReviewFindingResponse)(nil),               // 38: core.v1.ReviewFindingResponse
+	(*GetAuthorizationBaselineRequest)(nil),     // 39: core.v1.GetAuthorizationBaselineRequest
+	(*GetAuthorizationBaselineResponse)(nil),    // 40: core.v1.GetAuthorizationBaselineResponse
+	(*CreateAuthorizationBaselineRequest)(nil),  // 41: core.v1.CreateAuthorizationBaselineRequest
+	(*CreateAuthorizationBaselineResponse)(nil), // 42: core.v1.CreateAuthorizationBaselineResponse
+	(*RevokeAuthorizationBaselineRequest)(nil),  // 43: core.v1.RevokeAuthorizationBaselineRequest
+	(*RevokeAuthorizationBaselineResponse)(nil), // 44: core.v1.RevokeAuthorizationBaselineResponse
+	(*GetTaskAuthorizationRequest)(nil),         // 45: core.v1.GetTaskAuthorizationRequest
+	(*GetTaskAuthorizationResponse)(nil),        // 46: core.v1.GetTaskAuthorizationResponse
+	(*ListApprovalRequestsRequest)(nil),         // 47: core.v1.ListApprovalRequestsRequest
+	(*ListApprovalRequestsResponse)(nil),        // 48: core.v1.ListApprovalRequestsResponse
+	(*DecideApprovalRequest)(nil),               // 49: core.v1.DecideApprovalRequest
+	(*DecideApprovalResponse)(nil),              // 50: core.v1.DecideApprovalResponse
+	(*Status)(nil),                              // 51: core.v1.Status
+	(*PageRequest)(nil),                         // 52: core.v1.PageRequest
+	(*PageResponse)(nil),                        // 53: core.v1.PageResponse
+	(*ExecutionPlan)(nil),                       // 54: core.v1.ExecutionPlan
+	(*ExecutionPlanStep)(nil),                   // 55: core.v1.ExecutionPlanStep
 }
 var file_core_v1_task_proto_depIdxs = []int32{
-	0,  // 0: core.v1.CreateTaskResponse.task:type_name -> core.v1.Task
-	28, // 1: core.v1.CreateTaskResponse.status:type_name -> core.v1.Status
-	0,  // 2: core.v1.GetTaskResponse.task:type_name -> core.v1.Task
-	28, // 3: core.v1.GetTaskResponse.status:type_name -> core.v1.Status
-	29, // 4: core.v1.ListTasksRequest.page:type_name -> core.v1.PageRequest
-	0,  // 5: core.v1.ListTasksResponse.tasks:type_name -> core.v1.Task
-	30, // 6: core.v1.ListTasksResponse.page:type_name -> core.v1.PageResponse
-	28, // 7: core.v1.ListTasksResponse.status:type_name -> core.v1.Status
-	0,  // 8: core.v1.TaskControlResponse.task:type_name -> core.v1.Task
-	28, // 9: core.v1.TaskControlResponse.status:type_name -> core.v1.Status
-	0,  // 10: core.v1.RetryTaskResponse.task:type_name -> core.v1.Task
-	28, // 11: core.v1.RetryTaskResponse.status:type_name -> core.v1.Status
-	0,  // 12: core.v1.StartTaskResponse.task:type_name -> core.v1.Task
-	28, // 13: core.v1.StartTaskResponse.status:type_name -> core.v1.Status
-	15, // 14: core.v1.GetTaskOutputResponse.results:type_name -> core.v1.ScanResult
-	16, // 15: core.v1.GetTaskOutputResponse.logs:type_name -> core.v1.TaskLog
-	28, // 16: core.v1.GetTaskOutputResponse.status:type_name -> core.v1.Status
-	16, // 17: core.v1.GetTaskLogsResponse.logs:type_name -> core.v1.TaskLog
-	28, // 18: core.v1.GetTaskLogsResponse.status:type_name -> core.v1.Status
-	29, // 19: core.v1.ListScanResultsRequest.page:type_name -> core.v1.PageRequest
-	15, // 20: core.v1.ListScanResultsResponse.results:type_name -> core.v1.ScanResult
-	30, // 21: core.v1.ListScanResultsResponse.page:type_name -> core.v1.PageResponse
-	28, // 22: core.v1.ListScanResultsResponse.status:type_name -> core.v1.Status
-	29, // 23: core.v1.ListFindingsRequest.page:type_name -> core.v1.PageRequest
-	23, // 24: core.v1.ListFindingsResponse.findings:type_name -> core.v1.Finding
-	30, // 25: core.v1.ListFindingsResponse.page:type_name -> core.v1.PageResponse
-	28, // 26: core.v1.ListFindingsResponse.status:type_name -> core.v1.Status
-	23, // 27: core.v1.ReviewFindingResponse.finding:type_name -> core.v1.Finding
-	28, // 28: core.v1.ReviewFindingResponse.status:type_name -> core.v1.Status
-	1,  // 29: core.v1.TaskService.CreateTask:input_type -> core.v1.CreateTaskRequest
-	3,  // 30: core.v1.TaskService.GetTask:input_type -> core.v1.GetTaskRequest
-	5,  // 31: core.v1.TaskService.ListTasks:input_type -> core.v1.ListTasksRequest
-	7,  // 32: core.v1.TaskService.WatchTasks:input_type -> core.v1.WatchTasksRequest
-	9,  // 33: core.v1.TaskService.CancelTask:input_type -> core.v1.TaskControlRequest
-	11, // 34: core.v1.TaskService.RetryTask:input_type -> core.v1.RetryTaskRequest
-	13, // 35: core.v1.TaskService.StartTask:input_type -> core.v1.StartTaskRequest
-	17, // 36: core.v1.TaskService.GetTaskOutput:input_type -> core.v1.GetTaskOutputRequest
-	19, // 37: core.v1.TaskService.GetTaskLogs:input_type -> core.v1.GetTaskLogsRequest
-	21, // 38: core.v1.TaskService.ListScanResults:input_type -> core.v1.ListScanResultsRequest
-	24, // 39: core.v1.TaskService.ListFindings:input_type -> core.v1.ListFindingsRequest
-	26, // 40: core.v1.TaskService.ReviewFinding:input_type -> core.v1.ReviewFindingRequest
-	2,  // 41: core.v1.TaskService.CreateTask:output_type -> core.v1.CreateTaskResponse
-	4,  // 42: core.v1.TaskService.GetTask:output_type -> core.v1.GetTaskResponse
-	6,  // 43: core.v1.TaskService.ListTasks:output_type -> core.v1.ListTasksResponse
-	8,  // 44: core.v1.TaskService.WatchTasks:output_type -> core.v1.TaskEvent
-	10, // 45: core.v1.TaskService.CancelTask:output_type -> core.v1.TaskControlResponse
-	12, // 46: core.v1.TaskService.RetryTask:output_type -> core.v1.RetryTaskResponse
-	14, // 47: core.v1.TaskService.StartTask:output_type -> core.v1.StartTaskResponse
-	18, // 48: core.v1.TaskService.GetTaskOutput:output_type -> core.v1.GetTaskOutputResponse
-	20, // 49: core.v1.TaskService.GetTaskLogs:output_type -> core.v1.GetTaskLogsResponse
-	22, // 50: core.v1.TaskService.ListScanResults:output_type -> core.v1.ListScanResultsResponse
-	25, // 51: core.v1.TaskService.ListFindings:output_type -> core.v1.ListFindingsResponse
-	27, // 52: core.v1.TaskService.ReviewFinding:output_type -> core.v1.ReviewFindingResponse
-	41, // [41:53] is the sub-list for method output_type
-	29, // [29:41] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	0,  // 0: core.v1.Task.origin:type_name -> core.v1.TaskOrigin
+	0,  // 1: core.v1.CreateTaskRequest.origin:type_name -> core.v1.TaskOrigin
+	4,  // 2: core.v1.CreateTaskResponse.task:type_name -> core.v1.Task
+	51, // 3: core.v1.CreateTaskResponse.status:type_name -> core.v1.Status
+	4,  // 4: core.v1.GetTaskResponse.task:type_name -> core.v1.Task
+	51, // 5: core.v1.GetTaskResponse.status:type_name -> core.v1.Status
+	52, // 6: core.v1.ListTasksRequest.page:type_name -> core.v1.PageRequest
+	4,  // 7: core.v1.ListTasksResponse.tasks:type_name -> core.v1.Task
+	53, // 8: core.v1.ListTasksResponse.page:type_name -> core.v1.PageResponse
+	51, // 9: core.v1.ListTasksResponse.status:type_name -> core.v1.Status
+	4,  // 10: core.v1.ListTaskAttemptsResponse.attempts:type_name -> core.v1.Task
+	51, // 11: core.v1.ListTaskAttemptsResponse.status:type_name -> core.v1.Status
+	4,  // 12: core.v1.TaskControlResponse.task:type_name -> core.v1.Task
+	51, // 13: core.v1.TaskControlResponse.status:type_name -> core.v1.Status
+	4,  // 14: core.v1.RetryTaskResponse.task:type_name -> core.v1.Task
+	51, // 15: core.v1.RetryTaskResponse.status:type_name -> core.v1.Status
+	4,  // 16: core.v1.StartTaskResponse.task:type_name -> core.v1.Task
+	51, // 17: core.v1.StartTaskResponse.status:type_name -> core.v1.Status
+	21, // 18: core.v1.GetTaskOutputResponse.results:type_name -> core.v1.ScanResult
+	22, // 19: core.v1.GetTaskOutputResponse.logs:type_name -> core.v1.TaskLog
+	51, // 20: core.v1.GetTaskOutputResponse.status:type_name -> core.v1.Status
+	22, // 21: core.v1.GetTaskLogsResponse.logs:type_name -> core.v1.TaskLog
+	51, // 22: core.v1.GetTaskLogsResponse.status:type_name -> core.v1.Status
+	27, // 23: core.v1.ListTaskTransitionsResponse.transitions:type_name -> core.v1.TaskTransition
+	51, // 24: core.v1.ListTaskTransitionsResponse.status:type_name -> core.v1.Status
+	52, // 25: core.v1.ListTaskResultsRequest.page:type_name -> core.v1.PageRequest
+	21, // 26: core.v1.ListTaskResultsResponse.results:type_name -> core.v1.ScanResult
+	53, // 27: core.v1.ListTaskResultsResponse.page:type_name -> core.v1.PageResponse
+	51, // 28: core.v1.ListTaskResultsResponse.status:type_name -> core.v1.Status
+	52, // 29: core.v1.ListScanResultsRequest.page:type_name -> core.v1.PageRequest
+	21, // 30: core.v1.ListScanResultsResponse.results:type_name -> core.v1.ScanResult
+	53, // 31: core.v1.ListScanResultsResponse.page:type_name -> core.v1.PageResponse
+	51, // 32: core.v1.ListScanResultsResponse.status:type_name -> core.v1.Status
+	52, // 33: core.v1.ListFindingsRequest.page:type_name -> core.v1.PageRequest
+	34, // 34: core.v1.ListFindingsResponse.findings:type_name -> core.v1.Finding
+	53, // 35: core.v1.ListFindingsResponse.page:type_name -> core.v1.PageResponse
+	51, // 36: core.v1.ListFindingsResponse.status:type_name -> core.v1.Status
+	34, // 37: core.v1.ReviewFindingResponse.finding:type_name -> core.v1.Finding
+	51, // 38: core.v1.ReviewFindingResponse.status:type_name -> core.v1.Status
+	1,  // 39: core.v1.GetAuthorizationBaselineResponse.active:type_name -> core.v1.AuthorizationBaseline
+	1,  // 40: core.v1.GetAuthorizationBaselineResponse.history:type_name -> core.v1.AuthorizationBaseline
+	51, // 41: core.v1.GetAuthorizationBaselineResponse.status:type_name -> core.v1.Status
+	1,  // 42: core.v1.CreateAuthorizationBaselineResponse.baseline:type_name -> core.v1.AuthorizationBaseline
+	51, // 43: core.v1.CreateAuthorizationBaselineResponse.status:type_name -> core.v1.Status
+	1,  // 44: core.v1.RevokeAuthorizationBaselineResponse.baseline:type_name -> core.v1.AuthorizationBaseline
+	51, // 45: core.v1.RevokeAuthorizationBaselineResponse.status:type_name -> core.v1.Status
+	2,  // 46: core.v1.GetTaskAuthorizationResponse.decision:type_name -> core.v1.AuthorizationDecision
+	3,  // 47: core.v1.GetTaskAuthorizationResponse.approval:type_name -> core.v1.ApprovalRequest
+	1,  // 48: core.v1.GetTaskAuthorizationResponse.baseline:type_name -> core.v1.AuthorizationBaseline
+	1,  // 49: core.v1.GetTaskAuthorizationResponse.current_baseline:type_name -> core.v1.AuthorizationBaseline
+	51, // 50: core.v1.GetTaskAuthorizationResponse.status:type_name -> core.v1.Status
+	54, // 51: core.v1.GetTaskAuthorizationResponse.plan:type_name -> core.v1.ExecutionPlan
+	55, // 52: core.v1.GetTaskAuthorizationResponse.plan_step:type_name -> core.v1.ExecutionPlanStep
+	3,  // 53: core.v1.ListApprovalRequestsResponse.approvals:type_name -> core.v1.ApprovalRequest
+	51, // 54: core.v1.ListApprovalRequestsResponse.status:type_name -> core.v1.Status
+	3,  // 55: core.v1.DecideApprovalResponse.approval:type_name -> core.v1.ApprovalRequest
+	51, // 56: core.v1.DecideApprovalResponse.status:type_name -> core.v1.Status
+	5,  // 57: core.v1.TaskService.CreateTask:input_type -> core.v1.CreateTaskRequest
+	7,  // 58: core.v1.TaskService.GetTask:input_type -> core.v1.GetTaskRequest
+	9,  // 59: core.v1.TaskService.ListTasks:input_type -> core.v1.ListTasksRequest
+	11, // 60: core.v1.TaskService.ListTaskAttempts:input_type -> core.v1.ListTaskAttemptsRequest
+	13, // 61: core.v1.TaskService.WatchTasks:input_type -> core.v1.WatchTasksRequest
+	15, // 62: core.v1.TaskService.CancelTask:input_type -> core.v1.TaskControlRequest
+	17, // 63: core.v1.TaskService.RetryTask:input_type -> core.v1.RetryTaskRequest
+	19, // 64: core.v1.TaskService.StartTask:input_type -> core.v1.StartTaskRequest
+	23, // 65: core.v1.TaskService.GetTaskOutput:input_type -> core.v1.GetTaskOutputRequest
+	25, // 66: core.v1.TaskService.GetTaskLogs:input_type -> core.v1.GetTaskLogsRequest
+	28, // 67: core.v1.TaskService.ListTaskTransitions:input_type -> core.v1.ListTaskTransitionsRequest
+	30, // 68: core.v1.TaskService.ListTaskResults:input_type -> core.v1.ListTaskResultsRequest
+	32, // 69: core.v1.TaskService.ListScanResults:input_type -> core.v1.ListScanResultsRequest
+	35, // 70: core.v1.TaskService.ListFindings:input_type -> core.v1.ListFindingsRequest
+	37, // 71: core.v1.TaskService.ReviewFinding:input_type -> core.v1.ReviewFindingRequest
+	39, // 72: core.v1.TaskService.GetAuthorizationBaseline:input_type -> core.v1.GetAuthorizationBaselineRequest
+	41, // 73: core.v1.TaskService.CreateAuthorizationBaseline:input_type -> core.v1.CreateAuthorizationBaselineRequest
+	43, // 74: core.v1.TaskService.RevokeAuthorizationBaseline:input_type -> core.v1.RevokeAuthorizationBaselineRequest
+	45, // 75: core.v1.TaskService.GetTaskAuthorization:input_type -> core.v1.GetTaskAuthorizationRequest
+	47, // 76: core.v1.TaskService.ListApprovalRequests:input_type -> core.v1.ListApprovalRequestsRequest
+	49, // 77: core.v1.TaskService.DecideApproval:input_type -> core.v1.DecideApprovalRequest
+	6,  // 78: core.v1.TaskService.CreateTask:output_type -> core.v1.CreateTaskResponse
+	8,  // 79: core.v1.TaskService.GetTask:output_type -> core.v1.GetTaskResponse
+	10, // 80: core.v1.TaskService.ListTasks:output_type -> core.v1.ListTasksResponse
+	12, // 81: core.v1.TaskService.ListTaskAttempts:output_type -> core.v1.ListTaskAttemptsResponse
+	14, // 82: core.v1.TaskService.WatchTasks:output_type -> core.v1.TaskEvent
+	16, // 83: core.v1.TaskService.CancelTask:output_type -> core.v1.TaskControlResponse
+	18, // 84: core.v1.TaskService.RetryTask:output_type -> core.v1.RetryTaskResponse
+	20, // 85: core.v1.TaskService.StartTask:output_type -> core.v1.StartTaskResponse
+	24, // 86: core.v1.TaskService.GetTaskOutput:output_type -> core.v1.GetTaskOutputResponse
+	26, // 87: core.v1.TaskService.GetTaskLogs:output_type -> core.v1.GetTaskLogsResponse
+	29, // 88: core.v1.TaskService.ListTaskTransitions:output_type -> core.v1.ListTaskTransitionsResponse
+	31, // 89: core.v1.TaskService.ListTaskResults:output_type -> core.v1.ListTaskResultsResponse
+	33, // 90: core.v1.TaskService.ListScanResults:output_type -> core.v1.ListScanResultsResponse
+	36, // 91: core.v1.TaskService.ListFindings:output_type -> core.v1.ListFindingsResponse
+	38, // 92: core.v1.TaskService.ReviewFinding:output_type -> core.v1.ReviewFindingResponse
+	40, // 93: core.v1.TaskService.GetAuthorizationBaseline:output_type -> core.v1.GetAuthorizationBaselineResponse
+	42, // 94: core.v1.TaskService.CreateAuthorizationBaseline:output_type -> core.v1.CreateAuthorizationBaselineResponse
+	44, // 95: core.v1.TaskService.RevokeAuthorizationBaseline:output_type -> core.v1.RevokeAuthorizationBaselineResponse
+	46, // 96: core.v1.TaskService.GetTaskAuthorization:output_type -> core.v1.GetTaskAuthorizationResponse
+	48, // 97: core.v1.TaskService.ListApprovalRequests:output_type -> core.v1.ListApprovalRequestsResponse
+	50, // 98: core.v1.TaskService.DecideApproval:output_type -> core.v1.DecideApprovalResponse
+	78, // [78:99] is the sub-list for method output_type
+	57, // [57:78] is the sub-list for method input_type
+	57, // [57:57] is the sub-list for extension type_name
+	57, // [57:57] is the sub-list for extension extendee
+	0,  // [0:57] is the sub-list for field type_name
 }
 
 func init() { file_core_v1_task_proto_init() }
@@ -2204,13 +4637,14 @@ func file_core_v1_task_proto_init() {
 		return
 	}
 	file_core_v1_common_proto_init()
+	file_core_v1_execution_plan_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_core_v1_task_proto_rawDesc), len(file_core_v1_task_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   28,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

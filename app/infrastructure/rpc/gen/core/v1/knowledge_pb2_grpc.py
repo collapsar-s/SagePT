@@ -114,6 +114,91 @@ class KnowledgeServiceStub:
                 request_serializer=core_dot_v1_dot_knowledge__pb2.ImportPayloadDataRequest.SerializeToString,
                 response_deserializer=core_dot_v1_dot_knowledge__pb2.ImportPayloadDataResponse.FromString,
                 _registered_method=True)
+        self.ListSelectablePlatformKnowledge = channel.unary_unary(
+                '/core.v1.KnowledgeService/ListSelectablePlatformKnowledge',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.ListSelectablePlatformKnowledgeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.ListSelectablePlatformKnowledgeResponse.FromString,
+                _registered_method=True)
+        self.ListKnowledgeSelections = channel.unary_unary(
+                '/core.v1.KnowledgeService/ListKnowledgeSelections',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.ListKnowledgeSelectionsRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.ListKnowledgeSelectionsResponse.FromString,
+                _registered_method=True)
+        self.SetKnowledgeSelection = channel.unary_unary(
+                '/core.v1.KnowledgeService/SetKnowledgeSelection',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.SetKnowledgeSelectionRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.SetKnowledgeSelectionResponse.FromString,
+                _registered_method=True)
+        self.CopyPlatformKnowledge = channel.unary_unary(
+                '/core.v1.KnowledgeService/CopyPlatformKnowledge',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.CopyPlatformKnowledgeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.CopyPlatformKnowledgeResponse.FromString,
+                _registered_method=True)
+        self.PublishProjectKnowledge = channel.unary_unary(
+                '/core.v1.KnowledgeService/PublishProjectKnowledge',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.PublishProjectKnowledgeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.PublishProjectKnowledgeResponse.FromString,
+                _registered_method=True)
+        self.GetKnowledgeScope = channel.unary_unary(
+                '/core.v1.KnowledgeService/GetKnowledgeScope',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.GetKnowledgeScopeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.GetKnowledgeScopeResponse.FromString,
+                _registered_method=True)
+        self.ListPlatformKnowledge = channel.unary_unary(
+                '/core.v1.KnowledgeService/ListPlatformKnowledge',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.ListPlatformKnowledgeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.ListPlatformKnowledgeResponse.FromString,
+                _registered_method=True)
+        self.SavePlatformKnowledgeDraft = channel.unary_unary(
+                '/core.v1.KnowledgeService/SavePlatformKnowledgeDraft',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.SavePlatformKnowledgeDraftRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.SavePlatformKnowledgeDraftResponse.FromString,
+                _registered_method=True)
+        self.PublishPlatformKnowledge = channel.unary_unary(
+                '/core.v1.KnowledgeService/PublishPlatformKnowledge',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.PublishPlatformKnowledgeRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.PublishPlatformKnowledgeResponse.FromString,
+                _registered_method=True)
+        self.WithdrawPlatformKnowledgeVersion = channel.unary_unary(
+                '/core.v1.KnowledgeService/WithdrawPlatformKnowledgeVersion',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.WithdrawPlatformKnowledgeVersionRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.WithdrawPlatformKnowledgeVersionResponse.FromString,
+                _registered_method=True)
+        self.DeletePlatformKnowledgeVersion = channel.unary_unary(
+                '/core.v1.KnowledgeService/DeletePlatformKnowledgeVersion',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.DeletePlatformKnowledgeVersionRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.DeletePlatformKnowledgeVersionResponse.FromString,
+                _registered_method=True)
+        self.GetPlatformKnowledgeVersion = channel.unary_unary(
+                '/core.v1.KnowledgeService/GetPlatformKnowledgeVersion',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.GetPlatformKnowledgeVersionRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.GetPlatformKnowledgeVersionResponse.FromString,
+                _registered_method=True)
+        self.RebuildPlatformKnowledgeIndex = channel.unary_unary(
+                '/core.v1.KnowledgeService/RebuildPlatformKnowledgeIndex',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.RebuildPlatformKnowledgeIndexRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.RebuildPlatformKnowledgeIndexResponse.FromString,
+                _registered_method=True)
+        self.ListQuarantineItems = channel.unary_unary(
+                '/core.v1.KnowledgeService/ListQuarantineItems',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.ListQuarantineItemsRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.ListQuarantineItemsResponse.FromString,
+                _registered_method=True)
+        self.GetQuarantineItem = channel.unary_unary(
+                '/core.v1.KnowledgeService/GetQuarantineItem',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.GetQuarantineItemRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.GetQuarantineItemResponse.FromString,
+                _registered_method=True)
+        self.DisposeQuarantineItem = channel.unary_unary(
+                '/core.v1.KnowledgeService/DisposeQuarantineItem',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.DisposeQuarantineItemRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.DisposeQuarantineItemResponse.FromString,
+                _registered_method=True)
+        self.GetIsolationStatus = channel.unary_unary(
+                '/core.v1.KnowledgeService/GetIsolationStatus',
+                request_serializer=core_dot_v1_dot_knowledge__pb2.GetIsolationStatusRequest.SerializeToString,
+                response_deserializer=core_dot_v1_dot_knowledge__pb2.GetIsolationStatusResponse.FromString,
+                _registered_method=True)
 
 
 class KnowledgeServiceServicer:
@@ -236,6 +321,111 @@ class KnowledgeServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListSelectablePlatformKnowledge(self, request, context):
+        """── P4 · 项目知识域（项目作用域）─────────────────────────────────────
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListKnowledgeSelections(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetKnowledgeSelection(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CopyPlatformKnowledge(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PublishProjectKnowledge(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetKnowledgeScope(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListPlatformKnowledge(self, request, context):
+        """── P4 · 平台知识管理（平台上下文，项目之外）──────────────────────────
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SavePlatformKnowledgeDraft(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PublishPlatformKnowledge(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def WithdrawPlatformKnowledgeVersion(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeletePlatformKnowledgeVersion(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetPlatformKnowledgeVersion(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RebuildPlatformKnowledgeIndex(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListQuarantineItems(self, request, context):
+        """── P4 · 迁移与待归类处置（平台上下文；最小入口，不是全局业务搜索）──
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetQuarantineItem(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DisposeQuarantineItem(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetIsolationStatus(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_KnowledgeServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -318,6 +508,91 @@ def add_KnowledgeServiceServicer_to_server(servicer, server):
                     servicer.ImportPayloadData,
                     request_deserializer=core_dot_v1_dot_knowledge__pb2.ImportPayloadDataRequest.FromString,
                     response_serializer=core_dot_v1_dot_knowledge__pb2.ImportPayloadDataResponse.SerializeToString,
+            ),
+            'ListSelectablePlatformKnowledge': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListSelectablePlatformKnowledge,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.ListSelectablePlatformKnowledgeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.ListSelectablePlatformKnowledgeResponse.SerializeToString,
+            ),
+            'ListKnowledgeSelections': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListKnowledgeSelections,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.ListKnowledgeSelectionsRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.ListKnowledgeSelectionsResponse.SerializeToString,
+            ),
+            'SetKnowledgeSelection': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetKnowledgeSelection,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.SetKnowledgeSelectionRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.SetKnowledgeSelectionResponse.SerializeToString,
+            ),
+            'CopyPlatformKnowledge': grpc.unary_unary_rpc_method_handler(
+                    servicer.CopyPlatformKnowledge,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.CopyPlatformKnowledgeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.CopyPlatformKnowledgeResponse.SerializeToString,
+            ),
+            'PublishProjectKnowledge': grpc.unary_unary_rpc_method_handler(
+                    servicer.PublishProjectKnowledge,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.PublishProjectKnowledgeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.PublishProjectKnowledgeResponse.SerializeToString,
+            ),
+            'GetKnowledgeScope': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetKnowledgeScope,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.GetKnowledgeScopeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.GetKnowledgeScopeResponse.SerializeToString,
+            ),
+            'ListPlatformKnowledge': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListPlatformKnowledge,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.ListPlatformKnowledgeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.ListPlatformKnowledgeResponse.SerializeToString,
+            ),
+            'SavePlatformKnowledgeDraft': grpc.unary_unary_rpc_method_handler(
+                    servicer.SavePlatformKnowledgeDraft,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.SavePlatformKnowledgeDraftRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.SavePlatformKnowledgeDraftResponse.SerializeToString,
+            ),
+            'PublishPlatformKnowledge': grpc.unary_unary_rpc_method_handler(
+                    servicer.PublishPlatformKnowledge,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.PublishPlatformKnowledgeRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.PublishPlatformKnowledgeResponse.SerializeToString,
+            ),
+            'WithdrawPlatformKnowledgeVersion': grpc.unary_unary_rpc_method_handler(
+                    servicer.WithdrawPlatformKnowledgeVersion,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.WithdrawPlatformKnowledgeVersionRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.WithdrawPlatformKnowledgeVersionResponse.SerializeToString,
+            ),
+            'DeletePlatformKnowledgeVersion': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeletePlatformKnowledgeVersion,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.DeletePlatformKnowledgeVersionRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.DeletePlatformKnowledgeVersionResponse.SerializeToString,
+            ),
+            'GetPlatformKnowledgeVersion': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetPlatformKnowledgeVersion,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.GetPlatformKnowledgeVersionRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.GetPlatformKnowledgeVersionResponse.SerializeToString,
+            ),
+            'RebuildPlatformKnowledgeIndex': grpc.unary_unary_rpc_method_handler(
+                    servicer.RebuildPlatformKnowledgeIndex,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.RebuildPlatformKnowledgeIndexRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.RebuildPlatformKnowledgeIndexResponse.SerializeToString,
+            ),
+            'ListQuarantineItems': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListQuarantineItems,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.ListQuarantineItemsRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.ListQuarantineItemsResponse.SerializeToString,
+            ),
+            'GetQuarantineItem': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetQuarantineItem,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.GetQuarantineItemRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.GetQuarantineItemResponse.SerializeToString,
+            ),
+            'DisposeQuarantineItem': grpc.unary_unary_rpc_method_handler(
+                    servicer.DisposeQuarantineItem,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.DisposeQuarantineItemRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.DisposeQuarantineItemResponse.SerializeToString,
+            ),
+            'GetIsolationStatus': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetIsolationStatus,
+                    request_deserializer=core_dot_v1_dot_knowledge__pb2.GetIsolationStatusRequest.FromString,
+                    response_serializer=core_dot_v1_dot_knowledge__pb2.GetIsolationStatusResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -752,6 +1027,465 @@ class KnowledgeService:
             '/core.v1.KnowledgeService/ImportPayloadData',
             core_dot_v1_dot_knowledge__pb2.ImportPayloadDataRequest.SerializeToString,
             core_dot_v1_dot_knowledge__pb2.ImportPayloadDataResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListSelectablePlatformKnowledge(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/ListSelectablePlatformKnowledge',
+            core_dot_v1_dot_knowledge__pb2.ListSelectablePlatformKnowledgeRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.ListSelectablePlatformKnowledgeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListKnowledgeSelections(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/ListKnowledgeSelections',
+            core_dot_v1_dot_knowledge__pb2.ListKnowledgeSelectionsRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.ListKnowledgeSelectionsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetKnowledgeSelection(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/SetKnowledgeSelection',
+            core_dot_v1_dot_knowledge__pb2.SetKnowledgeSelectionRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.SetKnowledgeSelectionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CopyPlatformKnowledge(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/CopyPlatformKnowledge',
+            core_dot_v1_dot_knowledge__pb2.CopyPlatformKnowledgeRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.CopyPlatformKnowledgeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PublishProjectKnowledge(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/PublishProjectKnowledge',
+            core_dot_v1_dot_knowledge__pb2.PublishProjectKnowledgeRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.PublishProjectKnowledgeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetKnowledgeScope(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/GetKnowledgeScope',
+            core_dot_v1_dot_knowledge__pb2.GetKnowledgeScopeRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.GetKnowledgeScopeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListPlatformKnowledge(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/ListPlatformKnowledge',
+            core_dot_v1_dot_knowledge__pb2.ListPlatformKnowledgeRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.ListPlatformKnowledgeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SavePlatformKnowledgeDraft(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/SavePlatformKnowledgeDraft',
+            core_dot_v1_dot_knowledge__pb2.SavePlatformKnowledgeDraftRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.SavePlatformKnowledgeDraftResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PublishPlatformKnowledge(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/PublishPlatformKnowledge',
+            core_dot_v1_dot_knowledge__pb2.PublishPlatformKnowledgeRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.PublishPlatformKnowledgeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WithdrawPlatformKnowledgeVersion(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/WithdrawPlatformKnowledgeVersion',
+            core_dot_v1_dot_knowledge__pb2.WithdrawPlatformKnowledgeVersionRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.WithdrawPlatformKnowledgeVersionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeletePlatformKnowledgeVersion(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/DeletePlatformKnowledgeVersion',
+            core_dot_v1_dot_knowledge__pb2.DeletePlatformKnowledgeVersionRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.DeletePlatformKnowledgeVersionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetPlatformKnowledgeVersion(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/GetPlatformKnowledgeVersion',
+            core_dot_v1_dot_knowledge__pb2.GetPlatformKnowledgeVersionRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.GetPlatformKnowledgeVersionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RebuildPlatformKnowledgeIndex(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/RebuildPlatformKnowledgeIndex',
+            core_dot_v1_dot_knowledge__pb2.RebuildPlatformKnowledgeIndexRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.RebuildPlatformKnowledgeIndexResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListQuarantineItems(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/ListQuarantineItems',
+            core_dot_v1_dot_knowledge__pb2.ListQuarantineItemsRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.ListQuarantineItemsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetQuarantineItem(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/GetQuarantineItem',
+            core_dot_v1_dot_knowledge__pb2.GetQuarantineItemRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.GetQuarantineItemResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DisposeQuarantineItem(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/DisposeQuarantineItem',
+            core_dot_v1_dot_knowledge__pb2.DisposeQuarantineItemRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.DisposeQuarantineItemResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetIsolationStatus(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/core.v1.KnowledgeService/GetIsolationStatus',
+            core_dot_v1_dot_knowledge__pb2.GetIsolationStatusRequest.SerializeToString,
+            core_dot_v1_dot_knowledge__pb2.GetIsolationStatusResponse.FromString,
             options,
             channel_credentials,
             insecure,

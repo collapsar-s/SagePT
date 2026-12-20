@@ -10,7 +10,6 @@ from ...widgets.button import SecondaryButton
 from ...components.table import Column
 from ...components.table_page import TablePage
 from ....services import services
-from ....services.session import ALL_PROJECTS
 from ....infrastructure.providers import backend as backend_state
 from ....infrastructure.providers.specs.recon import RECON_TYPES, TASK_STATUS_TONE, TYPE_ICON
 from ...theme import tokens
@@ -53,7 +52,6 @@ class ReconTasksView(TablePage):
             search_width=250,
             filters=[
                 ("status", ["全部状态", "等待中", "运行中", "已完成", "失败"]),
-                ("project", [ALL_PROJECTS, *services.recon.projects()]),
                 ("type", ["全部类型", *RECON_TYPES]),
             ],
             buttons=[batch_btn],
@@ -64,8 +62,6 @@ class ReconTasksView(TablePage):
         self.rowActivated.connect(self._on_row_activated)
         self.actionTriggered.connect(self._on_action)
         batch_btn.clicked.connect(lambda: self._show_batch_menu(batch_btn))
-        # 项目筛选跟随当前项目（初始对齐一次 + 订阅切换后同步）。
-        self.track_current_project(services.recon.projects)
         self.refresh()
 
     @staticmethod
@@ -92,11 +88,10 @@ class ReconTasksView(TablePage):
         # 统计卡与**列表同一口径**：两者都按同一个「项目」筛选值取数
         # （不跟的话会出现"卡片说 N 条、下面列表 0 条"的自相矛盾）。
         # 每次刷新都重算，不留在页面打开那一刻。
-        self.set_stats(services.recon.stats(project=self.filter_value("project")))
+        self.set_stats(services.recon.stats())
         rows = services.recon.tasks(
             keyword=self.search_text(),
             status=self.filter_value("status"),
-            project=self.filter_value("project"),
             type=self.filter_value("type"),
         )
         self.set_rows([{

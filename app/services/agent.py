@@ -70,7 +70,7 @@ class AgentService(Service):
         return self.provider.agent_trace(run_id)
 
     def run(
-        self, agent_id: str, goal: str, project_id: str, *,
+        self, agent_id: str, goal: str, *,
         channel_id: str = "", on_chunk: Any, on_note: Any,
         on_thinking: Any = lambda _delta: None,
         meta: dict[str, Any] | None = None,
@@ -83,7 +83,7 @@ class AgentService(Service):
         `meta` 若给了，首个事件一到就带 run_id —— 中止按钮在流中途就要知道停哪条。
         """
         return self.provider.agent_run(
-            agent_id, goal, project_id, channel_id=channel_id,
+            agent_id, goal, channel_id=channel_id,
             on_chunk=on_chunk, on_note=on_note, on_thinking=on_thinking, meta=meta)
 
     def resume(self, run_id: str, *, on_chunk: Any, on_note: Any,

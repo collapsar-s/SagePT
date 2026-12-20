@@ -36,7 +36,7 @@ SEARCH_STRATEGIES: list[str] = [
 
 #: 每页条数（2026-10-04 检索分页批，所有者拍板）：top_k 从"一次取几条"
 #: 变为"每页显示几条"，配合结果页码条；默认 10（界面 setCurrentText 钉）。
-#: 上限 50 与 AI 侧 rag.search 的单页硬顶（min(50)）同口径，不许再大。
+#: 上限 50 与核心混合检索的单页硬顶（min(50)）同口径，不许再大。
 TOP_K_OPTIONS: list[str] = ["5", "10", "20", "30", "50"]
 
 
@@ -75,6 +75,7 @@ COLLECTION_NAME: dict[str, str] = {
     "user_notes": "我的资料",
     "technique_knowledge": "攻击技法",
     "tool_manual": "工具手册",
+    "system_knowledge": "系统知识",
 }
 
 

@@ -653,6 +653,20 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
     font-weight: 600;
     letter-spacing: 0.4px;
 }
+QTextEdit#TemplateEditor { padding: 6px 8px; }
+QTextEdit#TemplateEditor[singleLine="true"] {
+    padding: 4px 8px;
+    min-height: 0;
+}
+#ConditionPreview {
+    background: $bg_subtle;
+    border: 1px solid $border;
+    border-radius: ${radius_md}px;
+    padding: 8px 10px;
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+}
+#ConditionPreview[ready="true"] { color: $text_primary; }
 
 /* ==================================================================
    23. 详情页
@@ -727,6 +741,19 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
     font-size: ${fs_tiny}px;
     background: transparent;
 }
+#PickerListScroll, #PickerListScroll > QWidget > QWidget {
+    background: transparent;
+}
+#PickerListScroll { border: none; }
+#PickerSelectionSummary {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#PickerSelectionSummary[selected="true"] {
+    color: $primary;
+    font-weight: 500;
+}
 
 #SettingLabel { color: $text_primary; font-size: ${fs_body}px; font-weight: 500; }
 #SettingDesc { color: $text_tertiary; font-size: ${fs_caption}px; }
@@ -784,6 +811,32 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
     color: $text_primary;
     font-family: $font_mono_stack;
     font-size: ${fs_caption}px;
+}
+/* AI 对话里的代码围栏：深色证据面板（参考图同款），不影响其他页面的 CodeBlock */
+#CodeBlock[variant="chat"] {
+    background: $code_panel_bg;
+    border: 1px solid $code_panel_border;
+}
+#CodeBlock[variant="chat"] #CodeBlockHeader {
+    background: $code_panel_header;
+    border-bottom: 1px solid $code_panel_border;
+}
+#CodeBlock[variant="chat"] #CodeBlockTitle {
+    color: $code_panel_muted;
+    font-family: $font_mono_stack;
+}
+#CodeBlock[variant="chat"] #CodeBlockBody {
+    color: $code_panel_fg;
+    background: transparent;
+}
+#CodeBlock[variant="chat"] QPushButton[role="ghost"] {
+    color: $code_panel_muted;
+    background: transparent;
+    border: none;
+}
+#CodeBlock[variant="chat"] QPushButton[role="ghost"]:hover {
+    color: $code_panel_fg;
+    background: $code_panel_header;
 }
 
 /* ==================================================================
@@ -856,6 +909,44 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
 #HistoryRow { border-radius: ${radius_md}px; }
 #HistoryRow:hover { background: $bg_hover; }
 #HistoryRowText { color: $text_primary; font-size: ${fs_body}px; }
+
+/* 输入框 `@` 能力候选（Qt.Popup，非模态；数据来自 Core 能力快照） */
+#MentionMenu {
+    background: $bg_surface;
+    border: 1px solid $border_strong;
+    border-radius: ${radius_lg}px;
+}
+#MentionSearch {
+    background: $bg_subtle;
+    border: 1px solid $border_input;
+    border-radius: ${radius_md}px;
+    padding: 4px 8px;
+    min-height: 26px;
+    color: $text_primary;
+    font-size: ${fs_caption}px;
+}
+#MentionSearch:focus { border-color: $primary; }
+#MentionHead { color: $text_primary; font-size: ${fs_caption}px; font-weight: 600; }
+#MentionCount { color: $text_tertiary; font-size: ${fs_tiny}px; }
+#MentionHint { color: $text_tertiary; font-size: ${fs_tiny}px; }
+#MentionScroll, #MentionBody { background: transparent; border: none; }
+#MentionGroup {
+    color: $text_tertiary;
+    font-size: ${fs_tiny}px;
+    font-weight: 600;
+    padding: 7px 8px 3px 8px;
+    background: transparent;
+}
+#MentionRow { background: transparent; border-radius: ${radius_md}px; }
+#MentionRow:hover, #MentionRow[active="true"] { background: $primary_soft; }
+#MentionTitle { color: $text_primary; font-size: ${fs_caption}px; background: transparent; }
+#MentionMeta { color: $text_tertiary; font-size: ${fs_tiny}px; background: transparent; }
+#MentionEmpty {
+    color: $text_tertiary;
+    font-size: ${fs_caption}px;
+    padding: 14px 10px;
+    background: transparent;
+}
 #ChatRole { color: $text_primary; font-size: ${fs_caption}px; font-weight: 600; }
 #ChatTime { color: $text_tertiary; font-size: ${fs_tiny}px; }
 #ChatSimulatedTag {
@@ -876,6 +967,83 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
 }
 #ChatText { color: $text_primary; font-size: ${fs_body}px; background: transparent; }
 #ChatListMarker { color: $text_tertiary; font-size: ${fs_body}px; background: transparent; }
+
+/* AI 回复的 Markdown 模板：标题 / 表格 / 列表 / 引用各有清晰层级 */
+#ChatMarkdown { background: transparent; }
+#ChatMarkdownParagraph {
+    color: $text_primary;
+    font-size: ${fs_body}px;
+    background: transparent;
+}
+#ChatMarkdownH1 {
+    color: $text_primary;
+    font-size: ${fs_h1}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ChatMarkdownH2 {
+    color: $text_primary;
+    font-size: ${fs_h2}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ChatMarkdownH3 {
+    color: $text_primary;
+    font-size: ${fs_h3}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ChatMarkdownH4 {
+    color: $text_secondary;
+    font-size: ${fs_body_lg}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ChatMarkdownList { background: transparent; }
+#ChatMarkdownListMarker {
+    color: $text_tertiary;
+    font-size: ${fs_body}px;
+    background: transparent;
+}
+#ChatMarkdownQuote {
+    background: $primary_soft;
+    border: none;
+    border-left: 3px solid $primary_border;
+    border-radius: ${radius_md}px;
+}
+#ChatMarkdownRule {
+    background: $divider;
+    border: none;
+}
+#ChatMarkdownTable {
+    background: $bg_surface;
+    border: 1px solid $border;
+    border-radius: ${radius_lg}px;
+}
+#ChatMarkdownTableScroll {
+    background: transparent;
+    border: none;
+}
+#ChatMarkdownTableCell {
+    background: transparent;
+    border: none;
+    border-right: 1px solid $divider;
+    border-bottom: 1px solid $divider;
+}
+#ChatMarkdownTableCell[header="true"] { background: $bg_subtle; }
+#ChatMarkdownTableCell[lastColumn="true"] { border-right: none; }
+#ChatMarkdownTableCell[lastRow="true"] { border-bottom: none; }
+#ChatMarkdownTableHeader {
+    color: $text_secondary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ChatMarkdownTableCellText {
+    color: $text_primary;
+    font-size: ${fs_body}px;
+    background: transparent;
+}
 #ChatSystemNote {
     color: $text_tertiary;
     font-size: ${fs_small}px;
@@ -884,6 +1052,37 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
     padding: 4px 12px;
 }
 #ChatTyping { color: $text_tertiary; font-size: ${fs_caption}px; }
+
+/* 能力工具结果卡：只展示白名单摘要，不铺完整工具输出 */
+#ChatToolResult {
+    background: $bg_subtle;
+    border: 1px solid $divider;
+    border-radius: ${radius_lg}px;
+}
+#ChatToolResult[tone="success"] { border-color: $success_soft; }
+#ChatToolResult[tone="warning"] { border-color: $warning_soft; }
+#ChatToolResult[tone="danger"] { border-color: $danger_soft; }
+#ChatToolResultTitle {
+    color: $text_primary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ChatToolResultSubtitle {
+    color: $text_tertiary;
+    font-size: ${fs_tiny}px;
+    background: transparent;
+}
+#ChatToolResultKey {
+    color: $text_tertiary;
+    font-size: ${fs_tiny}px;
+    background: transparent;
+}
+#ChatToolResultValue {
+    color: $text_primary;
+    font-size: ${fs_caption}px;
+    background: transparent;
+}
 
 /* 思考过程块（第十一批）：默认折叠可展开；不吐思考的模型没有这个块 */
 #ChatThinking {
@@ -966,7 +1165,7 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
 #SessionMeta { color: $text_tertiary; font-size: ${fs_tiny}px; background: transparent; }
 
 /* ---------------- 当前上下文 ---------------- */
-/* 2026-10-06 改版：三节各装进一张浅底分组卡片（原来只是裸标题 + 行，显得散）。
+/* 2026-10-06 改版：各节装进一张浅底分组卡片（原来只是裸标题 + 行，显得散）。
    2026-10-11（UI 同步批）：工作流右栏节点配置（InspectorCard）与它同款同值 ——
    两张卡共用一条规则（唯一真相源），要调观感两处一起变。 */
 #ContextCard, #InspectorCard {
@@ -978,6 +1177,24 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
     font-size: ${fs_small}px;
     font-weight: 600;
     background: transparent;
+}
+
+/* AI 权限：默认只列分类，点开才展开详细能力 */
+#CapabilityGroupRow {
+    background: transparent;
+    border-radius: ${radius_md}px;
+}
+#CapabilityGroupRow:hover { background: $bg_hover; }
+#CapabilityGroupRow:focus,
+#CapabilityGroupRow[expanded="true"] { background: $primary_soft; }
+#CapabilityGroupCount {
+    color: $text_tertiary;
+    font-size: ${fs_tiny}px;
+    background: transparent;
+}
+#CapabilityDetail {
+    background: $bg_surface;
+    border-radius: ${radius_md}px;
 }
 #ContextRow { border-radius: ${radius_md}px; background: transparent; }
 /* hover 用比 $bg_hover 更深一档的 $bg_muted_hover —— 卡片底已是 $bg_subtle，
@@ -1054,6 +1271,11 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
     font-weight: 600;
     background: transparent;
 }
+#InspectorSectionHeader {
+    background: transparent;
+    border-radius: ${radius_md}px;
+}
+#InspectorSectionHeader:hover { background: $bg_hover; }
 
 #FlowNode {
     background: $bg_surface;
@@ -1283,6 +1505,456 @@ QPushButton[role="page"]:disabled { color: $text_disabled; background: transpare
    ================================================================== */
 #TabStack { background: transparent; }
 #TabPane { background: transparent; }
+
+/* ==================================================================
+   27. 项目上下文分层：侧栏 / 顶栏 / 项目中心
+   ================================================================== */
+#ScopeSummary {
+    background: $primary_soft;
+    border: 1px solid $primary_border;
+    border-radius: ${radius_2xl}px;
+}
+#ScopeSummaryTitle {
+    color: $text_primary;
+    font-size: ${fs_body}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ScopeSummaryNote {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#SidebarGuide {
+    background: $bg_subtle;
+    border: 1px solid $border;
+    border-radius: ${radius_2xl}px;
+}
+#SidebarGuideTitle {
+    color: $text_secondary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+#SidebarGuideText {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#CurrentProjectCard {
+    background: $primary_soft;
+    border: 1px solid $primary_border;
+    border-radius: ${radius_2xl}px;
+}
+#CurrentProjectCard:hover { background: $primary_soft_hover; }
+#ProjectAvatar {
+    background: $primary;
+    color: $primary_fg;
+    border-radius: ${radius_lg}px;
+    font-size: ${fs_body_lg}px;
+    font-weight: 700;
+}
+#ProjectSwitchKicker {
+    color: $text_tertiary;
+    font-size: ${fs_tiny}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ProjectSwitchName {
+    color: $text_primary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ProjectSwitchState {
+    color: $text_secondary;
+    font-size: ${fs_tiny}px;
+    background: transparent;
+}
+#ProjectSwitchDot {
+    background: $success;
+    border-radius: 2px;
+}
+#NavSeparator { background: $divider; border: none; }
+
+#PlatformBadge {
+    background: $bg_subtle;
+    border: 1px solid $border;
+    border-radius: ${radius_lg}px;
+}
+#PlatformBadgeText {
+    color: $text_secondary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+
+#ProjectScroll, #ProjectScroll > QWidget > QWidget { background: transparent; }
+#ProjectScroll { border: none; }
+
+#ProjectEmptyHero {
+    background: $bg_surface;
+    border: 1px solid $border;
+    border-radius: ${radius_2xl}px;
+}
+#HeroEyebrow {
+    background: $primary_soft;
+    border: 1px solid $primary_border;
+    border-radius: ${radius_pill}px;
+}
+#HeroEyebrowText {
+    color: $primary;
+    font-size: ${fs_small}px;
+    font-weight: 600;
+    background: transparent;
+}
+#HeroTitle {
+    color: $text_primary;
+    font-size: ${fs_display}px;
+    font-weight: 700;
+    background: transparent;
+}
+#HeroDesc {
+    color: $text_secondary;
+    font-size: ${fs_body}px;
+    background: transparent;
+}
+#HeroTrust {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#JourneyStepNum {
+    background: $primary_soft;
+    color: $primary;
+    border-radius: ${radius_lg}px;
+    font-size: ${fs_small}px;
+    font-weight: 700;
+}
+#JourneyStepTitle {
+    color: $text_primary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+#JourneyStepDesc {
+    color: $text_tertiary;
+    font-size: ${fs_caption}px;
+    background: transparent;
+}
+#HeroVisual {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 $bg_subtle, stop:1 $primary_soft);
+    border-left: 1px solid $border;
+    border-top-right-radius: ${radius_2xl}px;
+    border-bottom-right-radius: ${radius_2xl}px;
+}
+#DemoWorkspaceCard {
+    background: $bg_surface;
+    border: 1px solid $primary_border;
+    border-radius: ${radius_xl}px;
+}
+#DemoFolder {
+    background: $primary;
+    border-radius: ${radius_lg}px;
+}
+#DemoTitle {
+    color: $text_primary;
+    font-size: ${fs_body}px;
+    font-weight: 700;
+    background: transparent;
+}
+#DemoSub {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#DemoModule {
+    background: $bg_subtle;
+    border: 1px solid $border;
+    border-radius: ${radius_lg}px;
+}
+#DemoModuleText {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    font-weight: 500;
+    background: transparent;
+}
+#DemoBoundary {
+    background: $primary_soft;
+    border-radius: ${radius_lg}px;
+}
+#DemoBoundaryText {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#FloatChip {
+    background: $bg_surface;
+    border: 1px solid $border;
+    border-radius: ${radius_lg}px;
+}
+#FloatChipText {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    font-weight: 600;
+    background: transparent;
+}
+#HeroGhostCard {
+    background: $bg_subtle;
+    border: 1px dashed $border_strong;
+    border-radius: ${radius_xl}px;
+}
+#HeroGhostText {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    font-weight: 600;
+    background: transparent;
+}
+#HeroGhostLine {
+    background: $border;
+    border-radius: 2px;
+}
+#BoundaryNote {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+
+#WorkspaceNotice {
+    background: $primary_soft;
+    border: 1px solid $primary_border;
+    border-radius: ${radius_2xl}px;
+}
+#NoticeIcon {
+    background: $bg_surface;
+    border: 1px solid $primary_border;
+    border-radius: ${radius_lg}px;
+}
+#NoticeTitle {
+    color: $text_primary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+#NoticeDesc {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+
+#ListTitle {
+    color: $text_primary;
+    font-size: ${fs_body_lg}px;
+    font-weight: 600;
+}
+#ProjectCountPill {
+    background: $bg_muted;
+    color: $text_secondary;
+    border-radius: ${radius_pill}px;
+    padding: 2px 8px;
+    font-size: ${fs_small}px;
+    font-weight: 600;
+}
+#ProjectTabs {
+    background: $bg_muted;
+    border: 1px solid $border;
+    border-radius: ${radius_lg}px;
+}
+QPushButton[role="project-tab"] {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: ${radius_md}px;
+    min-height: 24px;
+    padding: 0 10px;
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    font-weight: 500;
+}
+QPushButton[role="project-tab"]:hover {
+    background: $bg_hover;
+    color: $text_primary;
+}
+QPushButton[role="project-tab"][active="true"] {
+    background: $segment_active_bg;
+    border-color: $border;
+    color: $text_primary;
+    font-weight: 600;
+}
+#BatchBar {
+    background: $bg_subtle;
+    border: 1px solid $border;
+    border-radius: ${radius_lg}px;
+}
+#BatchCount {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    font-weight: 500;
+    background: transparent;
+}
+#ProjectCard {
+    background: $bg_surface;
+    border: 1px solid $border;
+    border-radius: ${radius_2xl}px;
+}
+#ProjectCard:hover { border-color: $primary_border; }
+#ProjectCard[archived="true"] { background: $bg_subtle; }
+#ProjectCardIcon {
+    background: $primary_soft;
+    border-radius: ${radius_lg}px;
+}
+#ProjectCardTitle {
+    color: $text_primary;
+    font-size: ${fs_body_lg}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ProjectCardDesc {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#ProjectCardUpdated {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#ArchivedToggle {
+    border-top: 1px solid $border;
+    background: transparent;
+}
+#ArchivedToggle:hover { background: $bg_hover; border-radius: ${radius_md}px; }
+#ArchivedTitle {
+    color: $text_secondary;
+    font-size: ${fs_caption}px;
+    font-weight: 500;
+    background: transparent;
+}
+#ArchivedNote {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#ArchivedAction {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+
+/* ==================================================================
+   28. 项目工作空间仪表盘
+   ================================================================== */
+#ScopeKicker {
+    color: $primary;
+    font-size: ${fs_small}px;
+    font-weight: 600;
+    background: transparent;
+}
+#WorkspacePageTitle {
+    color: $text_primary;
+    font-size: ${fs_display}px;
+    font-weight: 700;
+    background: transparent;
+}
+#MetricCard {
+    background: $bg_surface;
+    border: 1px solid $border;
+    border-radius: ${radius_2xl}px;
+}
+#MetricIcon {
+    background: $bg_subtle;
+    border-radius: ${radius_lg}px;
+}
+#MetricIcon[tone="primary"] { background: $primary_soft; }
+#MetricIcon[tone="danger"] { background: $danger_soft; }
+#MetricIcon[tone="success"] { background: $success_soft; }
+#MetricIcon[tone="purple"] { background: $purple_soft; }
+#MetricIcon[tone="warning"] { background: $warning_soft; }
+#MetricLabel {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    font-weight: 500;
+    background: transparent;
+}
+#MetricValue {
+    color: $text_primary;
+    font-size: ${fs_display}px;
+    font-weight: 700;
+    background: transparent;
+}
+#MetricHint {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#TaskTableHeader {
+    background: $bg_subtle;
+    border-radius: ${radius_md}px;
+}
+#TaskHeaderLabel {
+    color: $text_tertiary;
+    font-size: ${fs_tiny}px;
+    font-weight: 500;
+    background: transparent;
+}
+#TaskRow {
+    border-bottom: 1px solid $divider;
+    background: transparent;
+}
+#TaskRow:hover { background: $bg_subtle; }
+#TaskRowTitle {
+    color: $text_primary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+#TaskRowSub {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#TaskCell {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#PanelFooterText {
+    color: $text_tertiary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#ScopePanel {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 $bg_subtle, stop:1 $primary_soft);
+    border: 1px solid $primary_border;
+    border-radius: ${radius_2xl}px;
+}
+#ScopePanelHead {
+    color: $text_secondary;
+    font-size: ${fs_caption}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ScopePanelTitle {
+    color: $text_primary;
+    font-size: ${fs_h2}px;
+    font-weight: 600;
+    background: transparent;
+}
+#ScopePanelText {
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    background: transparent;
+}
+#ScopeTag {
+    background: $bg_surface;
+    border: 1px solid $primary_border;
+    border-radius: ${radius_sm}px;
+    padding: 3px 7px;
+    color: $text_secondary;
+    font-size: ${fs_small}px;
+    font-weight: 500;
+}
 """
 )
 

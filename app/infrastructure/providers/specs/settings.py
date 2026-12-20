@@ -58,7 +58,7 @@ BASIC_GROUPS: list[dict[str, Any]] = [
             {"label": "界面密度", "kind": "select", "pref": "ui_density",
              "description": "影响表格行高与卡片内边距；改完立刻生效"},
             {"label": "启动时打开", "kind": "select", "pref": "startup_page",
-             "description": "应用启动后的默认落地页"},
+             "description": "打开项目后默认进入的工作空间页；应用启动始终先到项目入口"},
         ],
     },
     {
@@ -570,6 +570,8 @@ OPEN_SOURCE: list[dict[str, str]] = [
      "license": "Apache-2.0", "usage": "界面与核心之间的本机通信"},
     {"name": "httpx（Python 库）", "version_from": versions.SOURCE_HTTPX,
      "license": "BSD-3-Clause", "usage": "AI 层调用模型服务（出网唯一出口）"},
+    {"name": "markdown-it-py", "version_from": versions.SOURCE_MARKDOWN_IT,
+     "license": "MIT", "usage": "AI 回复的 Markdown 结构解析（表格 / 代码围栏 / 列表）"},
     {"name": "ChromaDB", "version_from": versions.SOURCE_CHROMADB,
      "license": "Apache-2.0", "usage": "向量存储与检索（Python 层独占）"},
     {"name": "ONNX Runtime", "version_from": versions.SOURCE_ONNXRUNTIME,
@@ -603,9 +605,7 @@ OPEN_SOURCE: list[dict[str, str]] = [
 #   · 现在四条**全部指向本机真实存在的文件**，且点击真的打开（不再是弹"尚未实现"）。
 ABOUT_LINKS: list[dict[str, str]] = [
     {"label": "项目说明", "icon": "book-open", "target": "README.md"},
-    {"label": "系统设计方案（现行 V6.2）", "icon": "file-text",
-     "target": "docs/SagePT_系统总体设计方案_V6.2.md"},
-    {"label": "后续任务安排（现行 V1.2）", "icon": "list",
-     "target": "docs/development/SagePT_后续任务安排_V1.2.md"},
+    {"label": "使用说明书", "icon": "book-open", "target": "docs/SagePT_使用说明书_V1.0.md"},
+    {"label": "0.2.0 更新说明", "icon": "file-text", "target": "docs/update_note/v0.2.0.md"},
     {"label": "文档目录", "icon": "folder", "target": "docs/README.md"},
 ]

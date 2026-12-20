@@ -8,7 +8,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Workflow(_message.Message):
-    __slots__ = ("id", "project_id", "name", "description", "trigger_type", "definition", "version", "status", "created_at", "updated_at", "node_count", "run_count", "last_run_at")
+    __slots__ = ("id", "project_id", "name", "description", "trigger_type", "definition", "version", "status", "created_at", "updated_at", "node_count", "run_count", "last_run_at", "inputs_declared", "inputs", "requires_project")
     ID_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -22,6 +22,9 @@ class Workflow(_message.Message):
     NODE_COUNT_FIELD_NUMBER: _ClassVar[int]
     RUN_COUNT_FIELD_NUMBER: _ClassVar[int]
     LAST_RUN_AT_FIELD_NUMBER: _ClassVar[int]
+    INPUTS_DECLARED_FIELD_NUMBER: _ClassVar[int]
+    INPUTS_FIELD_NUMBER: _ClassVar[int]
+    REQUIRES_PROJECT_FIELD_NUMBER: _ClassVar[int]
     id: str
     project_id: str
     name: str
@@ -35,7 +38,24 @@ class Workflow(_message.Message):
     node_count: int
     run_count: int
     last_run_at: str
-    def __init__(self, id: _Optional[str] = ..., project_id: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., trigger_type: _Optional[str] = ..., definition: _Optional[str] = ..., version: _Optional[int] = ..., status: _Optional[str] = ..., created_at: _Optional[str] = ..., updated_at: _Optional[str] = ..., node_count: _Optional[int] = ..., run_count: _Optional[int] = ..., last_run_at: _Optional[str] = ...) -> None: ...
+    inputs_declared: bool
+    inputs: _containers.RepeatedCompositeFieldContainer[WorkflowInput]
+    requires_project: bool
+    def __init__(self, id: _Optional[str] = ..., project_id: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., trigger_type: _Optional[str] = ..., definition: _Optional[str] = ..., version: _Optional[int] = ..., status: _Optional[str] = ..., created_at: _Optional[str] = ..., updated_at: _Optional[str] = ..., node_count: _Optional[int] = ..., run_count: _Optional[int] = ..., last_run_at: _Optional[str] = ..., inputs_declared: _Optional[bool] = ..., inputs: _Optional[_Iterable[_Union[WorkflowInput, _Mapping]]] = ..., requires_project: _Optional[bool] = ...) -> None: ...
+
+class WorkflowInput(_message.Message):
+    __slots__ = ("name", "type", "required", "default_json", "description")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    TYPE_FIELD_NUMBER: _ClassVar[int]
+    REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_JSON_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    type: str
+    required: bool
+    default_json: str
+    description: str
+    def __init__(self, name: _Optional[str] = ..., type: _Optional[str] = ..., required: _Optional[bool] = ..., default_json: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
 
 class WorkflowNode(_message.Message):
     __slots__ = ("id", "type", "title", "config", "output_fields", "position", "width")
@@ -165,14 +185,12 @@ class WorkflowEdge(_message.Message):
     def __init__(self, to: _Optional[str] = ..., label: _Optional[str] = ..., **kwargs) -> None: ...
 
 class CreateWorkflowRequest(_message.Message):
-    __slots__ = ("name", "description", "project_id")
+    __slots__ = ("name", "description")
     NAME_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     name: str
     description: str
-    project_id: str
-    def __init__(self, name: _Optional[str] = ..., description: _Optional[str] = ..., project_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
 
 class CreateWorkflowResponse(_message.Message):
     __slots__ = ("workflow", "status")
@@ -231,7 +249,7 @@ class ListWorkflowRunsRequest(_message.Message):
     def __init__(self, keyword: _Optional[str] = ..., status: _Optional[str] = ..., trigger: _Optional[str] = ..., workflow_id: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class WorkflowRun(_message.Message):
-    __slots__ = ("id", "workflow_id", "workflow_name", "trigger_type", "status", "settled_nodes", "total_nodes", "error", "created_at", "finished_at", "project_id", "input")
+    __slots__ = ("id", "workflow_id", "workflow_name", "trigger_type", "status", "settled_nodes", "total_nodes", "error", "created_at", "finished_at", "project_id", "input", "resumed_from_run_id", "resumed_from_step_id", "resume_target_node_id", "active_task_count")
     ID_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
     WORKFLOW_NAME_FIELD_NUMBER: _ClassVar[int]
@@ -244,6 +262,10 @@ class WorkflowRun(_message.Message):
     FINISHED_AT_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     INPUT_FIELD_NUMBER: _ClassVar[int]
+    RESUMED_FROM_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    RESUMED_FROM_STEP_ID_FIELD_NUMBER: _ClassVar[int]
+    RESUME_TARGET_NODE_ID_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_TASK_COUNT_FIELD_NUMBER: _ClassVar[int]
     id: str
     workflow_id: str
     workflow_name: str
@@ -256,7 +278,11 @@ class WorkflowRun(_message.Message):
     finished_at: str
     project_id: str
     input: str
-    def __init__(self, id: _Optional[str] = ..., workflow_id: _Optional[str] = ..., workflow_name: _Optional[str] = ..., trigger_type: _Optional[str] = ..., status: _Optional[str] = ..., settled_nodes: _Optional[int] = ..., total_nodes: _Optional[int] = ..., error: _Optional[str] = ..., created_at: _Optional[str] = ..., finished_at: _Optional[str] = ..., project_id: _Optional[str] = ..., input: _Optional[str] = ...) -> None: ...
+    resumed_from_run_id: str
+    resumed_from_step_id: str
+    resume_target_node_id: str
+    active_task_count: int
+    def __init__(self, id: _Optional[str] = ..., workflow_id: _Optional[str] = ..., workflow_name: _Optional[str] = ..., trigger_type: _Optional[str] = ..., status: _Optional[str] = ..., settled_nodes: _Optional[int] = ..., total_nodes: _Optional[int] = ..., error: _Optional[str] = ..., created_at: _Optional[str] = ..., finished_at: _Optional[str] = ..., project_id: _Optional[str] = ..., input: _Optional[str] = ..., resumed_from_run_id: _Optional[str] = ..., resumed_from_step_id: _Optional[str] = ..., resume_target_node_id: _Optional[str] = ..., active_task_count: _Optional[int] = ...) -> None: ...
 
 class ListWorkflowRunsResponse(_message.Message):
     __slots__ = ("runs", "page", "status")
@@ -269,18 +295,18 @@ class ListWorkflowRunsResponse(_message.Message):
     def __init__(self, runs: _Optional[_Iterable[_Union[WorkflowRun, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageResponse, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
 
 class RunWorkflowRequest(_message.Message):
-    __slots__ = ("workflow_id", "project_id", "target", "ports", "loop_overrides")
+    __slots__ = ("workflow_id", "target", "ports", "loop_overrides", "input_json")
     WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     PORTS_FIELD_NUMBER: _ClassVar[int]
     LOOP_OVERRIDES_FIELD_NUMBER: _ClassVar[int]
+    INPUT_JSON_FIELD_NUMBER: _ClassVar[int]
     workflow_id: str
-    project_id: str
     target: str
     ports: _containers.RepeatedScalarFieldContainer[int]
     loop_overrides: _containers.RepeatedCompositeFieldContainer[LoopOverride]
-    def __init__(self, workflow_id: _Optional[str] = ..., project_id: _Optional[str] = ..., target: _Optional[str] = ..., ports: _Optional[_Iterable[int]] = ..., loop_overrides: _Optional[_Iterable[_Union[LoopOverride, _Mapping]]] = ...) -> None: ...
+    input_json: str
+    def __init__(self, workflow_id: _Optional[str] = ..., target: _Optional[str] = ..., ports: _Optional[_Iterable[int]] = ..., loop_overrides: _Optional[_Iterable[_Union[LoopOverride, _Mapping]]] = ..., input_json: _Optional[str] = ...) -> None: ...
 
 class LoopOverride(_message.Message):
     __slots__ = ("node_id", "items_json")
@@ -299,14 +325,16 @@ class RunWorkflowResponse(_message.Message):
     def __init__(self, run: _Optional[_Union[WorkflowRun, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
 
 class DryRunWorkflowRequest(_message.Message):
-    __slots__ = ("workflow_id", "target", "ports")
+    __slots__ = ("workflow_id", "target", "ports", "input_json")
     WORKFLOW_ID_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     PORTS_FIELD_NUMBER: _ClassVar[int]
+    INPUT_JSON_FIELD_NUMBER: _ClassVar[int]
     workflow_id: str
     target: str
     ports: _containers.RepeatedScalarFieldContainer[int]
-    def __init__(self, workflow_id: _Optional[str] = ..., target: _Optional[str] = ..., ports: _Optional[_Iterable[int]] = ...) -> None: ...
+    input_json: str
+    def __init__(self, workflow_id: _Optional[str] = ..., target: _Optional[str] = ..., ports: _Optional[_Iterable[int]] = ..., input_json: _Optional[str] = ...) -> None: ...
 
 class DryRunWorkflowResponse(_message.Message):
     __slots__ = ("nodes", "output", "run_status", "error", "status")
@@ -353,14 +381,80 @@ class WorkflowNodeState(_message.Message):
     def __init__(self, node_id: _Optional[str] = ..., type: _Optional[str] = ..., title: _Optional[str] = ..., status: _Optional[str] = ..., started_at: _Optional[str] = ..., finished_at: _Optional[str] = ..., duration_ms: _Optional[int] = ..., error_code: _Optional[str] = ..., error: _Optional[str] = ..., reason: _Optional[str] = ..., task_id: _Optional[str] = ..., output: _Optional[str] = ..., simulated: _Optional[bool] = ...) -> None: ...
 
 class WorkflowRunDetail(_message.Message):
-    __slots__ = ("nodes", "output", "error")
+    __slots__ = ("nodes", "output", "error", "steps", "allowed_actions", "active_task_count")
     NODES_FIELD_NUMBER: _ClassVar[int]
     OUTPUT_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    STEPS_FIELD_NUMBER: _ClassVar[int]
+    ALLOWED_ACTIONS_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_TASK_COUNT_FIELD_NUMBER: _ClassVar[int]
     nodes: _containers.RepeatedCompositeFieldContainer[WorkflowNodeState]
     output: str
     error: str
-    def __init__(self, nodes: _Optional[_Iterable[_Union[WorkflowNodeState, _Mapping]]] = ..., output: _Optional[str] = ..., error: _Optional[str] = ...) -> None: ...
+    steps: _containers.RepeatedCompositeFieldContainer[WorkflowStep]
+    allowed_actions: _containers.RepeatedScalarFieldContainer[str]
+    active_task_count: int
+    def __init__(self, nodes: _Optional[_Iterable[_Union[WorkflowNodeState, _Mapping]]] = ..., output: _Optional[str] = ..., error: _Optional[str] = ..., steps: _Optional[_Iterable[_Union[WorkflowStep, _Mapping]]] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., active_task_count: _Optional[int] = ...) -> None: ...
+
+class WorkflowStep(_message.Message):
+    __slots__ = ("id", "node_id", "parent_step_id", "iteration_index", "title", "type", "status", "reason", "error_code", "error", "input_sources", "result_summary", "output", "decision", "result_origin", "origin_run_id", "origin_step_id", "origin_time", "started_at", "finished_at", "duration_ms", "tasks")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NODE_ID_FIELD_NUMBER: _ClassVar[int]
+    PARENT_STEP_ID_FIELD_NUMBER: _ClassVar[int]
+    ITERATION_INDEX_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    TYPE_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    ERROR_CODE_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    INPUT_SOURCES_FIELD_NUMBER: _ClassVar[int]
+    RESULT_SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    DECISION_FIELD_NUMBER: _ClassVar[int]
+    RESULT_ORIGIN_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_STEP_ID_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_TIME_FIELD_NUMBER: _ClassVar[int]
+    STARTED_AT_FIELD_NUMBER: _ClassVar[int]
+    FINISHED_AT_FIELD_NUMBER: _ClassVar[int]
+    DURATION_MS_FIELD_NUMBER: _ClassVar[int]
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    node_id: str
+    parent_step_id: str
+    iteration_index: int
+    title: str
+    type: str
+    status: str
+    reason: str
+    error_code: str
+    error: str
+    input_sources: str
+    result_summary: str
+    output: str
+    decision: str
+    result_origin: str
+    origin_run_id: str
+    origin_step_id: str
+    origin_time: str
+    started_at: str
+    finished_at: str
+    duration_ms: int
+    tasks: _containers.RepeatedCompositeFieldContainer[WorkflowStepTask]
+    def __init__(self, id: _Optional[str] = ..., node_id: _Optional[str] = ..., parent_step_id: _Optional[str] = ..., iteration_index: _Optional[int] = ..., title: _Optional[str] = ..., type: _Optional[str] = ..., status: _Optional[str] = ..., reason: _Optional[str] = ..., error_code: _Optional[str] = ..., error: _Optional[str] = ..., input_sources: _Optional[str] = ..., result_summary: _Optional[str] = ..., output: _Optional[str] = ..., decision: _Optional[str] = ..., result_origin: _Optional[str] = ..., origin_run_id: _Optional[str] = ..., origin_step_id: _Optional[str] = ..., origin_time: _Optional[str] = ..., started_at: _Optional[str] = ..., finished_at: _Optional[str] = ..., duration_ms: _Optional[int] = ..., tasks: _Optional[_Iterable[_Union[WorkflowStepTask, _Mapping]]] = ...) -> None: ...
+
+class WorkflowStepTask(_message.Message):
+    __slots__ = ("task_id", "relation", "cancel_requested_at", "cancel_result")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RELATION_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_REQUESTED_AT_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_RESULT_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    relation: str
+    cancel_requested_at: str
+    cancel_result: str
+    def __init__(self, task_id: _Optional[str] = ..., relation: _Optional[str] = ..., cancel_requested_at: _Optional[str] = ..., cancel_result: _Optional[str] = ...) -> None: ...
 
 class GetWorkflowRunRequest(_message.Message):
     __slots__ = ("id",)
@@ -385,6 +479,60 @@ class CancelWorkflowRunRequest(_message.Message):
     def __init__(self, id: _Optional[str] = ...) -> None: ...
 
 class CancelWorkflowRunResponse(_message.Message):
+    __slots__ = ("run", "status")
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    run: WorkflowRun
+    status: _common_pb2.Status
+    def __init__(self, run: _Optional[_Union[WorkflowRun, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
+
+class StopWorkflowRunRequest(_message.Message):
+    __slots__ = ("id", "cancel_tasks")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_TASKS_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    cancel_tasks: bool
+    def __init__(self, id: _Optional[str] = ..., cancel_tasks: _Optional[bool] = ...) -> None: ...
+
+class StopWorkflowRunResponse(_message.Message):
+    __slots__ = ("run", "status")
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    run: WorkflowRun
+    status: _common_pb2.Status
+    def __init__(self, run: _Optional[_Union[WorkflowRun, _Mapping]] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
+
+class PreviewWorkflowResumeRequest(_message.Message):
+    __slots__ = ("run_id", "step_id")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_ID_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    step_id: str
+    def __init__(self, run_id: _Optional[str] = ..., step_id: _Optional[str] = ...) -> None: ...
+
+class PreviewWorkflowResumeResponse(_message.Message):
+    __slots__ = ("allowed", "warnings", "reason", "status")
+    ALLOWED_FIELD_NUMBER: _ClassVar[int]
+    WARNINGS_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    allowed: bool
+    warnings: _containers.RepeatedScalarFieldContainer[str]
+    reason: str
+    status: _common_pb2.Status
+    def __init__(self, allowed: _Optional[bool] = ..., warnings: _Optional[_Iterable[str]] = ..., reason: _Optional[str] = ..., status: _Optional[_Union[_common_pb2.Status, _Mapping]] = ...) -> None: ...
+
+class ResumeWorkflowRunRequest(_message.Message):
+    __slots__ = ("run_id", "step_id", "confirm")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_ID_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    step_id: str
+    confirm: bool
+    def __init__(self, run_id: _Optional[str] = ..., step_id: _Optional[str] = ..., confirm: _Optional[bool] = ...) -> None: ...
+
+class ResumeWorkflowRunResponse(_message.Message):
     __slots__ = ("run", "status")
     RUN_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]

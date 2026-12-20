@@ -63,6 +63,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sagept/sagept/core/internal/status"
 )
 
 // 资产类型常量：设计 §6.2.4 的 13 类里，本文件落这几类（端口 / 子域名见 assets.go）。
@@ -216,6 +217,16 @@ func (s *Store) IngestFindingsTx(ctx context.Context, tx *sql.Tx, taskID string,
 	now := time.Now().UTC().Format(time.RFC3339)
 	created := 0
 	for _, f := range findings {
+		projectID, serr := scopeProjectID(ctx, f.ProjectID)
+		if serr != nil {
+			return created, serr
+		}
+		if projectID != "" {
+			f.ProjectID = projectID
+		}
+		if strings.TrimSpace(f.ProjectID) == "" {
+			return created, status.InvalidArgument("发现结果缺少项目归属")
+		}
 		specs := assetsFromFinding(f)
 		if len(specs) == 0 {
 			continue // 该类不走自动沉淀（子域名走人工确认 / dir 本批不沉淀）

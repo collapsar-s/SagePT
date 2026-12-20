@@ -171,12 +171,9 @@ func TestCountTasksByStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	all, err := s.CountTasksByStatus(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if all["pending"] != 1 || all["cancelled"] != 1 {
-		t.Fatalf("统计不符：%v", all)
+	// P5：空 projectID 不再代表全平台，任务状态统计必须绑定项目。
+	if _, serr := s.CountTasksByStatus(ctx, ""); serr == nil {
+		t.Fatal("空 projectID 的任务状态统计必须 fail-closed")
 	}
 
 	byProject, err := s.CountTasksByStatus(ctx, p.ID)

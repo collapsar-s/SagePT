@@ -12,13 +12,14 @@ type eventServer struct {
 	deps Deps
 }
 
-// SubscribeEvents 是全局事件订阅：一次订阅后所有状态变化由此推送。
-//
-// 为什么必须有全局入口（§8.1 的接口归属缺口说明）：
-// 只有 WatchTasks / WatchWorkflowRun 时，审批、审计降级、代理异常、AI 降级
-// 这几类变化没有任何推送通道 —— 而它们恰恰是最需要立刻看到的那几类。
+// SubscribeEvents 是当前项目的事件订阅：核心按项目作用域分区发布与过滤。
+// 不再存在不携带项目即可订阅全部项目业务事件的形态。
 func (s *eventServer) SubscribeEvents(req *pb.SubscribeEventsRequest, stream pb.EventService_SubscribeEventsServer) error {
-	ch, cancel := s.deps.Bus.Subscribe(stream.Context(), req.GetTypes(), req.GetProjectId())
+	projectID, serr := projectIDFromContext(stream.Context())
+	if serr != nil {
+		return scopeGrpcError(serr)
+	}
+	ch, cancel := s.deps.Bus.Subscribe(stream.Context(), req.GetTypes(), projectID)
 	defer cancel()
 
 	for {
@@ -38,8 +39,12 @@ func (s *eventServer) SubscribeEvents(req *pb.SubscribeEventsRequest, stream pb.
 
 // GetRecentEvents 用于断线补拉。事件本身不持久化 —— 它是"通知"，
 // 真相在各业务表里；所以补拉只能覆盖进程内保留的那一段。
-func (s *eventServer) GetRecentEvents(_ context.Context, req *pb.GetRecentEventsRequest) (*pb.GetRecentEventsResponse, error) {
-	recent := s.deps.Bus.Recent(req.GetSinceUtc(), int(req.GetLimit()))
+func (s *eventServer) GetRecentEvents(ctx context.Context, req *pb.GetRecentEventsRequest) (*pb.GetRecentEventsResponse, error) {
+	projectID, serr := projectIDFromContext(ctx)
+	if serr != nil {
+		return &pb.GetRecentEventsResponse{Status: ToPB(serr)}, nil
+	}
+	recent := s.deps.Bus.RecentForProject(req.GetSinceUtc(), int(req.GetLimit()), projectID)
 	out := &pb.GetRecentEventsResponse{Status: OK()}
 	for _, e := range recent {
 		out.Events = append(out.Events, toPBEvent(e))

@@ -41,6 +41,11 @@ type NodeState struct {
 	// 界面据此把徽标显示为「占位」而不是「成功」，条件结论也要注明"基于占位产出"。
 	// ⚠️ 只增不改规矩下的新增字段：旧记录没有它 = false = 真实运行，语义不变。
 	Simulated bool `json:"simulated,omitempty"`
+	// ResultOrigin 在续跑运行里区分本次计算与沿用历史结果。
+	ResultOrigin string `json:"result_origin,omitempty"`
+	OriginRunID  string `json:"origin_run_id,omitempty"`
+	OriginStepID string `json:"origin_step_id,omitempty"`
+	OriginTime   string `json:"origin_time,omitempty"`
 }
 
 // RunMetrics 是一次运行的指标。

@@ -250,8 +250,26 @@ func staticResolveRef(path string, g *Graph) (any, *Error) {
 
 	switch root {
 	case "input":
-		// 运行入参的形状由 RunWorkflow 的契约定：target 字符串、ports 列表。
-		// 其余入参核心不认识（不猜），静态放过。
+		if g != nil && g.Def != nil && g.Def.InputsDeclared() {
+			for _, in := range *g.Def.Inputs {
+				if len(rest) == 1 && rest[0] == in.Name {
+					switch in.Type {
+					case InputTypeString, InputTypeStringList:
+						if in.Type == InputTypeString {
+							return typedUnknown{typ: tools.OutString}, nil
+						}
+						return typedUnknown{typ: tools.OutList}, nil
+					case InputTypeNumber:
+						return typedUnknown{typ: tools.OutNumber}, nil
+					case InputTypeBoolean:
+						return typedUnknown{typ: tools.OutBool}, nil
+					}
+				}
+			}
+			return nil, &Error{Code: CodeRefUnknown,
+				Message: fmt.Sprintf("引用 {{%s}} 使用了未声明的输入", path)}
+		}
+		// 兼容旧流程：target 字符串、ports 列表。
 		if len(rest) == 1 {
 			switch rest[0] {
 			case "target":
@@ -685,6 +703,9 @@ func CheckConditionExpr(src string, g *Graph) []Issue {
 	}
 	if _, unknown := res.(unknownVal); unknown {
 		return nil // 判不了，不拦
+	}
+	if typed, ok := res.(typedUnknown); ok && typed.typ == tools.OutBool {
+		return nil
 	}
 	if _, ok := res.(bool); !ok {
 		return []Issue{{Code: CodeTypeMismatch, Level: LevelError,

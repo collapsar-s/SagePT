@@ -53,7 +53,7 @@ _AUDIT_HEADER_HEIGHT = 38
 #: 三个筛选下拉的（键, 显示名, 取数方法）。显示名是给人看的，落库代号在
 #: `_audit_options` 里按下标一一对应 —— 见 `_audit_card` 的说明。
 _AUDIT_FILTERS: tuple[tuple[str, str], ...] = (
-    ("project", "全部项目"),
+    ("project", "当前项目"),
     ("event_type", "全部类型"),
     ("actor", "全部操作者"),
 )
@@ -594,7 +594,7 @@ class LogSettingsView(SettingGroupsView):
         head_lay.setSpacing(10)
         head_lay.addWidget(CardHeader(
             "审计记录", icon="activity", icon_color=tokens.PALETTE["primary"],
-            subtitle="谁在什么时候做了什么 —— 全部项目的操作记录，可按三项筛选",
+            subtitle="项目操作记录只在对应项目工作空间查看；平台设置不提供跨项目内容浏览",
         ))
 
         filter_row = QWidget()
@@ -665,8 +665,7 @@ class LogSettingsView(SettingGroupsView):
         """
         previous = {key: self._audit_code(key) for key in self._audit_selects}
         self._audit_options = {
-            "project": [("全部项目", "")]
-                       + [(p["name"], p["id"]) for p in services.project.list()],
+            "project": [("项目工作空间内查看", "")],
             "event_type": [("全部类型", "")]
                           + [(o["label"], o["value"])
                              for o in services.setting.audit_event_options()],
@@ -683,6 +682,7 @@ class LogSettingsView(SettingGroupsView):
             select.clear()
             select.addItems([label for label, _ in options])
             select.setCurrentIndex(codes.index(wanted) if wanted in codes else 0)
+            select.setEnabled(key != "project")
             select.blockSignals(False)
 
     def _audit_code(self, key: str) -> str:
@@ -706,49 +706,11 @@ class LogSettingsView(SettingGroupsView):
         self._refresh_audit()
 
     def _refresh_audit(self) -> None:
-        data = services.setting.audit_log(
-            project_id=self._audit_code("project"),
-            actor=self._audit_code("actor"),
-            event_type=self._audit_code("event_type"),
-            page=self._audit_page,
+        self._audit_table.setVisible(False)
+        self._audit_empty.set_text(
+            "项目操作记录不在此处展示",
+            "平台设置只保留平台自身设置与系统维护能力；要查看项目操作记录，"
+            "请先从项目入口打开对应项目，再在项目工作空间内查看。",
         )
-        if not data:
-            # 取数层给的是**空字典**（不是"0 条"）—— 空字典 = 核心没连上，
-            # 空 rows 才是"真的没有记录"。两者必须分得开：处置完全不同
-            # （一个去把核心跑起来，一个是换个筛选条件）。
-            self._audit_table.setVisible(False)
-            self._audit_empty.set_text(*empty_state_notice())
-            self._audit_empty.setVisible(True)
-            self._audit_pager.set_total(0)
-            return
-
-        self._audit_pager.set_page_size(int(data.get("page_size") or 1))
-        total = int(data.get("total") or 0)
-        rows = data.get("rows") or []
-
-        # 状态列要的是徽标规格：语义（已生效 / 已中止）由取数层翻好，
-        # 色调也在那边定 —— 这里只把两者拼成组件要的形状。
-        self._audit_table.set_rows([
-            {**row, "status": make_badge_spec(row["status"], row["tone"])}
-            for row in rows
-        ])
-        self._audit_table.setMinimumHeight(
-            _AUDIT_HEADER_HEIGHT + _AUDIT_ROW_HEIGHT * max(1, len(rows))
-        )
-        has_rows = bool(rows)
-        self._audit_table.setVisible(has_rows)
-        if not has_rows:
-            filtered = any(self._audit_code(k) for k, _ in _AUDIT_FILTERS)
-            self._audit_empty.set_text(
-                "没有符合条件的记录" if filtered else "还没有操作记录",
-                "换个筛选条件试试。" if filtered else "平台上的操作会记在这里。",
-            )
-        self._audit_empty.setVisible(not has_rows)
-
-        self._audit_pager.set_total(total)
-        clamped = self._audit_pager.current_page()
-        if clamped != self._audit_page:
-            # `set_total()` 会把越界的当前页夹到最后一页，而且**不发信号** ——
-            # 不补一次请求的话，分页条说"第 2 页"、表格却是空的。
-            self._audit_page = clamped
-            self._refresh_audit()
+        self._audit_empty.setVisible(True)
+        self._audit_pager.set_total(0)

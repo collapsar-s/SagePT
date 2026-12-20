@@ -88,7 +88,10 @@ type Spec struct {
 	DisplayName string // 界面显示名
 	Kind        string // 类别（执行器调度判据）：port_scan / subdomain
 	RiskLevel   string // low / high / destructive
-	FullPorts   bool   // true = 扫描 1-65535 全部端口
+	// RetrySafe 明确表示重复执行不会产生调用方可见的状态变更；未登记为安全
+	// 的工具（包括所有外部工具）在续跑前必须要求使用者确认。
+	RetrySafe   bool
+	FullPorts   bool // true = 扫描 1-65535 全部端口
 	Description string
 	Impact      string // 该工具对目标做什么（人话说明）
 	// Output 是工具节点的**产出字段表**（Output Schema，设计 §5.6.4 ①）。
@@ -113,6 +116,7 @@ var registry = map[string]Spec{
 		DisplayName: "端口扫描（内置）",
 		Kind:        KindPortScan,
 		RiskLevel:   RiskLow,
+		RetrySafe:   true,
 		Description: "TCP 连接探测：常用端口或任务指定的端口集",
 		Impact:      "对目标主机的指定端口逐个发起 TCP 连接（2 秒超时），不开即记为关闭",
 		Output:      portScanOutput(),
@@ -135,6 +139,7 @@ var registry = map[string]Spec{
 		DisplayName: "子域名收集（内置）",
 		Kind:        KindSubdomain,
 		RiskLevel:   RiskLow,
+		RetrySafe:   true,
 		Description: "DNS 字典枚举：对内置常用前缀逐个做域名解析，解析成功即记为发现",
 		Impact:      "仅向系统 DNS 解析器发起域名查询，不与目标主机建立任何连接（发现结果不自动进资产）",
 		Output:      baseToolOutput("发现的子域名数"),
@@ -145,6 +150,7 @@ var registry = map[string]Spec{
 		DisplayName: "DNS 记录解析（内置）",
 		Kind:        KindDnsRecords,
 		RiskLevel:   RiskLow,
+		RetrySafe:   true,
 		Description: "解析目标域名的常见记录：A / AAAA / CNAME / MX / TXT / NS",
 		Impact:      "仅向系统 DNS 解析器发起域名记录查询，不与目标主机建立任何连接（发现结果不自动进资产）",
 		Output:      baseToolOutput("解析出的记录条数"),
@@ -155,6 +161,7 @@ var registry = map[string]Spec{
 		DisplayName: "HTTP 探测（内置）",
 		Kind:        KindHttpProbe,
 		RiskLevel:   RiskLow,
+		RetrySafe:   true,
 		Description: "HTTP/HTTPS 探测：对目标 Web 端口发少量 GET 请求，取状态码与页面标题",
 		Impact: "对目标 Web 端口发起少量 HTTP GET 请求（每端口先 HTTPS 后 HTTP 各至多一次，" +
 			"不跟随跳转、不提交任何数据），超出任务授权端口与目标的请求一律不发出",
@@ -166,6 +173,7 @@ var registry = map[string]Spec{
 		DisplayName: "IP 存活探测（内置）",
 		Kind:        KindIpSweep,
 		RiskLevel:   RiskLow,
+		RetrySafe:   true,
 		Description: "ICMP 存活探测：对授权的 IP / 网段逐个 ping，有回应记为存活（支持网段扩展）",
 		Impact: "向目标网段内的每个地址发一枚 ICMP Echo（走系统 ping 命令，" +
 			"每地址至多 1 次、2 秒超时）；不扫描端口、不建立连接",
@@ -177,6 +185,7 @@ var registry = map[string]Spec{
 		DisplayName: "指纹识别（内置）",
 		Kind:        KindFingerprint,
 		RiskLevel:   RiskLow,
+		RetrySafe:   true,
 		Description: "Web 指纹与技术栈识别：从响应头、页面特征与 Cookie 识别已知组件",
 		Impact: "对目标 Web 端口发起少量 HTTP GET 请求（每端口先 HTTPS 后 HTTP 各至多一次，" +
 			"不跟随跳转、不提交任何数据），仅根据响应内容做被动识别",
@@ -188,6 +197,7 @@ var registry = map[string]Spec{
 		DisplayName: "内容发现（内置）",
 		Kind:        KindContentDiscover,
 		RiskLevel:   RiskLow,
+		RetrySafe:   true,
 		Description: "内容发现：按内置常用路径字典探测目录与文件（软 404 识别，去假发现）",
 		Impact: "按内置字典（50 条常用路径）对目标 Web 端口发 GET 请求，" +
 			"每端口至多约 50 次、不跟随跳转、不提交任何数据；请求量有硬上限",

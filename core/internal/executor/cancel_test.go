@@ -77,4 +77,28 @@ func TestCancelRegistryMechanics(t *testing.T) {
 	if e.Cancel("t1") {
 		t.Fatal("收尾注销后再取消应安静返回 false —— 不许谎报停了")
 	}
+
+	taskCtx2, cancel2 := context.WithCancel(context.Background())
+	e.register("t2", cancel2)
+	if !e.RequestCancel("t2") {
+		t.Fatal("封口前应接受取消请求")
+	}
+	if !e.sealCancelDecision("t2") || taskCtx2.Err() == nil {
+		t.Fatal("决定点必须保留此前已经提出的取消")
+	}
+	if e.RequestCancel("t2") {
+		t.Fatal("终态决定封口后不能再假称收到取消")
+	}
+	e.unregister("t2")
+
+	_, cancel3 := context.WithCancel(context.Background())
+	e.register("t3", cancel3)
+	if e.sealCancelDecision("t3") {
+		t.Fatal("封口前没有取消请求，决定应为非取消")
+	}
+	if e.RequestCancel("t3") {
+		t.Fatal("封口后的取消请求必须返回 false，由控制端如实报冲突")
+	}
+	cancel3()
+	e.unregister("t3")
 }

@@ -49,21 +49,20 @@ def copy_name(origin: str, existing: set[str]) -> str:
 #:    `edges=None`（缺省）时**保持旧语义**：按顺序连成一条链 ——
 #:    综合探测等"只有节点顺序、没有连线概念"的调用方什么都不用改。
 def build_definition(nodes: list[dict[str, Any]],
-                     edges: list | None = None) -> str:
+                     edges: list | None = None,
+                     inputs: list[dict[str, Any]] | None = None) -> str:
     """把画布上的节点拼成一份工作流定义（JSON 文本）。
 
     这件事为什么在**服务层**：界面只该交出"我在屏幕上有什么"（节点字典），
     而"屏幕形状 → 落库形状"的翻译属于编排。放界面里会让界面懂落库结构，
     放命令层又会让命令层懂界面形状（命令层只负责把参数发出去）。
 
-    ## 两条不能省的细节
+    ## 写回规则
 
-    1. **工具要翻回代号**：下拉里显示的是能力名（"端口"），落库要的是工具代号
-       （"内置 portscan"）。翻译表与它的出处同文件（`specs/recon.py`），
-       认不得的显示名**保留节点原有的代号**，不覆盖成空 ——
-       否则"打开一张图、什么都不改、点保存"会把这个节点的工具抹掉。
-    2. **`config` 里的其他键原样带走**：本批不认识的配置项（将来的节点参数）
-       不能因为"界面没有这个字段"就被丢掉。
+    - 每个字段按**稳定 key** 写回（工具 / 技能 / 枚举项的值本身就是落库代号）；
+    - 只读说明与可引用字段不是配置项，不写进 config；
+    - `config` 里没有对应字段的其他键**原样带走**，界面不认识也不能丢；
+    - 数字控件给 ``None`` / 空串时移除对应键（例如清空最大次数），让核心按必填校验。
 
     ## 连线（edges）的口径
 
@@ -71,9 +70,7 @@ def build_definition(nodes: list[dict[str, Any]],
     · 传了 → **原样落库**（`[from, to]` 或 `[from, to, 标注]`），标注的合法性
       （是/否、两条一是一否）由**核心校验**把关 —— 这里只搬运，不写第二份判据。
     """
-    from ..infrastructure.providers.specs import recon as recon_spec
-    from ..infrastructure.providers.specs import workflows as wf_spec
-
+    non_config_keys = {"usage", "output_fields", "info"}
     out_nodes: list[dict[str, Any]] = []
     for node in nodes:
         node_id = str(node.get("id", "") or "")
@@ -83,75 +80,44 @@ def build_definition(nodes: list[dict[str, Any]],
         title = str(node.get("title", "") or "")
         config = dict(node.get("config") or {})
         for prop in node.get("props", []):
-            label = prop.get("label")
+            key = str(prop.get("key", "") or "")
             value = prop.get("value")
-            if label == "节点名称":
-                title = str(value or title)
-            elif label == "工具":
-                code = recon_spec.tool_code(str(value or ""))
-                if code:
-                    config["tool"] = code
-            elif label == "条件表达式":
-                config["expression"] = str(value or "")
-            elif label == "取值表达式":
-                # 条件节点与数据转换节点用**同一个 config 键**（expression），
-                # 但语义不同：前者是"判断"，后者是"取值/模板"。区别由节点类型定，
-                # 不由键名定（见 core 的 nodes.go）。
-                config["expression"] = str(value or "")
-            elif label == "存成变量名":
-                config["key"] = str(value or "")
-            elif label == "技能":
-                # 技能节点（2026-10-11 技能批）：下拉里显示的是技能名，
-                # 落库要的是**技能 id**（稳定标识，技能改名不断引用）。
-                # id 对照随 prop 的 `data` 键带来（node_props 造表时写入）；
-                # 对照里没有的名字**保留原配置** —— 与「工具」「汇聚策略」
-                # 同一条口径：打开什么都不改就保存，不许把已有配置抹掉。
-                data = prop.get("data") or {}
-                code = str(data.get(str(value or "")) or "")
-                if code:
-                    config["skill"] = code
-            elif label == "目标":
-                # 空 = 用「运行」时填的目标。**空值要真的写空**，
-                # 否则"清掉节点里的目标"这个动作在保存后不生效（旧值还在）。
-                config["target"] = str(value or "")
-            elif label == "端口":
-                # 存文本（"80,443"）：核心的 toIntList 两种都收，
-                # 存文本让"界面上看到什么、库里就是什么"。
-                config["ports"] = str(value or "")
-            elif label == "遍历清单":
-                config["over"] = str(value or "")
-            elif label == "最大次数":
-                # 存文本即可：核心按"正整数"校验（toFloat 认数字与数字文本）。
-                # 能折成 int 就折（落库干净），折不动原样存（让核心报人话）。
-                text = str(value or "").strip()
+            if not key:
+                continue
+            if key == "title":
+                title_text = str(value or "")
+                if title_text.strip():
+                    title = title_text
+                continue
+            if key in non_config_keys:
+                continue
+            if key == "max_iterations":
+                if value is None or (isinstance(value, str) and not value.strip()):
+                    config.pop("max_iterations", None)
+                    continue
+                if isinstance(value, bool):
+                    config["max_iterations"] = value
+                    continue
+                if isinstance(value, (int, float)):
+                    config["max_iterations"] = (
+                        int(value) if float(value).is_integer() else value
+                    )
+                    continue
+                text = str(value).strip()
                 try:
                     config["max_iterations"] = int(text)
                 except ValueError:
                     config["max_iterations"] = text
-            elif label == "截断策略":
-                code = wf_spec.loop_policy_code(str(value or ""))
-                if code:
-                    config["truncate_policy"] = code
-            elif label == "工具（循环体）":
-                code = recon_spec.tool_code(str(value or ""))
-                if code:
-                    config["tool"] = code
-            elif label == "请求地址":
-                config["url"] = str(value or "")
-            elif label == "请求方法":
-                # 空值 = 用引擎缺省（GET）。存显示值本身（就是大写代号，无需翻译）。
-                config["method"] = str(value or "")
-            elif label == "请求头":
-                config["headers"] = str(value or "")
-            elif label == "请求体":
-                config["body"] = str(value or "")
-            elif label == "汇聚策略":
-                # 汇聚策略（P1-⑤）：显示名翻回代号再落库（翻译表唯一出处
-                # 在 specs/workflows.py）。认不得的显示名**保留原配置**——
-                # 与"工具"同一条口径：打开就保存不许把已有配置抹掉。
-                code = wf_spec.join_strategy_code(str(value or ""))
-                if code:
-                    config["join_strategy"] = code
+                continue
+            if key == "ports":
+                config["ports"] = str(value or "")
+                continue
+            if isinstance(value, (bool, int, float)):
+                config[key] = value
+            elif value is None:
+                config[key] = ""
+            else:
+                config[key] = str(value)
         entry: dict[str, Any] = {"id": node_id, "type": node_type,
                                  "title": title, "config": config}
         # 画布摆放坐标（自由画布批③）：**随节点一起回写** —— 它是定义 JSON 的
@@ -190,7 +156,10 @@ def build_definition(nodes: list[dict[str, Any]],
             else:
                 norm_edges.append([str(edge)])
         edges = norm_edges
-    return json.dumps({"nodes": out_nodes, "edges": edges}, ensure_ascii=False)
+    body: dict[str, Any] = {"nodes": out_nodes, "edges": edges}
+    if inputs is not None:
+        body["inputs"] = inputs
+    return json.dumps(body, ensure_ascii=False)
 
 
 class WorkflowService(Service):
@@ -239,16 +208,15 @@ class WorkflowService(Service):
 
     def runs(
         self, *, keyword: str = "", status: str = "", trigger: str = "",
-        project_id: str = "", workflow_id: str = "",
+        workflow_id: str = "",
     ) -> list[dict[str, Any]]:
         """执行记录（执行编号 / 工作流 / 触发方式 / 状态 / 进度 / 耗时）。
 
-        `project_id` 给项目详情的「工作流」页签用（工作流不绑项目，
-        那一页列的是"在这个项目上跑过的运行"）。
+        返回当前项目作用域内的执行记录。
         """
         return self.provider.workflow_runs(
             keyword=keyword, status=status, trigger=trigger,
-            project_id=project_id, workflow_id=workflow_id,
+            workflow_id=workflow_id,
         )
 
     def run_detail(self, run_id: str) -> dict[str, Any] | None:
@@ -322,7 +290,8 @@ class WorkflowService(Service):
         return saved
 
     def validate(self, *, nodes: list[dict[str, Any]],
-                 edges: list | None = None) -> Any:
+                 edges: list | None = None,
+                 inputs: list[dict[str, Any]] | None = None) -> Any:
         """保存前预检：把画布现状拼成定义，交给核心校验（不落库）。
 
         `edges` 与 `build_definition` 同口径：`None` = 按顺序连链；
@@ -331,7 +300,7 @@ class WorkflowService(Service):
         from ..infrastructure import commands as command_layer
 
         return command_layer.current().validate_workflow(
-            definition=build_definition(nodes, edges))
+            definition=build_definition(nodes, edges, inputs))
 
     def validate_definition(self, *, definition: str) -> Any:
         """校验**一份现成的定义 JSON**（导入预检用 —— 图不在画布上）。
@@ -379,7 +348,8 @@ class WorkflowService(Service):
         return saved
 
     def save(self, *, workflow_id: str, nodes: list[dict[str, Any]],
-             version: int, edges: list | None = None) -> Any:
+             version: int, edges: list | None = None,
+             inputs: list[dict[str, Any]] | None = None) -> Any:
         """保存画布上的定义（**必须先通过校验**，核心会把关）。
 
         `version` 是打开这张图时读到的版本号，用来发现"期间有人在别处改过"。
@@ -390,21 +360,21 @@ class WorkflowService(Service):
 
         return command_layer.current().save_workflow(
             workflow_id=workflow_id,
-            definition=build_definition(nodes, edges),
+            definition=build_definition(nodes, edges, inputs),
             version=version,
         )
 
     def run(self, *, workflow_id: str, project_name: str = "",
-            target: str = "", ports_text: str = "", project_id: str = "",
-            loop_overrides: dict[str, list] | None = None) -> Any:
+            target: str = "", ports_text: str = "",
+            loop_overrides: dict[str, list] | None = None,
+            inputs: dict[str, Any] | None = None) -> Any:
         """跑一次工作流（**真的跑**：核心会建运行记录并异步调度）。
 
         为什么要有项目与目标这两项：
           · 项目 —— 工具节点产生的任务必须挂在项目下（工作流本身是全局模板）；
           · 目标 —— 节点没写目标时用它（同一个流程要对不同目标反复跑的情形）。
 
-        `project_id` 与 `loop_overrides` 是**分批续跑**（§5.6.4②）用的：
-        续跑时手里已有上一轮的项目编号与被截断的剩余项，直接传、不再绕名字解析。
+        `loop_overrides` 是**分批续跑**（§5.6.4②）用的：节点编号 → 剩余项。
 
         ⚠️ 返回 `CommandResult.data` 里带 `run_id`：界面据此告诉使用者
         "已经开跑，去执行记录看进度"，而不是只说一句"已开始"。
@@ -413,15 +383,14 @@ class WorkflowService(Service):
 
         return command_layer.current().run_workflow(
             workflow_id=workflow_id,
-            project_name=project_name,
             target=target,
             ports_text=ports_text,
-            project_id=project_id,
             loop_overrides=loop_overrides,
+            inputs=inputs,
         )
 
     def dry_run(self, *, workflow_id: str, target: str = "",
-                ports_text: str = "") -> Any:
+                ports_text: str = "", inputs: dict[str, Any] | None = None) -> Any:
         """试运行一张图（**同步**、**零副作用**）：只验数据流，不动外部世界。
 
         与 `run` 的两个差别，弹窗上都会写明：
@@ -438,6 +407,7 @@ class WorkflowService(Service):
             workflow_id=workflow_id,
             target=target,
             ports_text=ports_text,
+            inputs=inputs,
         )
 
     def rerun(self, *, workflow_id: str, run: dict[str, Any]) -> Any:
@@ -452,18 +422,22 @@ class WorkflowService(Service):
         from ..infrastructure.commands import CommandResult
 
         project_id = str(run.get("project_id", "") or "")
-        project_name = ""
-        if project_id:
-            for row in self.provider.projects():
-                if str(row.get("id", "")) == project_id:
-                    project_name = str(row.get("name", ""))
-                    break
-        if project_id and not project_name:
+        from ..infrastructure.runtime_context import current_runtime
+        binding = current_runtime()
+        if project_id and (binding is None or binding.project_id != project_id):
             return CommandResult.failure(
-                "这条运行所属的项目已经不在了（被删或归档），无法照原样重跑 —— 请直接点「运行」重新选")
+                "这条运行属于另一个项目（或项目已不在当前窗口），不能跨项目重跑")
+        raw_input = str(run.get("input_raw", "") or "")
+        inputs: dict[str, Any] | None = None
+        if raw_input:
+            try:
+                parsed = json.loads(raw_input)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                inputs = parsed
         return self.run(
-            workflow_id=workflow_id,
-            project_name=project_name,
+            workflow_id=workflow_id, inputs=inputs,
             target=str(run.get("target", "") or ""),
             ports_text=str(run.get("ports_text", "") or ""),
         )
@@ -473,6 +447,24 @@ class WorkflowService(Service):
         from ..infrastructure import commands as command_layer
 
         return command_layer.current().cancel_workflow_run(run_id=run_id)
+
+    def stop_run(self, *, run_id: str, cancel_tasks: bool = False) -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().stop_workflow_run(
+            run_id=run_id, cancel_tasks=cancel_tasks)
+
+    def preview_resume(self, *, run_id: str, step_id: str) -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().preview_workflow_resume(
+            run_id=run_id, step_id=step_id)
+
+    def resume_run(self, *, run_id: str, step_id: str, confirm: bool = False) -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().resume_workflow_run(
+            run_id=run_id, step_id=step_id, confirm=confirm)
 
     # ------------------------------------------------------------------
     # 管理（第三批）：改名 / 启停 / 删除 / 清理记录

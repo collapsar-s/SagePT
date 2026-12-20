@@ -26,14 +26,9 @@ from .base import Service
 class TaskService(Service):
     """任务中心抽屉。"""
 
-    def stats(self, project: str = "") -> list[dict[str, Any]]:
-        """列表页顶部的统计卡（任务总数 / 运行中 / 等待中 / 已完成 …）。
-
-        `project` 传**项目名**（界面筛选下拉的显示值）；空 / 「全部…」前缀
-        = 全平台口径。列表页必须把与列表**同一个筛选值**传进来 ——
-        两边口径不一致就会出现"卡片说 N 条、下面列表 0 条"的自相矛盾。
-        """
-        return self.provider.task_stats(project=project)
+    def stats(self) -> list[dict[str, Any]]:
+        """当前项目列表页顶部的统计卡（任务总数 / 运行中 / 等待中 / 已完成 …）。"""
+        return self.provider.task_stats()
 
     def tasks(
         self,
@@ -42,7 +37,6 @@ class TaskService(Service):
         status: str = "",
         source: str = "",
         type: str = "",
-        project: str = "",
     ) -> list[dict[str, Any]]:
         """任务列表。
 
@@ -50,12 +44,30 @@ class TaskService(Service):
         后端的查询条件，签名不变（见设计方案 §8.1）。
         """
         return self.provider.tasks(
-            keyword=keyword, status=status, source=source, type=type, project=project
+            keyword=keyword, status=status, source=source, type=type
         )
 
-    def projects(self) -> list[str]:
-        """任务列表「所属项目」筛选下拉的选项来源。"""
-        return self.provider.task_projects()
+    def tasks_page(
+        self,
+        *,
+        keyword: str = "",
+        status: str = "",
+        source: str = "",
+        type: str = "",
+        page: int = 1,
+        page_size: int = 20,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        """任务列表的一页；筛选、排序与总数都由核心给出。"""
+        return self.provider.tasks_page(
+            keyword=keyword,
+            status=status,
+            source=source,
+            type=type,
+            page=page,
+            page_size=page_size,
+            cursor=cursor,
+        )
 
     def task(self, task_id: str) -> dict[str, Any] | None:
         return self.provider.task(task_id)
@@ -63,6 +75,40 @@ class TaskService(Service):
     def detail(self, task_id: str) -> dict[str, Any] | None:
         """任务详情：概览 / 执行日志 / 输出结果 / 错误信息 四块的数据。"""
         return self.provider.task_detail(task_id)
+
+    def attempts(self, task_id: str) -> list[dict[str, Any]] | None:
+        """同一逻辑任务组内的执行尝试列表。"""
+        return self.provider.task_attempts(task_id)
+
+    def authorization_baseline(self) -> dict[str, Any] | None:
+        """项目当前有效授权基线与历史版本。"""
+        return self.provider.authorization_baseline()
+
+    def execution_plans(
+        self,
+        *,
+        status: str = "",
+        plan_key: str = "",
+        keyword: str = "",
+    ) -> dict[str, Any]:
+        """执行计划版本列表（旧核心返回 supported=False）。"""
+        return self.provider.execution_plans(
+            status=status, plan_key=plan_key, keyword=keyword
+        )
+
+    def execution_plan(self, plan_id: str) -> dict[str, Any]:
+        """执行计划版本详情（步骤与审批记录）。"""
+        return self.provider.execution_plan(plan_id)
+
+    def transitions(self, task_id: str) -> list[dict[str, Any]]:
+        """任务业务状态时间线。"""
+        return self.provider.task_transitions(task_id)
+
+    def results(
+        self, task_id: str, *, page: int = 1, page_size: int = 200
+    ) -> dict[str, Any] | None:
+        """按页读取任务探测结果，供输出页签按需加载。"""
+        return self.provider.task_results(task_id, page=page, page_size=page_size)
 
     def logs(
         self, task_id: str, *, after_seq: int = 0, limit: int = 0
@@ -89,3 +135,69 @@ class TaskService(Service):
         from ..infrastructure import commands as command_layer
 
         return command_layer.current().control_task(task_id=task_id, action=action)
+
+    def decide_approval(
+        self, *, approval_id: str, approve: bool, reason: str = ""
+    ) -> Any:
+        """通过 / 拒绝一条执行审批（操作后由页面刷新任务状态）。"""
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().decide_approval(
+            approval_id=approval_id, approve=approve, reason=reason
+        )
+
+    def create_authorization_baseline(self, **kwargs: Any) -> Any:
+        """创建或替代项目授权基线（新版本生效后旧版本自动 superseded）。"""
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().create_authorization_baseline(**kwargs)
+
+    def revoke_authorization_baseline(
+        self, *, baseline_id: str, reason: str = ""
+    ) -> Any:
+        """撤销项目当前有效授权基线。"""
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().revoke_authorization_baseline(
+            baseline_id=baseline_id, reason=reason
+        )
+
+    def create_execution_plan(self, **kwargs: Any) -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().create_execution_plan(**kwargs)
+
+    def submit_execution_plan(self, *, plan_id: str) -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().submit_execution_plan(plan_id=plan_id)
+
+    def approve_execution_plan(self, *, plan_id: str, reason: str = "") -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().approve_execution_plan(
+            plan_id=plan_id, reason=reason
+        )
+
+    def reject_execution_plan(self, *, plan_id: str, reason: str = "") -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().reject_execution_plan(
+            plan_id=plan_id, reason=reason
+        )
+
+    def revoke_execution_plan(self, *, plan_id: str, reason: str = "") -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().revoke_execution_plan(
+            plan_id=plan_id, reason=reason
+        )
+
+    def create_task_from_plan_step(
+        self, *, plan_version_id: str, step: dict[str, Any]
+    ) -> Any:
+        from ..infrastructure import commands as command_layer
+
+        return command_layer.current().create_task_from_plan_step(
+            plan_version_id=plan_version_id, step=step
+        )

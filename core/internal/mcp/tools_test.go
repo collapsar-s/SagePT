@@ -89,13 +89,14 @@ func TestTierDerivedFromRiskLevelOnly(t *testing.T) {
 	}
 }
 
-// 参数表：project / target 必填；ports 只给"真的收端口"的工具。
-func TestSchemaRequiresProjectAndTarget(t *testing.T) {
+// 参数表：target 必填，project 不再由外部调用方提供；ports 只给真的收端口的工具。
+func TestSchemaRequiresTargetAndRejectsProject(t *testing.T) {
 	for _, spec := range ExposedTools(true) {
 		var s struct {
-			Type       string                     `json:"type"`
-			Properties map[string]json.RawMessage `json:"properties"`
-			Required   []string                   `json:"required"`
+			Type                 string                     `json:"type"`
+			Properties           map[string]json.RawMessage `json:"properties"`
+			Required             []string                   `json:"required"`
+			AdditionalProperties bool                       `json:"additionalProperties"`
 		}
 		if err := json.Unmarshal(schemaFor(spec), &s); err != nil {
 			t.Fatalf("%s 的 schema 不是合法 JSON: %v", spec.AIAlias, err)
@@ -107,8 +108,14 @@ func TestSchemaRequiresProjectAndTarget(t *testing.T) {
 		for _, r := range s.Required {
 			req[r] = true
 		}
-		if !req["project"] || !req["target"] {
-			t.Fatalf("%s 的必填项应含 project 与 target，实际 %v", spec.AIAlias, s.Required)
+		if req["project"] || req["target"] != true {
+			t.Fatalf("%s 的必填项应只有 target，实际 %v", spec.AIAlias, s.Required)
+		}
+		if _, exists := s.Properties["project"]; exists {
+			t.Fatalf("%s 的 schema 不得再暴露 project 参数", spec.AIAlias)
+		}
+		if s.AdditionalProperties {
+			t.Fatalf("%s 的 schema 必须拒绝未知参数", spec.AIAlias)
 		}
 		if req["ports"] {
 			t.Fatalf("%s 的 ports 不该是必填（方案 D-13）", spec.AIAlias)
@@ -180,7 +187,7 @@ func TestCallMissingTargetNeverReachesInvoker(t *testing.T) {
 	f := &fakeInvoker{}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	res := callTool(t, s, "port_scan", `{"project":"内部演练"}`)
+	res := callTool(t, s, "port_scan", `{"ports":[80]}`)
 	if !res.IsError {
 		t.Fatal("缺 target 应 isError=true")
 	}
@@ -200,7 +207,7 @@ func TestCallSuccessRendersDetail(t *testing.T) {
 	}}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	res := callTool(t, s, "port_scan", `{"project":"内部演练","target":"10.0.0.5","ports":[22,80]}`)
+	res := callTool(t, s, "port_scan", `{"target":"10.0.0.5","ports":[22,80]}`)
 	if res.IsError {
 		t.Fatalf("成功不该 isError：%s", textOf(t, res))
 	}
@@ -210,7 +217,7 @@ func TestCallSuccessRendersDetail(t *testing.T) {
 			t.Fatalf("正文应含 %q，实际 %s", want, body)
 		}
 	}
-	if f.got.Tool != "port_scan" || f.got.Project != "内部演练" ||
+	if f.got.Tool != "port_scan" ||
 		f.got.Target != "10.0.0.5" || len(f.got.Ports) != 2 {
 		t.Fatalf("交给业务层的参数不对：%+v", f.got)
 	}
@@ -224,7 +231,7 @@ func TestCallTerminalFailureIsError(t *testing.T) {
 	}}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	res := callTool(t, s, "port_scan", `{"project":"p","target":"example.com"}`)
+	res := callTool(t, s, "port_scan", `{"target":"example.com"}`)
 	if !res.IsError {
 		t.Fatal("取消应 isError=true")
 	}
@@ -240,7 +247,7 @@ func TestCallTimeoutIsNotError(t *testing.T) {
 	}}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	res := callTool(t, s, "port_scan", `{"project":"p","target":"example.com"}`)
+	res := callTool(t, s, "port_scan", `{"target":"example.com"}`)
 	if res.IsError {
 		t.Fatalf("超时不该 isError：%s", textOf(t, res))
 	}
@@ -255,7 +262,7 @@ func TestCallEmptyResultIsNotError(t *testing.T) {
 	f := &fakeInvoker{result: InvokeResult{TaskID: "t-4", Status: "succeeded", Summary: "开放 0"}}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	res := callTool(t, s, "port_scan", `{"project":"p","target":"example.com"}`)
+	res := callTool(t, s, "port_scan", `{"target":"example.com"}`)
 	if res.IsError {
 		t.Fatalf("空结果不该 isError：%s", textOf(t, res))
 	}
@@ -275,7 +282,7 @@ func TestCallTruncatesLoudly(t *testing.T) {
 	}}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	res := callTool(t, s, "port_scan", `{"project":"p","target":"example.com"}`)
+	res := callTool(t, s, "port_scan", `{"target":"example.com"}`)
 	body := textOf(t, res)
 	if !strings.Contains(body, `"truncated": true`) {
 		t.Fatalf("超限必须 truncated=true，实际 %s", body)
@@ -297,7 +304,7 @@ func TestCallTruncatesByChars(t *testing.T) {
 	}}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	res := callTool(t, s, "port_scan", `{"project":"p","target":"example.com"}`)
+	res := callTool(t, s, "port_scan", `{"target":"example.com"}`)
 	body := textOf(t, res)
 	if !strings.Contains(body, `"truncated": true`) {
 		t.Fatalf("超字符上限必须 truncated=true，实际长度 %d", len(body))
@@ -310,7 +317,7 @@ func TestCallTruncatesByChars(t *testing.T) {
 // 没接执行通道时如实说"没执行任何操作"，不能让外部以为"扫了、没发现"。
 func TestCallWithoutInvokerSaysSo(t *testing.T) {
 	s := New(Config{DataRoot: t.TempDir(), Version: "test"})
-	res := callTool(t, s, "port_scan", `{"project":"p","target":"example.com"}`)
+	res := callTool(t, s, "port_scan", `{"target":"example.com"}`)
 	if !res.IsError {
 		t.Fatal("没接执行通道应 isError=true")
 	}
@@ -324,7 +331,7 @@ func TestCallDropsPortsForNonPortTool(t *testing.T) {
 	f := &fakeInvoker{result: InvokeResult{TaskID: "t-7", Status: "succeeded"}}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	callTool(t, s, "dns_records", `{"project":"p","target":"example.com","ports":[80]}`)
+	callTool(t, s, "dns_records", `{"target":"example.com","ports":[80]}`)
 	if len(f.got.Ports) != 0 {
 		t.Fatalf("DNS 记录解析不该带端口，实际 %v", f.got.Ports)
 	}
@@ -335,7 +342,7 @@ func TestCallBusinessRejectionKeepsOriginalWording(t *testing.T) {
 	f := &fakeInvoker{err: status.NotFound("找不到项目「X」。现有项目：Y（名称须逐字一致）")}
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: f})
 
-	res := callTool(t, s, "port_scan", `{"project":"X","target":"example.com"}`)
+	res := callTool(t, s, "port_scan", `{"target":"example.com"}`)
 	if !res.IsError {
 		t.Fatal("业务拒绝应 isError=true")
 	}
@@ -388,7 +395,7 @@ func TestOnRejectedFiresOnlyOnParamError(t *testing.T) {
 		OnRejected: func(r Rejection) { got = append(got, r) },
 	})
 
-	res := callTool(t, s, "port_scan", `{"project":"内部演练"}`) // 缺 target
+	res := callTool(t, s, "port_scan", `{"ports":[80]}`) // 缺 target
 	if !res.IsError {
 		t.Fatal("缺参数应 isError=true")
 	}
@@ -404,7 +411,7 @@ func TestOnRejectedFiresOnlyOnParamError(t *testing.T) {
 
 	// 成功：不通知。
 	before := len(got)
-	callTool(t, s, "port_scan", `{"project":"p","target":"example.com"}`)
+	callTool(t, s, "port_scan", `{"target":"example.com"}`)
 	if len(got) != before {
 		t.Fatalf("成功的调用不该触发拒绝通知，多出 %d 次", len(got)-before)
 	}
@@ -413,7 +420,7 @@ func TestOnRejectedFiresOnlyOnParamError(t *testing.T) {
 // 没接回调（nil）时拒绝照常生效，不能崩 —— 单测与部分场景不接总线。
 func TestOnRejectedNilIsSafe(t *testing.T) {
 	s := New(Config{DataRoot: t.TempDir(), Version: "test", Invoker: &fakeInvoker{}})
-	res := callTool(t, s, "port_scan", `{"project":"p"}`)
+	res := callTool(t, s, "port_scan", `{}`)
 	if !res.IsError {
 		t.Fatal("没接回调时拒绝逻辑应照常工作")
 	}

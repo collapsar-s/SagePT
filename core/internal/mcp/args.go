@@ -19,7 +19,6 @@ import (
 // 只检查工具名与 schema 形状，**不校验入参**，handler 拿到的是原始 JSON。
 // 所以这道校验只能自己写（方案 §14.1 的原话）。
 type callArgs struct {
-	Project string
 	Target  string
 	Ports   []int
 	IdemKey string
@@ -32,20 +31,17 @@ func parseCallArgs(raw json.RawMessage) (callArgs, string) {
 	if len(trimmed) == 0 || string(trimmed) == "null" {
 		m = map[string]json.RawMessage{}
 	} else if err := json.Unmarshal(trimmed, &m); err != nil {
-		return callArgs{}, "参数必须是一个 JSON 对象（形如 {\"project\":\"内部演练\",\"target\":\"example.com\"}）"
+		return callArgs{}, "参数必须是一个 JSON 对象（形如 {\"target\":\"example.com\"}）"
 	}
 
 	var out callArgs
-
-	project, present, bad := stringField(m, "project")
-	if bad != "" {
-		return callArgs{}, bad
+	for key := range m {
+		switch key {
+		case "target", "ports", "idem_key":
+		default:
+			return callArgs{}, fmt.Sprintf("不接受未知参数 `%s`", key)
+		}
 	}
-	if !present || strings.TrimSpace(project) == "" {
-		return callArgs{}, "缺少必填参数 `project`：这次任务记到哪个项目？" +
-			"可以填项目名称或项目编号。示例：`{\"project\":\"内部演练\",\"target\":\"example.com\"}`"
-	}
-	out.Project = strings.TrimSpace(project)
 
 	target, present, bad := stringField(m, "target")
 	if bad != "" {
@@ -53,7 +49,7 @@ func parseCallArgs(raw json.RawMessage) (callArgs, string) {
 	}
 	if !present {
 		return callArgs{}, "缺少必填参数 `target`：要对哪个目标执行？" +
-			"示例：`{\"project\":\"内部演练\",\"target\":\"example.com\"}`"
+			"示例：`{\"target\":\"example.com\"}`"
 	}
 	if strings.TrimSpace(target) == "" {
 		return callArgs{}, "`target` 不能为空：要对哪个目标执行？"

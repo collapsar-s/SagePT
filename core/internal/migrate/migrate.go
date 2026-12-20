@@ -106,6 +106,13 @@ func Run(ctx context.Context, db *sql.DB, dir string, filter Filter) ([]string, 
 		if err != nil {
 			return done, fmt.Errorf("解析 %s 失败: %w", name, err)
 		}
+		if strings.Contains(string(raw), "-- sagept:foreign_keys_off") {
+			if err := applyRebuildMigration(ctx, db, name, stmts); err != nil {
+				return done, err
+			}
+			done = append(done, name)
+			continue
+		}
 
 		// SQLite 的 DDL 支持事务，所以"整份文件 + 登记"放在一个事务里 ——
 		// 中途失败不会留下"建了一半又没有登记"的状态。
@@ -129,6 +136,68 @@ func Run(ctx context.Context, db *sql.DB, dir string, filter Filter) ([]string, 
 		done = append(done, name)
 	}
 	return done, nil
+}
+
+// applyRebuildMigration runs a table-rebuild migration on one dedicated
+// connection. SQLite requires foreign_keys to be changed outside a transaction;
+// the rebuild and schema_migrations record still commit atomically, and
+// foreign_key_check must pass before commit.
+func applyRebuildMigration(
+	ctx context.Context, db *sql.DB, name string, stmts []string,
+) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("获取重建迁移连接失败: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("关闭外键检查失败: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `PRAGMA foreign_keys = ON`)
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开启重建迁移事务失败: %w", err)
+	}
+	if err := applyAll(ctx, tx, stmts, name); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := verifyForeignKeys(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("重建迁移 %s 外键校验失败: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO `+SchemaTableName+`(version, applied_at) VALUES(?, ?)`,
+		name, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("登记迁移 %s 失败: %w", name, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交重建迁移 %s 失败: %w", name, err)
+	}
+	return nil
+}
+
+func verifyForeignKeys(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var table string
+		var rowID sql.NullInt64
+		var parent string
+		var fkID int64
+		if err := rows.Scan(&table, &rowID, &parent, &fkID); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s 行 %v 引用 %s 的外键 %d 无效", table, rowID, parent, fkID)
+	}
+	return rows.Err()
 }
 
 func applyAll(ctx context.Context, tx *sql.Tx, stmts []string, name string) error {

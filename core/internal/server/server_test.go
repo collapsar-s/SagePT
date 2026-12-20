@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
+	osexec "os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,8 +24,11 @@ import (
 	"github.com/sagept/sagept/core/internal/aibridge"
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/executionauth"
 	"github.com/sagept/sagept/core/internal/executor"
 	"github.com/sagept/sagept/core/internal/outbound"
+	"github.com/sagept/sagept/core/internal/projectscope"
+	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 )
 
@@ -45,8 +49,14 @@ func TestMain(m *testing.M) {
 
 // runFakePeer 扮演 Python 进程的 llm.chat 侧行为（帧协议复用 aibridge 包）。
 func runFakePeer(mode string) int {
+	if strings.HasPrefix(mode, "p4-vector:") {
+		return runFakeP4Vector(strings.TrimPrefix(mode, "p4-vector:"))
+	}
+	if mode == "p4-knowledge-chat" {
+		return runFakeKnowledgeChat()
+	}
 	switch mode {
-	case "draft-ok", "draft-feedback", "draft-bad":
+	case "draft-ok", "draft-feedback", "draft-bad", "draft-hang":
 		return runFakeDraftPeer(mode)
 	case "chat-simple":
 		// 先答握手（health.ping），再按请求处理对话
@@ -72,6 +82,28 @@ func runFakePeer(mode string) int {
 				continue
 			}
 			msg := probe
+			var chatParams struct {
+				ExecutionAuth string `json:"execution_auth"`
+				ProjectID     string `json:"project_id"`
+				SessionID     string `json:"session_id"`
+				UserMessageID string `json:"user_message_id"`
+			}
+			_ = json.Unmarshal(probe.Params, &chatParams)
+			if strings.TrimSpace(chatParams.ExecutionAuth) == "" ||
+				chatParams.ProjectID != "" || chatParams.SessionID != "" ||
+				chatParams.UserMessageID != "" {
+				rerr, _ := json.Marshal(aibridge.Message{
+					JSONRPC: "2.0", ID: msg.ID,
+					Error: &aibridge.RPCError{
+						Code:    aibridge.CodeInvalidParams,
+						Message: "llm.chat 必须只携带不透明 execution_auth",
+					},
+				})
+				if aibridge.WriteFrame(os.Stdout, rerr) != nil {
+					return 1
+				}
+				return 0
+			}
 			for _, delta := range []string{"当前项目", "共有 3 个资产。"} {
 				params, _ := json.Marshal(map[string]any{"req_id": *msg.ID, "delta": delta})
 				notice, _ := json.Marshal(aibridge.Message{JSONRPC: "2.0", Method: "llm.chunk", Params: params})
@@ -89,6 +121,203 @@ func runFakePeer(mode string) int {
 				return 1
 			}
 			return 0
+		}
+	case "p3-chat-slow":
+		for {
+			payload, err := aibridge.ReadFrame(os.Stdin)
+			if err != nil {
+				return 0
+			}
+			var probe aibridge.Message
+			if json.Unmarshal(payload, &probe) != nil ||
+				probe.ID == nil || probe.Method == "" {
+				continue
+			}
+			if probe.Method == "health.ping" {
+				ping, _ := json.Marshal(aibridge.PingResult{
+					OK: true, ConfigOK: true, DefaultChannel: "fake", Model: "fake-model",
+				})
+				out, _ := json.Marshal(aibridge.Message{
+					JSONRPC: "2.0", ID: probe.ID, Result: ping,
+				})
+				if aibridge.WriteFrame(os.Stdout, out) != nil {
+					return 1
+				}
+				continue
+			}
+			if probe.Method != "llm.chat" {
+				continue
+			}
+			var params struct {
+				ExecutionAuth string `json:"execution_auth"`
+				ProjectID     string `json:"project_id"`
+				SessionID     string `json:"session_id"`
+				UserMessageID string `json:"user_message_id"`
+			}
+			_ = json.Unmarshal(probe.Params, &params)
+			if strings.TrimSpace(params.ExecutionAuth) == "" ||
+				params.ProjectID != "" || params.SessionID != "" ||
+				params.UserMessageID != "" {
+				rerr, _ := json.Marshal(aibridge.Message{
+					JSONRPC: "2.0", ID: probe.ID,
+					Error: &aibridge.RPCError{
+						Code:    aibridge.CodeInvalidParams,
+						Message: "llm.chat 的授权载荷不合法",
+					},
+				})
+				_ = aibridge.WriteFrame(os.Stdout, rerr)
+				continue
+			}
+			notice, _ := json.Marshal(map[string]any{
+				"req_id": *probe.ID, "delta": "开始",
+			})
+			frame, _ := json.Marshal(aibridge.Message{
+				JSONRPC: "2.0", Method: "llm.chunk", Params: notice,
+			})
+			if aibridge.WriteFrame(os.Stdout, frame) != nil {
+				return 1
+			}
+			time.Sleep(250 * time.Millisecond)
+			late, _ := json.Marshal(map[string]any{
+				"req_id": *probe.ID, "delta": "迟到答案-A",
+			})
+			frame, _ = json.Marshal(aibridge.Message{
+				JSONRPC: "2.0", Method: "llm.chunk", Params: late,
+			})
+			_ = aibridge.WriteFrame(os.Stdout, frame)
+			result, _ := json.Marshal(map[string]any{
+				"text": "迟到答案-A", "finish_reason": "stop", "iterations": 1,
+				"untrusted": false, "tool_calls": []any{}, "model": "fake-model",
+				"usage": map[string]any{
+					"prompt_tokens": 1, "completion_tokens": 1, "estimated": false,
+				},
+			})
+			out, _ := json.Marshal(aibridge.Message{
+				JSONRPC: "2.0", ID: probe.ID, Result: result,
+			})
+			_ = aibridge.WriteFrame(os.Stdout, out)
+		}
+	case "p3-agent-ok", "p3-agent-tool", "p3-agent-slow":
+		for {
+			payload, err := aibridge.ReadFrame(os.Stdin)
+			if err != nil {
+				return 0
+			}
+			var probe aibridge.Message
+			if json.Unmarshal(payload, &probe) != nil ||
+				probe.ID == nil || probe.Method == "" {
+				continue
+			}
+			if probe.Method == "health.ping" {
+				ping, _ := json.Marshal(aibridge.PingResult{
+					OK: true, ConfigOK: true, DefaultChannel: "fake", Model: "fake-model",
+				})
+				out, _ := json.Marshal(aibridge.Message{
+					JSONRPC: "2.0", ID: probe.ID, Result: ping,
+				})
+				if aibridge.WriteFrame(os.Stdout, out) != nil {
+					return 1
+				}
+				continue
+			}
+			if probe.Method == "agent.cancel" {
+				result, _ := json.Marshal(map[string]any{"ok": true, "cancelled": true})
+				out, _ := json.Marshal(aibridge.Message{
+					JSONRPC: "2.0", ID: probe.ID, Result: result,
+				})
+				_ = aibridge.WriteFrame(os.Stdout, out)
+				continue
+			}
+			if probe.Method != "agent.run" {
+				continue
+			}
+			var params struct {
+				ExecutionAuth string `json:"execution_auth"`
+				ProjectID     string `json:"project_id"`
+				SessionID     string `json:"session_id"`
+				RunID         string `json:"run_id"`
+				AgentID       string `json:"agent_id"`
+			}
+			_ = json.Unmarshal(probe.Params, &params)
+			if strings.TrimSpace(params.ExecutionAuth) == "" ||
+				params.ProjectID != "" || params.SessionID != "" ||
+				params.RunID != "" || params.AgentID != "" {
+				rerr, _ := json.Marshal(aibridge.Message{
+					JSONRPC: "2.0", ID: probe.ID,
+					Error: &aibridge.RPCError{
+						Code:    aibridge.CodeInvalidParams,
+						Message: "agent.run 必须只携带不透明 execution_auth",
+					},
+				})
+				_ = aibridge.WriteFrame(os.Stdout, rerr)
+				continue
+			}
+			if _, rerr := fakePeerCall(910001, "execution.check",
+				map[string]any{"execution_auth": params.ExecutionAuth, "stage": "test"}); rerr != nil {
+				rerrJSON, _ := json.Marshal(aibridge.Message{
+					JSONRPC: "2.0", ID: probe.ID, Error: rerr,
+				})
+				_ = aibridge.WriteFrame(os.Stdout, rerrJSON)
+				continue
+			}
+			notify := func(method string, value map[string]any) {
+				value["req_id"] = *probe.ID
+				raw, _ := json.Marshal(value)
+				frame, _ := json.Marshal(aibridge.Message{
+					JSONRPC: "2.0", Method: method, Params: raw,
+				})
+				_ = aibridge.WriteFrame(os.Stdout, frame)
+			}
+			notify("agent.chunk", map[string]any{"delta": "开始"})
+			finalText := "agent-A-ok"
+			if mode == "p3-agent-tool" {
+				toolResult, rerr := fakePeerCall(910002, "tool.invoke", map[string]any{
+					"execution_auth":    params.ExecutionAuth,
+					"tool":              "内置 portscan",
+					"target":            "127.0.0.1",
+					"ports":             []int{1},
+					"args":              map[string]any{},
+					"tool_call_id":      "tc-p3-1",
+					"untrusted_context": false,
+				})
+				if rerr != nil {
+					errJSON, _ := json.Marshal(aibridge.Message{
+						JSONRPC: "2.0", ID: probe.ID, Error: rerr,
+					})
+					_ = aibridge.WriteFrame(os.Stdout, errJSON)
+					continue
+				}
+				var out struct {
+					TaskID string `json:"task_id"`
+					Status string `json:"status"`
+				}
+				_ = json.Unmarshal(toolResult, &out)
+				notify("tool.call", map[string]any{
+					"id": "tc-p3-1", "name": "内置 portscan", "arguments": "{}",
+				})
+				notify("tool.result", map[string]any{
+					"id": "tc-p3-1", "name": "内置 portscan",
+					"task_id": out.TaskID, "status": out.Status,
+					"summary": "任务完成", "error": "",
+				})
+				finalText = "agent tool done"
+			}
+			if mode == "p3-agent-slow" {
+				time.Sleep(300 * time.Millisecond)
+				notify("agent.chunk", map[string]any{"delta": "迟到-A"})
+				finalText = "迟到-A"
+			}
+			result, _ := json.Marshal(map[string]any{
+				"text": finalText, "finish_reason": "stop", "iterations": 1,
+				"untrusted": false, "model": "fake-model",
+				"usage": map[string]any{
+					"prompt_tokens": 1, "completion_tokens": 1, "estimated": false,
+				},
+			})
+			out, _ := json.Marshal(aibridge.Message{
+				JSONRPC: "2.0", ID: probe.ID, Result: result,
+			})
+			_ = aibridge.WriteFrame(os.Stdout, out)
 		}
 	case "chat-channel":
 		// 第九批（对话内换模型）：把请求里的 channel_id **回显成模型名**
@@ -577,10 +806,221 @@ func runFakePeer(mode string) int {
 			time.Sleep(60 * time.Second)
 			return 0
 		}
+	case "rag-scoped":
+		// 混合检索项目隔离：Core 应把 allowed_doc_ids 传来；假 AI 故意多返回
+		// 一条 forbidden 文档，Core 必须在能力结果中再次过滤掉。
+		for {
+			payload, err := aibridge.ReadFrame(os.Stdin)
+			if err != nil {
+				return 0
+			}
+			var probe aibridge.Message
+			if json.Unmarshal(payload, &probe) != nil || probe.ID == nil || probe.Method == "" {
+				continue
+			}
+			if probe.Method == "health.ping" {
+				ping, _ := json.Marshal(aibridge.PingResult{OK: true, ConfigOK: true,
+					DefaultChannel: "fake", Model: "fake-model"})
+				out, _ := json.Marshal(aibridge.Message{JSONRPC: "2.0", ID: probe.ID, Result: ping})
+				if aibridge.WriteFrame(os.Stdout, out) != nil {
+					return 1
+				}
+				continue
+			}
+			if probe.Method != "rag.search" {
+				continue
+			}
+			var p struct {
+				AllowedDocIDs []string `json:"allowed_doc_ids"`
+			}
+			_ = json.Unmarshal(probe.Params, &p)
+			allowedID := "allowed-doc"
+			if len(p.AllowedDocIDs) > 0 {
+				allowedID = p.AllowedDocIDs[0]
+			}
+			result, _ := json.Marshal(map[string]any{
+				"semantic_used": true,
+				"semantic_note": "",
+				"total_hits":    1,
+				"hits": []any{
+					map[string]any{
+						"chunk_id": "allowed:0", "doc_id": allowedID,
+						"doc_title": "允许文档", "collection": "user_notes",
+						"chunk_index": 0, "text": "允许范围内的本机资料",
+						"source_type": "file", "source_id": "", "meta": "{}",
+					},
+					map[string]any{
+						"chunk_id": "forbidden:0", "doc_id": "forbidden-doc",
+						"doc_title": "不应泄露的文档", "collection": "user_notes",
+						"chunk_index": 0, "text": "其他项目私有资料",
+						"source_type": "file", "source_id": "", "meta": "{}",
+					},
+				},
+			})
+			out, _ := json.Marshal(aibridge.Message{JSONRPC: "2.0", ID: probe.ID, Result: result})
+			if aibridge.WriteFrame(os.Stdout, out) != nil {
+				return 1
+			}
+			return 0
+		}
 	case "die-immediately":
 		return 3
 	}
 	return 2
+}
+
+// runFakeP4Vector serves the P4 core→AI vector protocol for tests. The mode
+// suffix is a JSON file path the test writes with the real/forged chunk IDs.
+func runFakeP4Vector(configPath string) int {
+	for {
+		payload, err := aibridge.ReadFrame(os.Stdin)
+		if err != nil {
+			return 0
+		}
+		var probe aibridge.Message
+		if json.Unmarshal(payload, &probe) != nil || probe.ID == nil || probe.Method == "" {
+			continue
+		}
+		write := func(result any) bool {
+			raw, _ := json.Marshal(result)
+			out, _ := json.Marshal(aibridge.Message{JSONRPC: "2.0", ID: probe.ID, Result: raw})
+			return aibridge.WriteFrame(os.Stdout, out) == nil
+		}
+		switch probe.Method {
+		case "health.ping":
+			if !write(map[string]any{"ok": true, "config_ok": true, "default_channel": "fake", "model": "fake-model"}) {
+				return 1
+			}
+		case "vector.scope_search":
+			var cfg struct {
+				RealChunk   string `json:"real_chunk"`
+				RealDoc     string `json:"real_doc"`
+				ForgedChunk string `json:"forged_chunk"`
+				ForgedDoc   string `json:"forged_doc"`
+			}
+			rawCfg, _ := os.ReadFile(configPath)
+			_ = json.Unmarshal(rawCfg, &cfg)
+			candidates := []map[string]any{}
+			if cfg.RealChunk != "" {
+				candidates = append(candidates, map[string]any{
+					"chunk_id": cfg.RealChunk, "doc_id": cfg.RealDoc, "distance": 0.05})
+			}
+			if cfg.ForgedChunk != "" {
+				candidates = append(candidates, map[string]any{
+					"chunk_id": cfg.ForgedChunk, "doc_id": cfg.ForgedDoc, "distance": 0.01})
+			}
+			if !write(map[string]any{"semantic_used": true, "semantic_note": "", "candidates": candidates}) {
+				return 1
+			}
+		case "vector.scope_index":
+			var params struct {
+				Docs []struct {
+					DocID  string `json:"doc_id"`
+					Chunks []any  `json:"chunks"`
+				} `json:"docs"`
+			}
+			_ = json.Unmarshal(probe.Params, &params)
+			results := []map[string]any{}
+			for _, d := range params.Docs {
+				results = append(results, map[string]any{"doc_id": d.DocID, "chunk_count": len(d.Chunks)})
+			}
+			if !write(map[string]any{"ok": true, "model_id": "fake-p4-model", "dim": 8,
+				"results": results, "failed": []any{}}) {
+				return 1
+			}
+		case "vector.scope_reconcile":
+			if !write(map[string]any{"removed": 1, "detail": "已清理 1 条孤儿向量"}) {
+				return 1
+			}
+		case "vector.status":
+			if !write(map[string]any{"available": false, "state": "missing",
+				"dim": 0, "model_id": "", "note": "测试替身无本地模型"}) {
+				return 1
+			}
+		default:
+			// ignore other calls
+		}
+	}
+}
+
+func runFakeKnowledgeChat() int {
+	for {
+		payload, err := aibridge.ReadFrame(os.Stdin)
+		if err != nil {
+			return 0
+		}
+		var probe aibridge.Message
+		if json.Unmarshal(payload, &probe) != nil || probe.ID == nil || probe.Method == "" {
+			continue
+		}
+		write := func(result any) bool {
+			raw, _ := json.Marshal(result)
+			out, _ := json.Marshal(aibridge.Message{JSONRPC: "2.0", ID: probe.ID, Result: raw})
+			return aibridge.WriteFrame(os.Stdout, out) == nil
+		}
+		switch probe.Method {
+		case "health.ping":
+			if !write(map[string]any{"ok": true, "config_ok": true, "default_channel": "fake", "model": "fake-model"}) {
+				return 1
+			}
+		case "llm.chat":
+			var params struct {
+				ExecutionAuth string `json:"execution_auth"`
+			}
+			_ = json.Unmarshal(probe.Params, &params)
+			result, rerr := fakePeerCall(920001, "capability.invoke", map[string]any{
+				"execution_auth": params.ExecutionAuth,
+				"capability_id": "knowledge.search",
+				"arguments": map[string]any{"query": "ALPHA_SENTINEL", "top_k": 5},
+			})
+			if rerr != nil {
+				errJSON, _ := json.Marshal(aibridge.Message{JSONRPC: "2.0", ID: probe.ID, Error: rerr})
+				_ = aibridge.WriteFrame(os.Stdout, errJSON)
+				continue
+			}
+			var inv map[string]any
+			_ = json.Unmarshal(result, &inv)
+			data, _ := inv["data"].(map[string]any)
+			toolCalls := []map[string]any{{
+				"id": "tc-k1", "name": "knowledge_search", "arguments": "{}",
+				"status": "succeeded", "capability_id": "knowledge.search", "data": data,
+			}}
+			if !write(map[string]any{
+				"text": "基于允许知识回答", "finish_reason": "stop", "iterations": 1,
+				"untrusted": false, "tool_calls": toolCalls, "model": "fake-model",
+				"usage": map[string]any{"prompt_tokens": 1, "completion_tokens": 1, "estimated": false},
+			}) {
+				return 1
+			}
+		default:
+			// ignore
+		}
+	}
+}
+
+func fakePeerCall(
+	id int64, method string, params any,
+) (json.RawMessage, *aibridge.RPCError) {
+	raw, _ := json.Marshal(params)
+	frame, _ := json.Marshal(aibridge.Message{
+		JSONRPC: "2.0", ID: &id, Method: method, Params: raw,
+	})
+	if err := aibridge.WriteFrame(os.Stdout, frame); err != nil {
+		return nil, &aibridge.RPCError{Code: aibridge.CodeInternalError, Message: err.Error()}
+	}
+	for {
+		payload, err := aibridge.ReadFrame(os.Stdin)
+		if err != nil {
+			return nil, &aibridge.RPCError{Code: aibridge.CodeInternalError, Message: err.Error()}
+		}
+		var msg aibridge.Message
+		if json.Unmarshal(payload, &msg) != nil {
+			continue
+		}
+		if msg.Method == "" && msg.ID != nil && *msg.ID == id {
+			return msg.Result, msg.Error
+		}
+	}
 }
 
 type harness struct {
@@ -599,6 +1039,20 @@ func newHarness(t *testing.T) *harness {
 // newHarnessOpt 的 fakePeerMode 非空时：给核心接上一个**假 AI 子进程**
 // （重执行测试二进制自身）。对话链路的编排 / 账本 / 审计照全是真的。
 func newHarnessOpt(t *testing.T, fakePeerMode string) *harness {
+	return newHarnessOptions(t, fakePeerMode, 0)
+}
+
+func newHarnessAutoRetry(t *testing.T, limit int) *harness {
+	return newHarnessOptions(t, "", limit)
+}
+
+func newHarnessOptions(t *testing.T, fakePeerMode string, autoRetryLimit int) *harness {
+	return newHarnessWithLease(t, fakePeerMode, autoRetryLimit, 0)
+}
+
+func newHarnessWithLease(
+	t *testing.T, fakePeerMode string, autoRetryLimit int, scopeLease time.Duration,
+) *harness {
 	t.Helper()
 	root := t.TempDir()
 	ctx := context.Background()
@@ -642,23 +1096,17 @@ func newHarnessOpt(t *testing.T, fakePeerMode string) *harness {
 	// 执行器第一批（2026-09-19）：与 main.go 同样的接线 ——
 	// 出站拨号经 Proxy 的任务授权集（DialChecked），评审搜 net.Dial 应只出现在 outbound 包。
 	var aiSup *aibridge.Supervisor
-	if fakePeerMode != "" {
-		aiSup = aibridge.NewSupervisor(aibridge.Config{PythonBin: "unused"})
-		aiSup.SetCmdFactory(func() *exec.Cmd {
-			cmd := exec.Command(os.Args[0])
-			cmd.Env = append(os.Environ(), "SAGEPT_SERVER_FAKE_PEER="+fakePeerMode)
-			return cmd
-		})
-		aiSup.Start()
-		t.Cleanup(aiSup.Stop)
-	}
 
 	proxy := outbound.New()
+	retryPlanner := NewTaskRetryPlanner(store, autoRetryLimit)
+	authGuard := NewAuthorizationGuard(store, auditLg, bus)
 	exec := executor.New(executor.Deps{
-		Store: store,
-		Audit: auditLg,
-		Bus:   bus,
-		Proxy: proxy,
+		Store:              store,
+		Audit:              auditLg,
+		Bus:                bus,
+		Proxy:              proxy,
+		RetryPlanner:       retryPlanner,
+		AuthorizationGuard: authGuard,
 	})
 
 	deps := Deps{
@@ -667,17 +1115,39 @@ func newHarnessOpt(t *testing.T, fakePeerMode string) *harness {
 			Token:      testToken,
 			DataRoot:   root,
 			Version:    "test",
+			ScopeLease: scopeLease,
 		},
-		Store:     store,
-		Audit:     auditLg,
-		Bus:       bus,
-		Executor:  exec,
-		AIBridge:  aiSup,
-		StartedAt: time.Now().UTC(),
+		Store:          store,
+		Audit:          auditLg,
+		Bus:            bus,
+		Executor:       exec,
+		AutoRetryLimit: autoRetryLimit,
+		AIBridge:       aiSup,
+		StartedAt:      time.Now().UTC(),
 		// 报告批次（2026-10-01）：与 main.go 同一条接线 —— 报告的 HMAC
 		// 签名复用审计链密钥。**不传 = 用空密钥签名**（不崩，但签名没意义），
 		// 所以这里必须与生产接线保持一致。
 		AuditKey: key,
+		Scopes:   projectscope.NewManager(scopeLease),
+	}
+	deps.ExecAuth = executionauth.NewManager(deps.Scopes, store, 0)
+	deps.McpBindings = executionauth.NewMcpBindingManager(deps.Scopes, store)
+	deps.AgentRuns = NewAgentRunRegistry()
+	deps.WorkflowRuns = NewWorkflowRunRegistry()
+	if fakePeerMode != "" {
+		aiSup = aibridge.NewSupervisor(aibridge.Config{
+			PythonBin:       "unused",
+			Dispatch:        AIDispatcher(deps),
+			DispatchContext: AIDispatcherContext(deps),
+		})
+		aiSup.SetCmdFactory(func() *osexec.Cmd {
+			cmd := osexec.Command(os.Args[0])
+			cmd.Env = append(os.Environ(), "SAGEPT_SERVER_FAKE_PEER="+fakePeerMode)
+			return cmd
+		})
+		deps.AIBridge = aiSup
+		aiSup.Start()
+		t.Cleanup(aiSup.Stop)
 	}
 	srv, err := New(deps)
 	if err != nil {
@@ -688,11 +1158,14 @@ func newHarnessOpt(t *testing.T, fakePeerMode string) *harness {
 	}
 	t.Cleanup(srv.Stop)
 
-	return &harness{srv: srv, deps: deps, store: store, auditLg: auditLg, bus: bus, addr: srv.Addr()}
+	h := &harness{srv: srv, deps: deps, store: store, auditLg: auditLg, bus: bus, addr: srv.Addr()}
+	registerTestHarness(h)
+	t.Cleanup(func() { unregisterTestHarness(h) })
+	return h
 }
 
-// newProject 建一个不带授权范围的项目，返回项目 id。
-// 授权范围（RoE 门禁）模块已整体删除，这里不再录入 scopes，仅验证建项目主链路。
+// newProject 建项目后为测试脚手架直接写入一条宽松授权基线；需要验证
+// “无授权基线被拒绝”的测试请直接用 ProjectService.CreateProject 建项目。
 func newProject(t *testing.T, conn *grpc.ClientConn, name string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -704,11 +1177,106 @@ func newProject(t *testing.T, conn *grpc.ClientConn, name string) string {
 	if code := created.GetStatus().GetCode(); code != "" {
 		t.Fatalf("建项目返回错误 [%s] %s", code, created.GetStatus().GetMessage())
 	}
-	return created.GetProject().GetId()
+	projectID := created.GetProject().GetId()
+	resetTestDialProject(conn, projectID)
+	if raw, ok := testHarnesses.Load(conn.Target()); ok {
+		seedTestAuthorizationBaseline(t, raw.(*harness), projectID, nil)
+	}
+	return projectID
 }
 
-// dialWithToken 建一个带握手令牌的客户端连接。
-func dialWithToken(t *testing.T, addr string) *grpc.ClientConn {
+type testScopeState struct {
+	mu       sync.Mutex
+	conn     *grpc.ClientConn
+	windowID string
+	scopeID  string
+	project  string
+	addr     string
+}
+
+var testDialStates sync.Map // *grpc.ClientConn -> *testScopeState
+
+type testAutoScopeBypass struct{}
+
+func resetTestDialProject(conn *grpc.ClientConn, projectID string) {
+	if value, ok := testDialStates.Load(conn); ok {
+		state := value.(*testScopeState)
+		state.mu.Lock()
+		state.project = projectID
+		state.scopeID = ""
+		state.mu.Unlock()
+	}
+}
+
+func scopeTestConn(ctx context.Context, state *testScopeState, method string, req any) context.Context {
+	class, ok := projectscope.ClassifyMethod(method)
+	if !ok || class != projectscope.ClassProject {
+		return ctx
+	}
+	target := ""
+	if request, ok := req.(interface{ GetProjectId() string }); ok {
+		target = strings.TrimSpace(request.GetProjectId())
+	}
+	state.mu.Lock()
+	currentProject := state.project
+	forgedMismatch := state.scopeID != "" && target != "" &&
+		currentProject != "" && target != currentProject
+	if target == "" {
+		target = currentProject
+	}
+	state.mu.Unlock()
+	if target == "" && !forgedMismatch {
+		rawCtx := context.WithValue(ctx, testAutoScopeBypass{}, true)
+		createReq := &pb.CreateProjectRequest{Name: "测试自动项目"}
+		createResp := &pb.CreateProjectResponse{}
+		if err := state.conn.Invoke(
+			rawCtx, "/core.v1.ProjectService/CreateProject", createReq, createResp,
+		); err == nil && createResp.GetStatus().GetCode() == "" {
+			target = createResp.GetProject().GetId()
+		}
+	}
+	state.mu.Lock()
+	currentProject = state.project
+	if target == "" {
+		state.mu.Unlock()
+		return ctx
+	}
+	scopeID := state.scopeID
+	needOpen := !forgedMismatch && (scopeID == "" || currentProject != target)
+	state.mu.Unlock()
+	if needOpen {
+		rawCtx := context.WithValue(ctx, testAutoScopeBypass{}, true)
+		openReq := &pb.OpenProjectScopeRequest{ProjectId: target, WindowId: state.windowID}
+		resp := &pb.OpenProjectScopeResponse{}
+		if err := state.conn.Invoke(
+			rawCtx, "/core.v1.ProjectService/OpenProjectScope", openReq, resp,
+		); err != nil {
+			return ctx
+		}
+		state.mu.Lock()
+		state.project = target
+		if resp.GetStatus().GetCode() == "" {
+			state.scopeID = resp.GetScope().GetScopeId()
+			scopeID = state.scopeID
+		} else {
+			state.scopeID = ""
+			scopeID = ""
+		}
+		state.mu.Unlock()
+	}
+	if scopeID == "" {
+		return ctx
+	}
+	return metadata.AppendToOutgoingContext(
+		ctx,
+		projectscope.ScopeHeader, scopeID,
+		projectscope.WindowHeader, state.windowID,
+	)
+}
+
+// dialWithTokenRaw creates a token-only client. Isolation tests use this helper
+// so every scope must be opened, renewed and closed explicitly.
+func dialWithTokenRaw(t *testing.T, addr string) *grpc.ClientConn {
 	t.Helper()
 	inject := func(ctx context.Context) context.Context {
 		return metadata.AppendToOutgoingContext(ctx, TokenHeader, testToken)
@@ -728,6 +1296,42 @@ func dialWithToken(t *testing.T, addr string) *grpc.ClientConn {
 		t.Fatalf("建连接失败: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// dialWithToken keeps legacy behavior tests focused while still running every
+// project RPC through a real core-issued scope. New isolation tests must use
+// dialWithTokenRaw and provide scope metadata explicitly.
+func dialWithToken(t *testing.T, addr string) *grpc.ClientConn {
+	t.Helper()
+	state := &testScopeState{addr: addr}
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(func(ctx context.Context, method string, req, reply any,
+			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+			ctx = metadata.AppendToOutgoingContext(ctx, TokenHeader, testToken)
+			if ctx.Value(testAutoScopeBypass{}) == nil {
+				ctx = scopeTestConn(ctx, state, method, req)
+			}
+			return invoker(ctx, method, req, reply, cc, opts...)
+		}),
+		grpc.WithChainStreamInterceptor(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn,
+			method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+			ctx = metadata.AppendToOutgoingContext(ctx, TokenHeader, testToken)
+			ctx = scopeTestConn(ctx, state, method, nil)
+			return streamer(ctx, desc, cc, method, opts...)
+		}),
+	)
+	if err != nil {
+		t.Fatalf("建连接失败: %v", err)
+	}
+	state.conn = conn
+	state.windowID = fmt.Sprintf("test-window-%p", conn)
+	testDialStates.Store(conn, state)
+	t.Cleanup(func() {
+		testDialStates.Delete(conn)
+		_ = conn.Close()
+	})
 	return conn
 }
 
@@ -918,18 +1522,13 @@ func TestCreateTaskRefusedForArchivedProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := pb.NewTaskServiceClient(conn).CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "10.1.2.3", Ports: []int32{80}, Source: "ui",
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || res.GetTask() != nil {
+		t.Fatalf("已归档项目不得创建任务，实际 %v %+v", err, res)
 	}
-	if res.GetTask() != nil {
-		t.Fatal("已归档项目不得创建任务")
-	}
-	if res.GetStatus().GetCode() != "CONFLICT" {
-		t.Fatalf("已归档项目建任务应返回 CONFLICT，实际 %s", res.GetStatus().GetCode())
-	}
+	requireGRPCReason(t, err, status.CodeProjectScopeRequired)
 }
 
 // 竖切第二段：建任务 → 列表能看到 → 状态如实为"等待中" → 审计链留痕。
@@ -937,11 +1536,11 @@ func TestTaskLifecycleEndToEnd(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	ctx := context.Background()
-	pid := newProject(t, conn, "任务项目")
+	newProject(t, conn, "任务项目")
 	tc := pb.NewTaskServiceClient(conn)
 
 	created, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "10.1.2.3", Ports: []int32{80, 443}, Source: "ui",
 	})
 	if err != nil {
@@ -955,7 +1554,7 @@ func TestTaskLifecycleEndToEnd(t *testing.T) {
 		t.Fatalf("没有执行器时任务应停在 pending，实际 %s", got)
 	}
 
-	list, err := tc.ListTasks(ctx, &pb.ListTasksRequest{ProjectId: pid})
+	list, err := tc.ListTasks(ctx, &pb.ListTasksRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -988,11 +1587,11 @@ func TestCancelPendingTaskThenRejectReCancel(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	ctx := context.Background()
-	pid := newProject(t, conn, "取消项目")
+	newProject(t, conn, "取消项目")
 	tc := pb.NewTaskServiceClient(conn)
 
 	created, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "10.1.2.3", Ports: []int32{80}, Source: "ui",
 	})
 	if err != nil {
@@ -1036,10 +1635,10 @@ func TestUnknownToolIsRefused(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	ctx := context.Background()
-	pid := newProject(t, conn, "未登记工具项目")
+	newProject(t, conn, "未登记工具项目")
 
 	res, err := pb.NewTaskServiceClient(conn).CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan",
+		Type: "port_scan",
 		Tool:   "nmap", // 未登记的工具（故意不进注册表）
 		Target: "127.0.0.1", Ports: []int32{80}, Source: "ui",
 	})
@@ -1097,7 +1696,7 @@ func TestStartTaskExecutesPortScan(t *testing.T) {
 
 	pid := newProject(t, conn, "执行项目")
 	created, err := pb.NewTaskServiceClient(conn).CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "127.0.0.1", Ports: []int32{int32(openPort), int32(closedPort)},
 		Source: "ui",
 	})
@@ -1200,7 +1799,7 @@ func TestTaskRerunUpdatesAssetWithoutDuplicates(t *testing.T) {
 	openPort := int(ln.Addr().(*net.TCPAddr).Port)
 	pid := newProject(t, conn, "重扫去重项目")
 	created, _ := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "127.0.0.1", Ports: []int32{int32(openPort)}, Source: "ui",
 	})
 	tid := created.GetTask().GetId()
@@ -1283,7 +1882,7 @@ func TestStartTaskRefusedForArchivedProject(t *testing.T) {
 	pid := newProject(t, conn, "归档执行项目")
 
 	created, _ := pb.NewTaskServiceClient(conn).CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "127.0.0.1", Ports: []int32{80}, Source: "ui",
 	})
 	if _, err := pc.ArchiveProject(ctx, &pb.ArchiveProjectRequest{Id: pid}); err != nil {
@@ -1293,12 +1892,10 @@ func TestStartTaskRefusedForArchivedProject(t *testing.T) {
 	res, err := pb.NewTaskServiceClient(conn).StartTask(ctx, &pb.StartTaskRequest{
 		Id: created.GetTask().GetId(),
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || res.GetTask() != nil {
+		t.Fatalf("归档项目不得执行，实际 %v %+v", err, res)
 	}
-	if res.GetStatus().GetCode() != "CONFLICT" {
-		t.Fatalf("归档项目执行应返回 CONFLICT，实际 %s", res.GetStatus().GetCode())
-	}
+	requireGRPCReason(t, err, status.CodeProjectScopeClosed)
 }
 
 // 同一个任务不能开始两次（状态机单点裁决）。
@@ -1306,11 +1903,11 @@ func TestStartTaskTwiceIsRefused(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	ctx := context.Background()
-	pid := newProject(t, conn, "重复执行项目")
+	newProject(t, conn, "重复执行项目")
 	tc := pb.NewTaskServiceClient(conn)
 
 	created, _ := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "127.0.0.1", Ports: []int32{80}, Source: "ui",
 	})
 	tid := created.GetTask().GetId()
@@ -1344,11 +1941,11 @@ func TestTaskIdempotencyByKey(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	ctx := context.Background()
-	pid := newProject(t, conn, "幂等项目")
+	newProject(t, conn, "幂等项目")
 	tc := pb.NewTaskServiceClient(conn)
 
 	req := &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "10.1.2.3", Source: "ui", IdemKey: "submit-once-001",
 	}
 	first, err := tc.CreateTask(ctx, req)
@@ -1364,7 +1961,7 @@ func TestTaskIdempotencyByKey(t *testing.T) {
 			first.GetTask().GetId(), second.GetTask().GetId())
 	}
 
-	list, _ := tc.ListTasks(ctx, &pb.ListTasksRequest{ProjectId: pid})
+	list, _ := tc.ListTasks(ctx, &pb.ListTasksRequest{})
 	if list.GetPage().GetTotal() != 1 {
 		t.Fatalf("幂等提交不应产生第二条任务，实际 %d 条", list.GetPage().GetTotal())
 	}
@@ -1375,11 +1972,11 @@ func TestTaskControlFollowsStateMachine(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	ctx := context.Background()
-	pid := newProject(t, conn, "控制项目")
+	newProject(t, conn, "控制项目")
 	tc := pb.NewTaskServiceClient(conn)
 
 	created, _ := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan",
+		Type: "port_scan", Tool: "内置 portscan",
 		Target: "10.1.2.3", Source: "ui",
 	})
 	id := created.GetTask().GetId()
@@ -1418,11 +2015,11 @@ func TestTaskRetryDerivesNewTask(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	ctx := context.Background()
-	pid := newProject(t, conn, "重试项目")
+	newProject(t, conn, "重试项目")
 	tc := pb.NewTaskServiceClient(conn)
 
 	created, _ := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-		ProjectId: pid, Type: "port_scan", Tool: "内置 portscan", Target: "10.1.2.3", Source: "ui",
+		Type: "port_scan", Tool: "内置 portscan", Target: "10.1.2.3", Source: "ui",
 	})
 	origin := created.GetTask().GetId()
 
@@ -1462,47 +2059,38 @@ func TestDashboardTaskStatsAreReal(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	ctx := context.Background()
-	pid := newProject(t, conn, "统计项目")
+	newProject(t, conn, "统计项目")
 
-	before, err := pb.NewDashboardServiceClient(conn).GetGlobalStats(ctx, &pb.GetGlobalStatsRequest{})
-	if err != nil {
-		t.Fatal(err)
+	// P5：跨项目业务总览/趋势已从公开契约移除，直接调用不再存在处理函数。
+	var removed pb.GetProjectStatsRequest
+	if err := conn.Invoke(ctx, "/core.v1.DashboardService/GetGlobalStats",
+		&pb.GetProjectStatsRequest{}, &removed); grpcstatus.Code(err) != codes.Unimplemented {
+		t.Fatalf("GetGlobalStats 应已从公开契约移除，实际 %v", err)
 	}
-	if before.GetTasks().GetTotal() != 0 || before.GetProjects().GetTotal() != 1 {
-		t.Fatalf("建任务前：任务应为 0、项目应为 1，实际 task=%d project=%d",
-			before.GetTasks().GetTotal(), before.GetProjects().GetTotal())
+	if err := conn.Invoke(ctx, "/core.v1.DashboardService/GetDashboardTrend",
+		&pb.GetProjectStatsRequest{}, &removed); grpcstatus.Code(err) != codes.Unimplemented {
+		t.Fatalf("GetDashboardTrend 应已从公开契约移除，实际 %v", err)
 	}
 
 	tc := pb.NewTaskServiceClient(conn)
 	for i := 0; i < 3; i++ {
 		_, err := tc.CreateTask(ctx, &pb.CreateTaskRequest{
-			ProjectId: pid, Type: "port_scan", Tool: "内置 portscan", Target: "10.1.2.3", Source: "ui",
+			Type: "port_scan", Tool: "内置 portscan", Target: "10.1.2.3", Source: "ui",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	after, err := pb.NewDashboardServiceClient(conn).GetGlobalStats(ctx, &pb.GetGlobalStatsRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.GetTasks().GetTotal() != 3 {
-		t.Fatalf("任务总数应为 3（真查出来的），实际 %d", after.GetTasks().GetTotal())
-	}
-	if after.GetTasks().GetPending() != 3 {
-		t.Fatalf("3 条任务都应是等待中，实际 pending=%d", after.GetTasks().GetPending())
-	}
-	if after.GetTasks().GetRunning() != 0 {
-		t.Fatal("没有执行器，运行中必须是 0 —— 不许假装在跑")
-	}
-
-	ps, err := pb.NewDashboardServiceClient(conn).GetProjectStats(ctx, &pb.GetProjectStatsRequest{ProjectId: pid})
+	ps, err := pb.NewDashboardServiceClient(conn).GetProjectStats(ctx, &pb.GetProjectStatsRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ps.GetTasks().GetTotal() != 3 {
 		t.Fatalf("项目内任务数应为 3，实际 %d", ps.GetTasks().GetTotal())
+	}
+	if ps.GetTasks().GetPending() != 3 || ps.GetTasks().GetRunning() != 0 {
+		t.Fatalf("项目任务状态统计应真实: %+v", ps.GetTasks())
 	}
 }
 
@@ -1513,6 +2101,7 @@ func TestSubscribeReceivesProjectCreated(t *testing.T) {
 	conn := dialWithToken(t, h.addr)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	projectID := newProject(t, conn, "事件订阅项目")
 
 	stream, err := pb.NewEventServiceClient(conn).SubscribeEvents(ctx, &pb.SubscribeEventsRequest{})
 	if err != nil {
@@ -1532,20 +2121,20 @@ func TestSubscribeReceivesProjectCreated(t *testing.T) {
 	// 给订阅一点时间建立
 	time.Sleep(200 * time.Millisecond)
 
-	if _, err := pb.NewProjectServiceClient(conn).CreateProject(ctx,
-		&pb.CreateProjectRequest{Name: "事件项目"}); err != nil {
-		t.Fatal(err)
-	}
+	h.bus.Publish(event.Event{
+		Type: "task_created", Source: "core", Actor: audit.ActorUser,
+		ProjectID: projectID, Payload: `{}`,
+	})
 
 	deadline := time.After(3 * time.Second)
 	for {
 		select {
 		case e := <-got:
-			if e.GetType() == "project_created" {
+			if e.GetType() == "task_created" && e.GetProjectId() == projectID {
 				return // 通过
 			}
 		case <-deadline:
-			t.Fatal("订阅者应收到 project_created 事件")
+			t.Fatal("订阅者应收到当前项目的 task_created 事件")
 		}
 	}
 }
@@ -1589,6 +2178,15 @@ func runFakeDraftPeer(behavior string) int {
 		}
 		if probe.Method != "workflow.draft" {
 			continue
+		}
+		if behavior == "draft-hang" {
+			// P3 取消/超时传播：请求方必须发 cancel 帧停手；这里故意不回结果，
+			// 直到专线关闭或下一条请求到来。
+			for {
+				if _, err := aibridge.ReadFrame(os.Stdin); err != nil {
+					return 0
+				}
+			}
 		}
 		var params struct {
 			Issues []string `json:"issues"`

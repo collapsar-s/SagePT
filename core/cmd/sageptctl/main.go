@@ -28,22 +28,54 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
+	"github.com/sagept/sagept/core/internal/projectscope"
 )
 
 const tokenHeader = "x-sagept-token"
 
+type cliFatal struct{ err error }
+
 func main() {
+	if err := runCLI(); err != nil {
+		fmt.Fprintln(os.Stderr, "失败："+err.Error())
+		os.Exit(1)
+	}
+}
+
+func runCLI() (retErr error) {
+	defer func() {
+		recovered := recover()
+		if recovered == nil {
+			return
+		}
+		if fatal, ok := recovered.(cliFatal); ok {
+			retErr = fatal.err
+			return
+		}
+		panic(recovered)
+	}()
 	var (
-		dataRoot = flag.String("data-root", "data", "运行时数据根目录")
-		timeout  = flag.Duration("timeout", 10*time.Second, "单次调用超时")
+		dataRoot    = flag.String("data-root", "data", "运行时数据根目录")
+		timeout     = flag.Duration("timeout", 10*time.Second, "单次调用超时")
+		openProject = flag.String(
+			"open-project", "",
+			"显式打开短生命周期项目作用域（仅 task/ai 业务命令；进程退出即撤销）",
+		)
 	)
+	originalArgs := os.Args
+	filteredArgs, extractedOpenProject, err := extractOpenProjectFlag(originalArgs[1:])
+	if err != nil {
+		return err
+	}
+	os.Args = append([]string{originalArgs[0]}, filteredArgs...)
+	defer func() { os.Args = originalArgs }()
 	flag.Usage = usage
 	flag.Parse()
 
 	args := flag.Args()
 	if len(args) == 0 {
 		usage()
-		os.Exit(2)
+		return fmt.Errorf("缺少子命令")
 	}
 
 	root, err := filepath.Abs(*dataRoot)
@@ -69,7 +101,26 @@ func main() {
 	}
 	defer conn.Close()
 
-	switch args[0] {
+	command := args[0]
+	projectFlag := strings.TrimSpace(*openProject)
+	if extractedOpenProject != "" {
+		projectFlag = extractedOpenProject
+	}
+	if command == "task" || command == "ai" {
+		projectID := projectFlag
+		if projectID == "" {
+			return fmt.Errorf(
+				"业务命令必须用 -open-project 显式打开短生命周期项目作用域；不再接受 --project 或空项目",
+			)
+		}
+		scopeCtx, scopeID, windowID := openCLIProjectScope(ctx, conn, projectID)
+		defer closeCLIProjectScope(conn, strings.TrimSpace(string(token)), scopeID, windowID)
+		ctx = scopeCtx
+	} else if projectFlag != "" {
+		return fmt.Errorf("平台维护命令不接受 -open-project")
+	}
+
+	switch command {
 	case "ping":
 		cmdPing(ctx, conn)
 	case "project":
@@ -82,8 +133,83 @@ func main() {
 		cmdAI(ctx, conn, args[1:])
 	default:
 		usage()
-		os.Exit(2)
+		return fmt.Errorf("未知命令：%s", command)
 	}
+	return nil
+}
+
+func openCLIProjectScope(
+	ctx context.Context, conn *grpc.ClientConn, projectID string,
+) (context.Context, string, string) {
+	openCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	openCtx = copyAuthMetadata(ctx, openCtx)
+	windowID := fmt.Sprintf("sageptctl-%d-%d", os.Getpid(), time.Now().UnixNano())
+	resp, err := pb.NewProjectServiceClient(conn).OpenProjectScope(
+		openCtx, &pb.OpenProjectScopeRequest{ProjectId: projectID, WindowId: windowID})
+	if err != nil {
+		fail(err)
+	}
+	if code := resp.GetStatus().GetCode(); code != "" {
+		fail(fmt.Errorf("打开项目作用域失败 [%s] %s", code, resp.GetStatus().GetMessage()))
+	}
+	scopeID := strings.TrimSpace(resp.GetScope().GetScopeId())
+	if scopeID == "" {
+		fail(fmt.Errorf("核心未返回有效项目作用域"))
+	}
+	scoped := metadata.AppendToOutgoingContext(
+		ctx, projectscope.ScopeHeader, scopeID,
+		projectscope.WindowHeader, windowID,
+	)
+	return scoped, scopeID, windowID
+}
+
+func closeCLIProjectScope(
+	conn *grpc.ClientConn, token, scopeID, windowID string,
+) {
+	if scopeID == "" || windowID == "" {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	closeCtx = metadata.AppendToOutgoingContext(closeCtx, tokenHeader, token)
+	_, _ = pb.NewProjectServiceClient(conn).CloseProjectScope(
+		closeCtx, &pb.CloseProjectScopeRequest{ScopeId: scopeID, WindowId: windowID})
+}
+
+func copyAuthMetadata(from, to context.Context) context.Context {
+	md, ok := metadata.FromOutgoingContext(from)
+	if !ok {
+		return to
+	}
+	return metadata.NewOutgoingContext(to, md.Copy())
+}
+
+func extractOpenProjectFlag(args []string) ([]string, string, error) {
+	filtered := make([]string, 0, len(args))
+	value := ""
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-open-project" || arg == "--open-project":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return nil, "", fmt.Errorf("-open-project 需要一个项目 ID")
+			}
+			value = strings.TrimSpace(args[i+1])
+			i++
+		case strings.HasPrefix(arg, "-open-project="):
+			value = strings.TrimSpace(strings.TrimPrefix(arg, "-open-project="))
+		case strings.HasPrefix(arg, "--open-project="):
+			value = strings.TrimSpace(strings.TrimPrefix(arg, "--open-project="))
+		case arg == "-project" || arg == "--project" ||
+			strings.HasPrefix(arg, "-project=") || strings.HasPrefix(arg, "--project="):
+			return nil, "", fmt.Errorf(
+				"不再接受 --project：项目业务命令必须用 -open-project 显式打开短生命周期项目作用域")
+		default:
+			filtered = append(filtered, arg)
+		}
+	}
+	return filtered, value, nil
 }
 
 type endpointFile struct {
@@ -133,11 +259,11 @@ func cmdProject(ctx context.Context, conn *grpc.ClientConn, args []string) {
 	client := pb.NewProjectServiceClient(conn)
 	switch args[0] {
 	case "create":
-		fs := flag.NewFlagSet("project create", flag.ExitOnError)
+		fs := flag.NewFlagSet("project create", flag.ContinueOnError)
 		name := fs.String("name", "", "项目名称（必填）")
 		desc := fs.String("desc", "", "项目描述")
 		roe := fs.String("roe", "standard", "RoE 档位：lenient / standard / strict")
-		_ = fs.Parse(args[1:])
+		mustParse(fs, args[1:])
 
 		req := &pb.CreateProjectRequest{Name: *name, Description: *desc, RoeLevel: *roe}
 		res, err := client.CreateProject(ctx, req)
@@ -198,18 +324,17 @@ func cmdTask(ctx context.Context, conn *grpc.ClientConn, args []string) {
 
 	switch args[0] {
 	case "create":
-		fs := flag.NewFlagSet("task create", flag.ExitOnError)
-		project := fs.String("project", "", "项目 id（必填）")
+		fs := flag.NewFlagSet("task create", flag.ContinueOnError)
 		typ := fs.String("type", "port_scan", "任务类型")
 		tool := fs.String("tool", "nmap", "工具")
 		target := fs.String("target", "", "目标（必填）")
 		ports := fs.String("ports", "", "端口，逗号分隔")
 		source := fs.String("source", "ui", "来源：ui/ai/mcp/workflow/scheduler")
 		idem := fs.String("idem", "", "幂等键（同键重复提交返回同一个任务）")
-		_ = fs.Parse(args[1:])
+		mustParse(fs, args[1:])
 
 		req := &pb.CreateTaskRequest{
-			ProjectId: *project, Type: *typ, Tool: *tool,
+			Type: *typ, Tool: *tool,
 			Target: *target, Source: *source, IdemKey: *idem,
 		}
 		req.Ports = parseInts(*ports)
@@ -224,12 +349,11 @@ func cmdTask(ctx context.Context, conn *grpc.ClientConn, args []string) {
 		printTask(res.GetTask())
 
 	case "list":
-		fs := flag.NewFlagSet("task list", flag.ExitOnError)
-		project := fs.String("project", "", "按项目过滤")
+		fs := flag.NewFlagSet("task list", flag.ContinueOnError)
 		status := fs.String("status", "", "按状态过滤")
-		_ = fs.Parse(args[1:])
+		mustParse(fs, args[1:])
 
-		res, err := client.ListTasks(ctx, &pb.ListTasksRequest{ProjectId: *project, Status: *status})
+		res, err := client.ListTasks(ctx, &pb.ListTasksRequest{Status: *status})
 		if err != nil {
 			fail(err)
 		}
@@ -254,10 +378,10 @@ func cmdTask(ctx context.Context, conn *grpc.ClientConn, args []string) {
 		reportControl(res.GetStatus(), res.GetTask())
 
 	case "retry":
-		fs := flag.NewFlagSet("task retry", flag.ExitOnError)
+		fs := flag.NewFlagSet("task retry", flag.ContinueOnError)
 		id := fs.String("id", "", "原任务 id（必填）")
 		reExec := fs.Bool("re-execute", false, "以「重新执行」而非「重试」处理")
-		_ = fs.Parse(args[1:])
+		mustParse(fs, args[1:])
 
 		res, err := client.RetryTask(ctx, &pb.RetryTaskRequest{Id: *id, ReExecute: *reExec})
 		if err != nil {
@@ -297,9 +421,9 @@ func portsText(ps []int32) string {
 }
 
 func taskIDArg(args []string) string {
-	fs := flag.NewFlagSet("task control", flag.ExitOnError)
+	fs := flag.NewFlagSet("task control", flag.ContinueOnError)
 	id := fs.String("id", "", "任务 id（必填）")
-	_ = fs.Parse(args)
+	mustParse(fs, args)
 	return *id
 }
 
@@ -341,13 +465,12 @@ func cmdAI(ctx context.Context, conn *grpc.ClientConn, args []string) {
 
 	switch {
 	case args[0] == "session" && len(args) > 1 && args[1] == "create":
-		fs := flag.NewFlagSet("ai session create", flag.ExitOnError)
+		fs := flag.NewFlagSet("ai session create", flag.ContinueOnError)
 		title := fs.String("title", "", "会话标题（可空）")
-		project := fs.String("project", "", "项目 id（可空 = 跨项目分析）")
-		_ = fs.Parse(args[2:])
+		mustParse(fs, args[2:])
 
 		res, err := client.CreateAISession(ctx, &pb.CreateAISessionRequest{
-			Title: *title, ProjectId: *project,
+			Title: *title,
 		})
 		if err != nil {
 			fail(err)
@@ -358,13 +481,12 @@ func cmdAI(ctx context.Context, conn *grpc.ClientConn, args []string) {
 		printSession(res.GetSession())
 
 	case args[0] == "session" && len(args) > 1 && args[1] == "list":
-		fs := flag.NewFlagSet("ai session list", flag.ExitOnError)
-		project := fs.String("project", "", "按项目过滤")
+		fs := flag.NewFlagSet("ai session list", flag.ContinueOnError)
 		keyword := fs.String("keyword", "", "按标题匹配")
-		_ = fs.Parse(args[2:])
+		mustParse(fs, args[2:])
 
 		res, err := client.ListAISessions(ctx, &pb.ListAISessionsRequest{
-			ProjectId: *project, Keyword: *keyword,
+			Keyword: *keyword,
 		})
 		if err != nil {
 			fail(err)
@@ -379,10 +501,10 @@ func cmdAI(ctx context.Context, conn *grpc.ClientConn, args []string) {
 		}
 
 	case args[0] == "session" && len(args) > 1 && args[1] == "rename":
-		fs := flag.NewFlagSet("ai session rename", flag.ExitOnError)
+		fs := flag.NewFlagSet("ai session rename", flag.ContinueOnError)
 		id := fs.String("id", "", "会话 id（必填）")
 		title := fs.String("title", "", "新标题（必填）")
-		_ = fs.Parse(args[2:])
+		mustParse(fs, args[2:])
 
 		res, err := client.RenameAISession(ctx, &pb.RenameAISessionRequest{Id: *id, Title: *title})
 		if err != nil {
@@ -394,9 +516,9 @@ func cmdAI(ctx context.Context, conn *grpc.ClientConn, args []string) {
 		printSession(res.GetSession())
 
 	case args[0] == "session" && len(args) > 1 && args[1] == "delete":
-		fs := flag.NewFlagSet("ai session delete", flag.ExitOnError)
+		fs := flag.NewFlagSet("ai session delete", flag.ContinueOnError)
 		id := fs.String("id", "", "会话 id（必填）")
-		_ = fs.Parse(args[2:])
+		mustParse(fs, args[2:])
 
 		res, err := client.DeleteAISession(ctx, &pb.DeleteAISessionRequest{Id: *id})
 		if err != nil {
@@ -408,11 +530,11 @@ func cmdAI(ctx context.Context, conn *grpc.ClientConn, args []string) {
 		fmt.Printf("已删除，连带删掉 %d 条消息\n", res.GetDeletedMessages())
 
 	case args[0] == "chat":
-		fs := flag.NewFlagSet("ai chat", flag.ExitOnError)
+		fs := flag.NewFlagSet("ai chat", flag.ContinueOnError)
 		session := fs.String("session", "", "会话 id（必填）")
 		content := fs.String("content", "", "本轮提问（必填）")
 		channel := fs.String("channel", "", "模型服务通道 id（可选；空 = 默认通道）")
-		_ = fs.Parse(args[1:])
+		mustParse(fs, args[1:])
 		if *session == "" || *content == "" {
 			fail(fmt.Errorf("用法：ai chat -session <会话 id> -content \"提问内容\" [-channel <通道 id>]"))
 		}
@@ -471,9 +593,9 @@ func cmdAI(ctx context.Context, conn *grpc.ClientConn, args []string) {
 		}
 
 	case args[0] == "session" && len(args) > 1 && args[1] == "messages":
-		fs := flag.NewFlagSet("ai session messages", flag.ExitOnError)
+		fs := flag.NewFlagSet("ai session messages", flag.ContinueOnError)
 		id := fs.String("session", "", "会话 id（必填）")
-		_ = fs.Parse(args[2:])
+		mustParse(fs, args[2:])
 
 		res, err := client.ListAIMessages(ctx, &pb.ListAIMessagesRequest{SessionId: *id})
 		if err != nil {
@@ -519,19 +641,19 @@ func usage() {
   project create -name <名称> [-desc <说明>] [-roe <档位>]
                                     新建项目（服务端走审计三段式）
   project list                      列出项目
-  task create -project <id> -target <目标> [-type <类型>] [-tool <工具>]
+  sageptctl -open-project <项目 id> task create -target <目标> [-type <类型>] [-tool <工具>]
               [-ports 80,443] [-source ui] [-idem <幂等键>]
                                     新建任务（任务创建后需手动「开始执行」）
-  task list [-project <id>] [-status <状态>]
+  sageptctl -open-project <项目 id> task list [-status <状态>]
                                     列出任务
   task cancel|pause|resume -id <任务 id>
                                     任务控制（可用性由真实状态决定）
   task retry -id <任务 id> [-re-execute]
                                     重试 / 重新执行（派生新任务）
   audit verify                      查看审计链状态与链头
-  ai session create [-title <标题>] [-project <项目 id>]
-                                    新建 AI 会话（可空项目 = 跨项目分析）
-  ai session list [-project <id>] [-keyword <词>]
+  sageptctl -open-project <项目 id> ai session create [-title <标题>]
+                                    在当前打开项目内新建 AI 会话
+  sageptctl -open-project <项目 id> ai session list [-keyword <词>]
                                     列出 AI 会话（按最后活动倒序）
   ai session rename -id <会话 id> -title <新标题>
                                     改会话标题
@@ -544,13 +666,20 @@ func usage() {
 
 示例：
   sageptctl project create -name "示例项目"
-  sageptctl task create -project <id> -target 10.0.0.1 -ports 80,443
-  sageptctl task list
+  sageptctl -open-project <id> task create -target 10.0.0.1 -ports 80,443
+  sageptctl -open-project <id> task list
+  sageptctl -open-project <id> ai chat -session <会话 id> -content "提问"
   sageptctl task cancel -id <任务 id>
 `)
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, "失败："+err.Error())
-	os.Exit(1)
+	panic(cliFatal{err: err})
+}
+
+func mustParse(fs *flag.FlagSet, args []string) {
+	fs.SetOutput(os.Stderr)
+	if err := fs.Parse(args); err != nil {
+		fail(err)
+	}
 }

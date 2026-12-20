@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sagept/sagept/core/internal/tools"
@@ -93,10 +94,6 @@ func toolDef(spec tools.Spec) *sdkmcp.Tool {
 // 写进 description 让模型知道"不填也行"，比逼它猜一个端口集更好。
 func schemaFor(spec tools.Spec) json.RawMessage {
 	props := map[string]any{
-		"project": map[string]any{
-			"type":        "string",
-			"description": "项目名称或项目编号。重名或不存在会报错并列出候选，不会猜。",
-		},
 		"target": map[string]any{
 			"type":        "string",
 			"description": "目标主机 / 域名 / CIDR（例如 example.com、10.0.0.5、10.0.0.0/24）",
@@ -118,9 +115,10 @@ func schemaFor(spec tools.Spec) json.RawMessage {
 		}
 	}
 	b, err := json.Marshal(map[string]any{
-		"type":       "object",
-		"properties": props,
-		"required":   []string{"project", "target"},
+		"type":                 "object",
+		"properties":           props,
+		"required":             []string{"target"},
+		"additionalProperties": false,
 	})
 	if err != nil {
 		// 全是字面量，不可能失败；真失败了也不能给 SDK 一个 nil（它会 panic）。
@@ -155,13 +153,26 @@ func (s *Service) callHandler(spec tools.Spec) sdkmcp.ToolHandler {
 		if !portsAllowed(spec) {
 			args.Ports = nil
 		}
+		sessionID := ""
+		if req.Session != nil {
+			sessionID = req.Session.ID()
+		}
+		callRef := ""
+		if req.Params != nil {
+			if meta := req.Params.GetMeta(); meta != nil {
+				if token, ok := meta["progressToken"]; ok && token != nil {
+					callRef = fmt.Sprint(token)
+				}
+			}
+		}
 
 		res, serr := s.invoker.Invoke(ctx, InvokeRequest{
-			Tool:    spec.AIAlias,
-			Project: args.Project,
-			Target:  args.Target,
-			Ports:   args.Ports,
-			IdemKey: args.IdemKey,
+			Tool:      spec.AIAlias,
+			Target:    args.Target,
+			Ports:     args.Ports,
+			IdemKey:   args.IdemKey,
+			SessionID: sessionID,
+			CallRef:   callRef,
 		})
 		if serr != nil {
 			// 参数 / 授权 / 业务层拒绝：**原话带回去**（模型才能自己纠正）。

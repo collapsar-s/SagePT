@@ -27,14 +27,27 @@ from ...widgets.banner import Banner
 from ...widgets.base import ElidedLabel, FlowLayout, IconLabel, stretch_spacer
 from ...widgets.button import IconButton, SoftButton
 from ...widgets.inputs import Select
-from ...components.chat import ChatInput, ChatMessage, TypingIndicator
+from ...components.chat import (
+    ChatInput,
+    ChatMessage,
+    ToolResultCard,
+    TypingIndicator,
+    tool_result_card,
+)
+from ...components.mention_menu import MentionItem
 from ...widgets.empty_state import EmptyState
 from ....services import services
 from ....infrastructure.providers.backend import backend_ready
 from ....infrastructure.rpc import mapping
 from ....infrastructure.rpc.client import CoreUnavailable
+from ....infrastructure.rpc.scope import current_scope
+from ....infrastructure.runtime_context import (
+    bind_runtime,
+    current_runtime,
+)
 from ...theme import tokens
 from .history_panel import HistoryPanel
+from .capability_catalog import capability_category_mentions
 from .search_bar import ChatSearchBar
 
 
@@ -50,7 +63,6 @@ _CITATION_TOP_K = 5
 #: 内容列比气泡上限宽出约 80px（会话表面的左右内边距 + 头像 + 间距），气泡才不会
 #: 在列内再被截一次、右侧也不会空出一条。
 _CONTENT_MAX = 1280
-
 
 def _centered(widget: QWidget, max_width: int = _CONTENT_MAX) -> QWidget:
     """把控件限制在最大宽度内并**居中**（外层更宽时左右各留白）。
@@ -102,6 +114,8 @@ class ChatView(QFrame):
         self._busy = False
         # 模型服务通道（客户端配置，与「模型配置」页同一出处）；下拉框索引对齐
         self._channels: list[dict[str, Any]] = []
+        #: 当前会话账本里记录的回答模型；刷新下拉框时用它恢复选中项
+        self._session_model = ""
         #: 已渲染消息（与消息流同序）：role / 纯文本 / 控件 —— 搜索与历史提问的定位依据
         self._rendered: list[dict[str, Any]] = []
         #: 对话内搜索的命中（消息下标）与当前位次
@@ -113,6 +127,10 @@ class ChatView(QFrame):
         #: 见 `_dismiss_welcome()`（2026-10-09 真机：发了第一条消息后
         #: "开始一段新的对话"还挂在消息上方不走）。
         self._welcome: QWidget | None = None
+        #: `@` 能力菜单的会话级缓存。打开菜单时按需从 Core 读取，
+        #: 切会话 / 重进页面 / 新建会话时失效。
+        self._mention_catalog_session = ""
+        self._mention_catalog: tuple[list[MentionItem], str] | None = None
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -202,7 +220,10 @@ class ChatView(QFrame):
         composer_lay.setSpacing(6)
         # 输入框上方的模型选择行（第九批 P0-1）：换模型，下一轮回复生效
         composer_lay.addWidget(self._build_model_row())
-        self.input = ChatInput("询问当前项目的资产、漏洞、任务，或让 AI 帮你执行操作...")
+        self.input = ChatInput(
+            "询问当前项目的资产、漏洞、任务，或输入 @ 选择能力范围...",
+            mention_provider=self._mention_items,
+        )
         # 外层容器已经有一圈边框 —— 输入框自己那圈要去掉（否则双边框）
         self.input.setProperty("inComposer", "true")
         self.input.submitted.connect(self._on_submit)
@@ -420,12 +441,16 @@ class ChatView(QFrame):
             self._notify("上一轮回复还在生成，等它结束再切换会话")
             return
         self._session_id = session_id
+        self.invalidate_mention_catalog()
+        self.input.dismiss_mentions()
         session = services.chat.session(session_id)
         if session:
             self._title.setText(session.get("title") or "新对话")
-            self._set_model_tag(session.get("model", ""))
+            self._session_model = session.get("model", "")
+            self._set_model_tag(self._session_model)
         else:
             self._title.setText("新对话")
+            self._session_model = ""
             self._set_model_tag("")
 
         self._reload_model_options()
@@ -447,6 +472,33 @@ class ChatView(QFrame):
             self._body_lay.addStretch(1)
         # 右栏"本会话统计"跟随当前会话（页面转发给面板；空 id = 无会话，同样如实给）
         self.sessionLoaded.emit(session_id)
+
+    def invalidate_mention_catalog(self) -> None:
+        """权限或会话变化后重新读取 `@` 菜单数据。"""
+        self._mention_catalog_session = ""
+        self._mention_catalog = None
+
+    def _mention_items(self) -> tuple[list[MentionItem], str]:
+        """`@` 菜单数据源：Core 已按项目、归档、AI 可用性与调用方过滤。"""
+        if not self._session_id:
+            return [], "先新建或选择会话；之后这里会列出该会话实际可用的能力"
+        if (self._mention_catalog is not None
+                and self._mention_catalog_session == self._session_id):
+            return self._mention_catalog
+        try:
+            context = services.chat.capability_context(self._session_id)
+        except Exception as exc:  # noqa: BLE001 —— 输入框候选失败不掀翻页面
+            result = ([], f"读取可用能力失败：{exc}")
+        else:
+            items = capability_category_mentions(context)
+            notes = [str(n).strip() for n in (context.get("notes") or [])
+                     if str(n).strip()]
+            empty_text = ("；".join(notes) if notes
+                          else "当前会话没有可用的能力")
+            result = (items, empty_text)
+        self._mention_catalog_session = self._session_id
+        self._mention_catalog = result
+        return result
 
     def _set_model_tag(self, model: str) -> None:
         """头部标签显示真实模型；没有就只说"已接入"，不编模型名。"""
@@ -497,6 +549,16 @@ class ChatView(QFrame):
             if channel["is_default"]:
                 label += "（默认）"
             self._model_select.addItem(label)
+
+    def refresh_model_options(self) -> None:
+        """模型配置可能刚在别的页面改过，重新读取并跟上当前会话。
+
+        对话页是路由缓存的实例，`load()` 只在切换会话时触发；如果只靠它，
+        用户在「模型配置」页新增模型 / 改默认通道后返回对话页，下拉框仍是
+        旧列表（新模型“添加了却不显示”）。进入页面时调用这里刷新。
+        """
+        self._reload_model_options()
+        self._sync_model_select(self._session_model)
 
     def _sync_model_select(self, session_model: str) -> None:
         """下拉框选中项跟上会话：会话用过哪个模型就选对应通道；没用过选默认。
@@ -572,7 +634,12 @@ class ChatView(QFrame):
         # 工具调用时间线（账本 tool_calls 列）：如实追加在正文前后 ——
         # "AI 动了什么手"是使用者必须看得见的事实，不藏进小字
         lines: list[str] = []
+        result_cards: list[dict[str, Any]] = []
         for call in message.get("tool_calls") or []:
+            card = tool_result_card(call)
+            if card is not None:
+                result_cards.append(card)
+                continue
             line = f"〔调用工具 {call.get('name', '?')}"
             if call.get("task_id"):
                 line += f" → 任务 {call['task_id']}"
@@ -584,6 +651,10 @@ class ChatView(QFrame):
             if call.get("summary"):
                 lines.append(f"　↳ {call['summary']}")
         full_text = "\n".join(lines + ([text] if text else []))
+
+        # 能力结果卡先于回复正文：它是过程事实，不是 AI 的转述。
+        for card in result_cards:
+            self._body_lay.addWidget(ToolResultCard(card))
 
         if role == "system" and not streaming:
             widget = ChatMessage("system", text=full_text)
@@ -599,6 +670,9 @@ class ChatView(QFrame):
             )
         widget.actionTriggered.connect(self.actionTriggered.emit)
         widget.citationTriggered.connect(self.citationRequested.emit)
+        cites = message.get("citations") or []
+        if cites and role != "system" and not streaming:
+            widget.append_citations(cites)
         self._body_lay.addWidget(widget)
         # 记一笔定位依据（搜索 / 历史提问要用）—— 与消息流同序
         self._rendered.append({"role": role, "text": full_text, "widget": widget})
@@ -672,6 +746,7 @@ class ChatView(QFrame):
                 self._scroll_to_bottom()
                 return
             self._session_id = created["id"]
+            self.invalidate_mention_catalog()
             self._title.setText(created.get("title") or "新对话")
             self.sessionMetaChanged.emit()
             # 右栏"本会话统计"绑定这条新会话（不经 load，也要跟得上）
@@ -689,10 +764,33 @@ class ChatView(QFrame):
         self._scroll_to_bottom()
 
         signals = _ChatSignals(self)
-        signals.chunk.connect(self._on_chunk)
-        signals.thinking.connect(self._on_thinking)
-        signals.note.connect(self._on_note)
-        signals.finished.connect(self._on_finished)
+        binding = current_runtime()
+        scope = current_scope()
+        if binding is None or scope is None:
+            self._busy = False
+            if self._pending is not None:
+                self._body_lay.removeWidget(self._pending)
+                self._pending.deleteLater()
+                self._pending = None
+            self._notify("当前窗口没有打开项目，无法发送对话")
+            return
+        is_current = binding.is_current
+
+        def current_ui(callback):
+            def apply(value=None):
+                if not is_current():
+                    return
+                with bind_runtime(binding, scope):
+                    if value is None:
+                        callback()
+                    else:
+                        callback(value)
+            return apply
+
+        signals.chunk.connect(current_ui(self._on_chunk))
+        signals.thinking.connect(current_ui(self._on_thinking))
+        signals.note.connect(current_ui(self._on_note))
+        signals.finished.connect(current_ui(self._on_finished))
 
         session_id = self._session_id
         # 本轮用哪个通道、按什么单价折算：在提交时定格 —— 对话进行中换下拉
@@ -701,20 +799,24 @@ class ChatView(QFrame):
         prices = self._channel_prices(channel_id)
 
         def work() -> None:
-            try:
-                outcome = services.chat.send(
-                    session_id, text,
-                    on_chunk=signals.chunk.emit, on_note=signals.note.emit,
-                    on_thinking=signals.thinking.emit,
-                    channel_id=channel_id)
-            except CoreUnavailable as exc:
-                outcome = {"error": {"code": "CORE_UNAVAILABLE", "message": str(exc)}}
+            with bind_runtime(binding, scope):
+                try:
+                    outcome = services.chat.send(
+                        session_id, text,
+                        on_chunk=signals.chunk.emit, on_note=signals.note.emit,
+                        on_thinking=signals.thinking.emit,
+                        channel_id=channel_id)
+                except CoreUnavailable as exc:
+                    outcome = {"error": {"code": "CORE_UNAVAILABLE", "message": str(exc)}}
             if outcome:
                 outcome["prices"] = prices
                 if not outcome.get("error"):
-                    # 引用出处（2026-10-05 可点引用批）：回答落地后用**同一个问题**
-                    # 再查一次本机知识库 —— 命中的是"回答该带哪些出处"这件事本身。
-                    outcome["citations"] = self._fetch_citations(text)
+                    # 引用出处只在**本轮真的调用了知识库能力**时取：
+                    # 2026-12-11 起知识库不再每轮自动检索，由用户明确要求、
+                    # 模型调用 knowledge.search 能力后才产生引用。
+                    # P4：引用在生成时由核心记录（精确来源/版本/切片/哈希），
+                    # 界面只渲染已记录引用；不再用问题重新检索冒充来源。
+                    outcome["citations"] = list(outcome.get("citations") or [])
             signals.finished.emit(outcome)
 
         threading.Thread(target=work, daemon=True, name="ai-chat-send").start()
@@ -751,12 +853,17 @@ class ChatView(QFrame):
         """工具调用过程：用系统提示行如实呈现（这是任务中心的事实，不是 AI 转述）。"""
         if note.get("kind") == "tool_call":
             text = f"AI 决定调用工具「{note.get('name', '?')}」……"
+            self._body_lay.addWidget(ChatMessage("system", text=text))
         else:
-            text = (f"工具「{note.get('name', '?')}」→ 任务 {note.get('task_id', '?')}"
-                    f"（{mapping.task_status(note.get('status', '?'))}）")
-            if note.get("summary"):
-                text += f"：{note['summary']}"
-        self._body_lay.addWidget(ChatMessage("system", text=text))
+            card = tool_result_card(note)
+            if card is not None:
+                self._body_lay.addWidget(ToolResultCard(card))
+            else:
+                text = (f"工具「{note.get('name', '?')}」→ 任务 {note.get('task_id', '?')}"
+                        f"（{mapping.task_status(note.get('status', '?'))}）")
+                if note.get("summary"):
+                    text += f"：{note['summary']}"
+                self._body_lay.addWidget(ChatMessage("system", text=text))
         if note.get("kind") == "tool_result":
             # 外部内容已进上下文：降级即刻生效，提示条不等下一轮 load
             self._untrusted_banner.show()
@@ -809,6 +916,8 @@ class ChatView(QFrame):
             # 思考默认收起（原话需求"结束后默认收缩、可展开"）—— 没思考就没块，
             # 这行是空操作；出错收尾时同样收起，已上屏的思考不该悬着
             self._stream_msg.finish_thinking()
+            # 流式阶段是轻量文本；结束后一次性换成表格 / 代码块等最终版式
+            self._stream_msg.finish_stream()
         self._stream_msg = None
         self._scroll_to_bottom()
         # 一轮对话结束：会话的 token 累计 / 最后活动时间变了，侧栏要刷新
@@ -816,28 +925,8 @@ class ChatView(QFrame):
         # 头部标签回填真实模型名（首轮对话后账本里才有的字段，如实等它出现）
         session = services.chat.session(self._session_id) if self._session_id else None
         if session:
-            self._set_model_tag(session.get("model", ""))
-
-    def _fetch_citations(self, question: str) -> list[dict[str, Any]]:
-        """本轮回答的引用出处：用同一个问题查一次本机知识库（**只读**）。
-
-        ⚠️ 为什么在界面侧查、而不是让 AI 把命中回传：两条路走的是**同一个混合
-        检索实现**（`ai/rag/search.py::hybrid_search`）、同一个问题、同一个条数
-        口径（`_CITATION_TOP_K` 与 AI 侧 `DEFAULT_TOP_K` 同值）→ 结果确定；
-        换来的是**不用改契约、不用重编核心**（聊天流的形状一个字不动）。
-
-        查不到（核心没连 / 检索失败）就返回空 —— 出处是锦上添花，拿不到就
-        不显示这一块，**绝不编一条**（本项目对"编造"零容忍）。
-        """
-        q = (question or "").strip()
-        if not q:
-            return []
-        try:
-            res = services.knowledge.search_hybrid(query=q, top_k=_CITATION_TOP_K)
-        except Exception:  # noqa: BLE001 —— 出处查不到不该影响这轮对话
-            return []
-        hits = res.get("hits") if isinstance(res, dict) else None
-        return [h for h in (hits or []) if isinstance(h, dict)]
+            self._session_model = session.get("model", "")
+            self._set_model_tag(self._session_model)
 
     def _cost_text(self, outcome: dict[str, Any]) -> str:
         """本轮花费文本：单价齐了才折算（提交时定格的通道），缺一个就只显 token。

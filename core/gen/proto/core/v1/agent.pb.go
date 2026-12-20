@@ -945,9 +945,6 @@ type RunAgentRequest struct {
 	AgentId string `protobuf:"bytes,1,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
 	// 必填：本轮目标（一次运行一个目标；空话不必跑）。
 	Goal string `protobuf:"bytes,2,opt,name=goal,proto3" json:"goal,omitempty"`
-	// 必填：在哪个项目里干活。Agent 要动手建任务，任务必须挂项目 ——
-	// 没有"跨项目自主作业"这回事（设计 §7.3.8.2）。
-	ProjectId string `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	// 本轮用哪个模型服务通道；空 = 用智能体配置的通道（也是空就用默认）。
 	ChannelId     string `protobuf:"bytes,4,opt,name=channel_id,json=channelId,proto3" json:"channel_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -994,13 +991,6 @@ func (x *RunAgentRequest) GetAgentId() string {
 func (x *RunAgentRequest) GetGoal() string {
 	if x != nil {
 		return x.Goal
-	}
-	return ""
-}
-
-func (x *RunAgentRequest) GetProjectId() string {
-	if x != nil {
-		return x.ProjectId
 	}
 	return ""
 }
@@ -1903,12 +1893,10 @@ const file_core_v1_agent_proto_rawDesc = "" +
 	"created_at\x18\x13 \x01(\tR\tcreatedAt\x12\x1d\n" +
 	"\n" +
 	"updated_at\x18\x14 \x01(\tR\tupdatedAt\x12$\n" +
-	"\x0emax_tool_calls\x18\x15 \x01(\x03R\fmaxToolCalls\"~\n" +
+	"\x0emax_tool_calls\x18\x15 \x01(\x03R\fmaxToolCalls\"_\n" +
 	"\x0fRunAgentRequest\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x12\n" +
 	"\x04goal\x18\x02 \x01(\tR\x04goal\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x03 \x01(\tR\tprojectId\x12\x1d\n" +
 	"\n" +
 	"channel_id\x18\x04 \x01(\tR\tchannelId\"\xef\x02\n" +
 	"\rAgentRunEvent\x12\x15\n" +

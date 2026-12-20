@@ -58,21 +58,21 @@ func seedResetData(t *testing.T, h *harness) map[string]int64 {
 		VALUES ('f1', 't1', 'p1', 'subdomain', 'www.example.com', '10.0.0.1', '2026-10-25T00:00:00Z')`)
 	exec(`INSERT INTO reports (id, project_id, title, format, file_path, file_sha256, file_hmac, chain_seq, created_at)
 		VALUES ('r1', 'p1', '报告', 'md', '/tmp/r.md', 'ab', 'hm', 1, '2026-10-25T00:00:00Z')`)
-	exec(`INSERT INTO workflows (id, name, definition, project_id, created_at, updated_at)
-		VALUES ('wf1', '项目级工作流', '{}', 'p1', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z'),
-		       ('wf2', '全局模板', '{}', NULL, '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z')`)
+	exec(`INSERT INTO workflows (id, owner_kind, name, definition, project_id, created_at, updated_at)
+		VALUES ('wf1', 'project', '项目级工作流', '{}', 'p1', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z'),
+		       ('wf2', 'platform', '平台模板', '{}', NULL, '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z')`)
 	exec(`INSERT INTO workflow_runs (id, workflow_id, workflow_def, project_id, status, created_at)
 		VALUES ('wr1', 'wf1', '{}', 'p1', 'succeeded', '2026-10-25T00:00:00Z')`)
 	exec(`INSERT INTO ai_sessions (id, project_id, title, created_at, updated_at)
 		VALUES ('s1', 'p1', '会话一', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z')`)
 	exec(`INSERT INTO ai_messages (id, session_id, role, content, created_at)
 		VALUES ('m1', 's1', 'user', '你好', '2026-10-25T00:00:00Z')`)
-	exec(`INSERT INTO knowledge_docs (id, collection, source_type, title, content_hash, updated_at)
-		VALUES ('kd1', 'kb_chunks', 'file', '一篇文档', 'hash', '2026-10-25T00:00:00Z')`)
-	exec(`INSERT INTO skills (id, name, category, tool, input_schema, created_at, updated_at)
-		VALUES ('sk1', '端口探测', 'recon', 'port_scan', '{}', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z')`)
-	exec(`INSERT INTO pocs (id, name, type, sha256, created_at, updated_at)
-		VALUES ('poc1', 'POC一', 'nuclei', 'cd', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z')`)
+	exec(`INSERT INTO knowledge_docs (id, owner_kind, collection, source_type, title, content_hash, updated_at)
+		VALUES ('kd1', 'platform', 'kb_chunks', 'file', '一篇文档', 'hash', '2026-10-25T00:00:00Z')`)
+	exec(`INSERT INTO skills (id, owner_kind, name, category, tool, input_schema, created_at, updated_at)
+		VALUES ('sk1', 'platform', '端口探测', 'recon', 'port_scan', '{}', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z')`)
+	exec(`INSERT INTO pocs (id, owner_kind, name, type, sha256, created_at, updated_at)
+		VALUES ('poc1', 'platform', 'POC一', 'nuclei', 'cd', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z')`)
 	// ★ 2026-10-26（趋势批收口）：首页趋势的每日快照属"业务数据的派生视图"，
 	//   普通档**也要清** —— 否则点完「清空业务数据」，首页还挂着清空前的旧曲线。
 	exec(`INSERT INTO dashboard_trend (day, assets, vulns, high_risk, tasks, recorded_at) VALUES
@@ -143,28 +143,28 @@ func TestResetBusinessDataClearsScopeAndKeepsTheRest(t *testing.T) {
 	if n := countOf(`SELECT COUNT(*) FROM settings`); n != 1 {
 		t.Fatalf("配置必须不受影响，剩 %d 条", n)
 	}
-	if n := countOf(`SELECT COUNT(*) FROM ai_messages`); n != 1 {
-		t.Fatalf("AI 消息必须不受影响，剩 %d 条", n)
+	if n := countOf(`SELECT COUNT(*) FROM ai_messages`); n != 0 {
+		t.Fatalf("项目 AI 消息应随项目一起删除，剩 %d 条", n)
 	}
 
-	// ③ 带项目外键的保留表：行还在、绑定已解除（不是被 CASCADE 连坐删掉）
+	// ③ 项目归属数据随项目消失；显式属于平台的模板不随项目删除。
 	var wfTotal, wfBound int
 	if err := h.store.Reader().QueryRowContext(ctx,
 		`SELECT COUNT(*), SUM(CASE WHEN project_id IS NOT NULL THEN 1 ELSE 0 END)
 		 FROM workflows`).Scan(&wfTotal, &wfBound); err != nil {
 		t.Fatalf("count workflows: %v", err)
 	}
-	if wfTotal != 2 || wfBound != 0 {
-		t.Fatalf("工作流定义应 2 条全保留且项目绑定全解除，得到 total=%d bound=%d", wfTotal, wfBound)
+	if wfTotal != 1 || wfBound != 0 {
+		t.Fatalf("只应保留 1 条平台模板且无项目绑定，得到 total=%d bound=%d", wfTotal, wfBound)
 	}
 	var sessTotal, sessBound int
 	if err := h.store.Reader().QueryRowContext(ctx,
-		`SELECT COUNT(*), SUM(CASE WHEN project_id IS NOT NULL THEN 1 ELSE 0 END)
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN project_id IS NOT NULL THEN 1 ELSE 0 END), 0)
 		 FROM ai_sessions`).Scan(&sessTotal, &sessBound); err != nil {
 		t.Fatalf("count ai_sessions: %v", err)
 	}
-	if sessTotal != 1 || sessBound != 0 {
-		t.Fatalf("AI 会话应 1 条全保留且项目绑定解除，得到 total=%d bound=%d", sessTotal, sessBound)
+	if sessTotal != 0 || sessBound != 0 {
+		t.Fatalf("项目 AI 会话应随项目删除，得到 total=%d bound=%d", sessTotal, sessBound)
 	}
 
 	// ④ 审计链记了一笔，明细带逐表行数
@@ -309,6 +309,17 @@ func TestResetFactoryWipesEverything(t *testing.T) {
 		// 重放撞表。台账有行不是"没清干净"—— 行为级判据在
 		// TestResetFactoryKeepsMigrationLedger 里。
 		if table == migrate.SchemaTableName {
+			continue
+		}
+		if table == "isolation_migration" {
+			var state string
+			if err := h.store.Reader().QueryRowContext(ctx,
+				`SELECT state FROM isolation_migration WHERE id = 1`).Scan(&state); err != nil {
+				t.Fatalf("读出厂后隔离状态失败: %v", err)
+			}
+			if state != "complete" {
+				t.Fatalf("恢复出厂后隔离状态应为 complete，实际 %q", state)
+			}
 			continue
 		}
 		var n int

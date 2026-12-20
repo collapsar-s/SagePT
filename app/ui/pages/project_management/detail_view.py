@@ -528,7 +528,7 @@ class ProjectDetailView(ScrollPane):
                             icon_color=tokens.PALETTE["primary"], spacing=10)
                 card.add(EmptyState(
                     icon="bug", title="该项目还没有漏洞", compact=True,
-                    description="在漏洞中心登记漏洞时把「所属项目」选成本项目，"
+                    description="在漏洞中心登记漏洞时先打开本项目，漏洞会自动归属当前项目，"
                                 "就会出现在这里。",
                 ))
                 card.add_stretch(1)
@@ -757,6 +757,7 @@ class ProjectDetailView(ScrollPane):
         columns = [
             Column("title", "报告", kind="icon_text", stretch=True),
             Column("format", "格式", kind="text", width=110),
+            Column("origin", "来源", kind="text", width=100),
             Column("created", "生成时间", kind="muted", width=150),
             Column("verify", "完整性", kind="badge", width=160),
             Column("actions", "操作", kind="actions", width=160,
@@ -775,6 +776,7 @@ class ProjectDetailView(ScrollPane):
                 "title": {"text": item["title"], "icon": "file-text",
                           "color": tokens.PALETTE["primary"]},
                 "format": item["format"],
+                "origin": item.get("origin_text", "界面导出"),
                 "created": item["created"],
                 "verify": make_badge_spec(
                     v_text,

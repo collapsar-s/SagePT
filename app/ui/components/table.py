@@ -8,7 +8,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPoint, QRect, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import (
+    QAbstractTableModel,
+    QEvent,
+    QModelIndex,
+    QObject,
+    QPoint,
+    QRect,
+    QSize,
+    Qt,
+    QTimer,
+    pyqtSignal,
+)
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -63,9 +74,12 @@ class Column:
     mono: bool = False
     #: 列宽的**本列**上下限（2026-10-27 列宽可拖批）。不填 = 用全局默认
     #: （`DataTable.MIN_SECTION_WIDTH` / `MAX_SECTION_WIDTH`）。
-    #: ⚠️ 只对**可拖**的列生效（`kind="check"` 恒固定、`stretch` 列恒弹性）。
+    #: `stretch` 列声明 `min_width` 时，会作为主列最小宽参与自适应，窗口
+    #: 不足时出现横向滚动条而不是把主列继续压扁。
     min_width: int | None = None
     max_width: int | None = None
+    #: 单元格悬停提示取自行里的哪个字段；不填则走值本身的文本。
+    tooltip_key: str | None = None
 
     def qt_align(self) -> Qt.AlignmentFlag:
         base = {
@@ -123,8 +137,12 @@ class DictTableModel(QAbstractTableModel):
             return QColor(tokens.PALETTE["text_secondary"])
 
         if role == Qt.ItemDataRole.ToolTipRole:
+            if col.tooltip_key and row.get(col.tooltip_key) not in (None, ""):
+                return str(row.get(col.tooltip_key))
+            if isinstance(value, BadgeSpec):
+                return value.tooltip or value.text
             if isinstance(value, dict):
-                return value.get("text")
+                return value.get("tooltip") or value.get("text")
             return None if value is None else str(value)
 
         return None
@@ -234,6 +252,13 @@ class _CheckHeader(QHeaderView):
         painter.restore()
 
 
+def _elided(metrics, text: str, width: int) -> str:
+    """单行省略：自绘文本的共同出口，避免在窄列里被硬裁一半。"""
+    return metrics.elidedText(
+        str(text), Qt.TextElideMode.ElideRight, max(0, int(width))
+    )
+
+
 class BadgeDelegate(QStyledItemDelegate):
     """把 BadgeSpec 画成圆角状态徽标。"""
 
@@ -258,12 +283,21 @@ class BadgeDelegate(QStyledItemDelegate):
         painter.setFont(font)
         metrics = painter.fontMetrics()
 
-        text_w = metrics.horizontalAdvance(spec.text)
         pad_x, height = 9, self._height
-        box_w = text_w + pad_x * 2
         rect = option.rect
         x = rect.left() + 10
         y = rect.top() + (rect.height() - height) // 2
+        available = max(0, rect.width() - (x - rect.left()) - 4)
+        if available <= 0:
+            painter.restore()
+            return
+
+        shown = spec.text
+        text_w = metrics.horizontalAdvance(shown)
+        if text_w + pad_x * 2 > available:
+            shown = _elided(metrics, spec.text, available - pad_x * 2)
+            text_w = metrics.horizontalAdvance(shown)
+        box_w = min(available, text_w + pad_x * 2)
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(spec.bg))
@@ -273,7 +307,7 @@ class BadgeDelegate(QStyledItemDelegate):
         painter.drawText(
             QRect(x, y, box_w, height),
             int(Qt.AlignmentFlag.AlignCenter),
-            spec.text,
+            shown,
         )
         painter.restore()
 
@@ -310,11 +344,19 @@ class IconTextDelegate(QStyledItemDelegate):
         font.setPixelSize(self._font_size)
         font.setWeight(QFont.Weight(tokens.FONT_WEIGHT["medium"]))
         painter.setFont(font)
+        metrics = painter.fontMetrics()
+        text_rect = QRect(
+            x,
+            rect.top(),
+            max(0, rect.width() - (x - rect.left()) - 10),
+            rect.height(),
+        )
+        shown = _elided(metrics, str(value.get("text", "")), text_rect.width())
         painter.setPen(QColor(value.get("text_color", tokens.PALETTE["text_primary"])))
         painter.drawText(
-            QRect(x, rect.top(), rect.width() - (x - rect.left()) - 10, rect.height()),
+            text_rect,
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            str(value.get("text", "")),
+            shown,
         )
         painter.restore()
 
@@ -500,6 +542,17 @@ class DataTable(QTableView):
                 *columns,
             ]
         self._columns = columns
+        self._syncing_stretch = False
+        self._stretch_timer = QTimer(self)
+        self._stretch_timer.setSingleShot(True)
+        self._stretch_timer.setInterval(0)
+        self._stretch_timer.timeout.connect(self._finish_stretch_update)
+        # 用户按住表头拖列宽期间暂缓主列重算：拖拽中改 section 宽度/切换
+        # stretchLastSection 会打断 QHeaderView 的拖拽，松手后再统一收口。
+        self._header_pressed = False
+        self._pending_stretch_widths: dict[int, int] = {}
+        self._stretch_overrides: dict[int, int] = {}
+        self._drag_resized_nonstretch = False
         # 「系统设置 → 基础设置 → 界面密度」在这里生效：行高与表头高按密度缩放。
         # ⚠️ 各页传的行高是**显式**的（46/48/50/52…），所以缩放必须发生在这里 ——
         #    只改 `tokens.CONTROL["table_row"]` 的默认值等于什么也没做
@@ -534,6 +587,7 @@ class DataTable(QTableView):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
+        self.viewport().installEventFilter(self)
 
         vh = self.verticalHeader()
         vh.setVisible(False)
@@ -546,6 +600,8 @@ class DataTable(QTableView):
         hh.setStretchLastSection(False)
         hh.setSectionsMovable(False)
         hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self._header_viewport = hh.viewport()
+        self._header_viewport.installEventFilter(self)
         if multi_select:
             # 表头点一下 = 全选 / 取消全选（点别的列不做任何事）
             hh.setSectionsClickable(True)
@@ -593,23 +649,8 @@ class DataTable(QTableView):
         self._persist_timer: QTimer | None = (
             QTimer(self) if self._table_id else None
         )
-        for i, col in enumerate(self._columns):
-            if col.kind == "check":
-                # 全选框列恒固定：拖宽它没有意义，拖窄了会把方框裁掉。
-                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Fixed)
-                self.setColumnWidth(i, col.width or 44)
-            elif col.width is not None or col.key in saved:
-                # 原来是 Fixed 锁死 → 改 Interactive：**初始宽度一个不变**
-                # （记忆值优先，没有记忆回落定义值）——「界面零变化」基线不漂，
-                # 变的只是"现在能拖了"。
-                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
-                initial = saved.get(col.key) or col.width or 130
-                self.setColumnWidth(i, initial)
-            elif col.stretch:
-                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
-            else:
-                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
-                self.setColumnWidth(i, saved.get(col.key) or 130)
+        self._apply_column_widths(saved)
+        self._sync_stretch_columns()
         # ⚠️ 拖拽的宽窄限制**不能**用 `hh.setMinimum/MaximumSectionSize`：
         #    那两个是**全表所有列**的钳子 —— 最大值会把「自动撑满剩余空间」的
         #    弹性大列也压到 600，全站布局当场变形（2026-10-27 快照 14 页全红
@@ -624,6 +665,203 @@ class DataTable(QTableView):
             self._persist_timer.setInterval(self._PERSIST_DELAY_MS)
             self._persist_timer.timeout.connect(self._flush_widths)
             hh.sectionResized.connect(self._on_section_resized)
+
+    def _apply_column_widths(self, saved: dict[str, int]) -> None:
+        hh = self.horizontalHeader()
+        for i, col in enumerate(self._columns):
+            if col.kind == "check":
+                # 全选框列恒固定：拖宽它没有意义，拖窄了会把方框裁掉。
+                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Fixed)
+                self.setColumnWidth(i, col.width or 44)
+            elif col.stretch and col.min_width is not None:
+                # 主列声明了最小宽：别再用原生 Stretch（空间不够时会停在
+                # 上一帧宽度附近并只留几像素横向滚动），改为按视口精确分配。
+                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
+                self.setColumnWidth(i, max(1, int(col.min_width)))
+            elif col.width is not None or col.key in saved:
+                # 原来是 Fixed 锁死 → 改 Interactive：**初始宽度一个不变**
+                # （记忆值优先，没有记忆回落定义值）——「界面零变化」基线不漂，
+                # 变的只是"现在能拖了"。
+                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
+                initial = saved.get(col.key) or col.width or 130
+                self.setColumnWidth(i, initial)
+            elif col.stretch:
+                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
+            else:
+                hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
+                self.setColumnWidth(i, saved.get(col.key) or 130)
+
+    def _schedule_stretch_sync(self) -> None:
+        if getattr(self, "_header_pressed", False):
+            return
+        if self._managed_stretch_sections() and not self._stretch_timer.isActive():
+            self._stretch_timer.start()
+
+    def _finish_stretch_update(self) -> None:
+        self._commit_pending_stretch_widths()
+        self._sync_stretch_columns()
+
+    def _commit_pending_stretch_widths(self) -> None:
+        pending = self._pending_stretch_widths
+        self._pending_stretch_widths = {}
+        dragged_nonstretch = self._drag_resized_nonstretch
+        self._drag_resized_nonstretch = False
+        if dragged_nonstretch:
+            # 用户扩的是固定列：主列回到纯自适应，不保留之前的手动拉宽。
+            self._stretch_overrides.clear()
+        if not pending:
+            return
+        auto = self._auto_stretch_targets()
+        for section, width in pending.items():
+            if section not in auto:
+                continue
+            col = self._columns[section]
+            lo = max(1, int(col.min_width or 1))
+            hi = int(col.max_width) if col.max_width is not None else max(
+                self.viewport().width() * 2, lo
+            )
+            clamped = max(lo, min(hi, int(width)))
+            if clamped > auto[section]:
+                self._stretch_overrides[section] = clamped
+            else:
+                self._stretch_overrides.pop(section, None)
+
+    def _managed_stretch_sections(self) -> list[tuple[int, int]]:
+        return [
+            (i, max(1, int(col.min_width or 0)))
+            for i, col in enumerate(self._columns)
+            if col.stretch and col.min_width is not None
+        ]
+
+    def _auto_stretch_targets(self) -> dict[int, int]:
+        managed = self._managed_stretch_sections()
+        if not managed:
+            return {}
+        fixed_ids = {section for section, _min_w in managed}
+        others = sum(
+            self.columnWidth(section)
+            for section in range(len(self._columns))
+            if section not in fixed_ids and not self.isColumnHidden(section)
+        )
+        visible = [
+            (section, min_w)
+            for section, min_w in managed
+            if not self.isColumnHidden(section)
+        ]
+        if not visible:
+            return {}
+        available = max(0, self.viewport().width() - others)
+        total_min = sum(min_w for _section, min_w in visible)
+        if available <= total_min:
+            return {section: min_w for section, min_w in visible}
+        extra = available - total_min
+        targets: dict[int, int] = {}
+        for idx, (section, min_w) in enumerate(visible):
+            share = extra // len(visible)
+            if idx == 0:
+                share += extra % len(visible)
+            targets[section] = min_w + share
+        return targets
+
+    def _sync_stretch_columns(self) -> None:
+        """按视口剩余宽度分配主列：够则撑满，不足则保底并出现横向滚动条。"""
+        if (
+            getattr(self, "_syncing_stretch", False)
+            or getattr(self, "_header_pressed", False)
+        ):
+            return
+        targets = self._auto_stretch_targets()
+        if not targets:
+            return
+        for section in list(self._stretch_overrides):
+            if section not in targets:
+                self._stretch_overrides.pop(section, None)
+                continue
+            manual = self._stretch_overrides[section]
+            if manual > targets[section]:
+                targets[section] = manual
+            else:
+                self._stretch_overrides.pop(section, None)
+        hh = self.horizontalHeader()
+        self._syncing_stretch = True
+        changed = False
+        try:
+            for section, width in targets.items():
+                if self.columnWidth(section) != width:
+                    self.setColumnWidth(section, width)
+                    changed = True
+            if changed:
+                # QHeaderView 在隐藏列 + 批量改 section 宽后偶尔不重算总长，
+                # 表现为内容已撑满但横向滚动条仍停在旧范围。切换一次
+                # stretchLastSection 强制它重算几何。
+                hh.setStretchLastSection(True)
+                hh.setStretchLastSection(False)
+        finally:
+            self._syncing_stretch = False
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if obj is self.viewport() and event.type() == QEvent.Type.Resize:
+            self._schedule_stretch_sync()
+        elif obj is getattr(self, "_header_viewport", None):
+            if (
+                event.type() == QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                self._header_pressed = True
+                self._pending_stretch_widths.clear()
+                self._drag_resized_nonstretch = False
+                self._stretch_timer.stop()
+            elif (
+                event.type() == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                self._header_pressed = False
+                self._schedule_stretch_sync()
+        return super().eventFilter(obj, event)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._schedule_stretch_sync()
+
+    def setColumnHidden(self, column: int, hide: bool) -> None:  # noqa: N802
+        super().setColumnHidden(column, hide)
+        if getattr(self, "_columns", None) is not None:
+            self._schedule_stretch_sync()
+
+    def _column_index(self, key: str) -> int:
+        for index, col in enumerate(self._columns):
+            if col.key == key:
+                return index
+        return -1
+
+    def set_column_visible(self, key: str, visible: bool) -> bool:
+        """按列 key 显示/隐藏列；未知 key 返回 False。"""
+        index = self._column_index(key)
+        if index < 0:
+            return False
+        self.setColumnHidden(index, not visible)
+        return True
+
+    def is_column_visible(self, key: str) -> bool:
+        index = self._column_index(key)
+        return index >= 0 and not self.isColumnHidden(index)
+
+    def reset_column_widths(self) -> None:
+        """清掉本表已记住的列宽，并把所有列恢复到定义默认宽度。"""
+        if self._table_id:
+            prefs.clear_table_column_widths(self._table_id)
+        self._dirty_widths.clear()
+        if self._persist_timer is not None:
+            self._persist_timer.stop()
+        self._pending_stretch_widths.clear()
+        self._stretch_overrides.clear()
+        self._drag_resized_nonstretch = False
+        self._syncing_stretch = True
+        try:
+            self._apply_column_widths({})
+        finally:
+            self._syncing_stretch = False
+        self._sync_stretch_columns()
 
     def _clamp_width(self, section: int, width: int) -> int:
         """按「本列声明 → 全局默认」的顺序把宽度夹进上下限。"""
@@ -644,10 +882,19 @@ class DataTable(QTableView):
         """
         if section < 0 or section >= len(self._columns):
             return
+        if self._syncing_stretch:
+            return
         hh = self.horizontalHeader()
         if hh.sectionResizeMode(section) != QHeaderView.ResizeMode.Interactive:
             return
         col = self._columns[section]
+        if col.stretch and col.min_width is not None:
+            # 主列允许手动拉宽（事件循环空闲后生效），拖窄回自动宽度即恢复自适应。
+            if self._header_pressed:
+                self._pending_stretch_widths[section] = new
+            else:
+                self._schedule_stretch_sync()
+            return
         clamped = self._clamp_width(section, new)
         if clamped != new:
             hh.blockSignals(True)
@@ -655,10 +902,12 @@ class DataTable(QTableView):
                 self.setColumnWidth(section, clamped)
             finally:
                 hh.blockSignals(False)
-        if self._persist_timer is None:
-            return
-        self._dirty_widths[col.key] = clamped
-        self._persist_timer.start()
+        if self._persist_timer is not None:
+            self._dirty_widths[col.key] = clamped
+            self._persist_timer.start()
+        if self._header_pressed:
+            self._drag_resized_nonstretch = True
+        self._schedule_stretch_sync()
 
     def _flush_widths(self) -> None:
         """把拖过的宽度一次写入偏好（失败不抛 —— 存不下偏好不该影响界面）。"""

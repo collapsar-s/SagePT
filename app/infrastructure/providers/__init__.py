@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..runtime_context import current_runtime
 from . import backend
 from .backend import (
     CORE_OFFLINE_DESC,
@@ -78,6 +79,14 @@ def get_provider() -> DataProvider:
     未接入核心时返回**空实现**：业务数据为空，只有规格照常返回。
     界面据此显示"功能未完成开发"，而不是拿假数据假装能用。
     """
+    runtime = current_runtime()
+    if (
+        runtime is not None
+        and runtime.provider is not None
+        and backend.BACKEND_READY
+    ):
+        return runtime.provider  # type: ignore[return-value]
+
     global _provider
     if _provider is None:
         _provider = default_provider()

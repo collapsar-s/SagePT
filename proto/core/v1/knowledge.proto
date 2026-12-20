@@ -80,6 +80,22 @@ message KnowledgeDoc {
   string vector_status = 9;
   string tokenizer_version = 10;
   string updated_at  = 11;
+  // ── P4 知识域归属与版本 ──
+  // system / platform / project（unassigned 永不出现在业务读取结果里）
+  string owner_kind    = 12;
+  // 平台共享知识的稳定逻辑条目与不可变发布版本
+  string logical_id    = 13;
+  int64  version_no    = 14;
+  // 系统知识随安装构建确定的版本
+  string system_version = 15;
+  // 项目副本/发布来源（仅作来源说明；平台发布不携带项目元数据）
+  string origin_kind        = 16;
+  string origin_logical_id  = 17;
+  int64  origin_version_no  = 18;
+  string origin_title       = 19;
+  string origin_doc_id      = 20;
+  string withdrawn_at       = 21;
+  string withdrawn_reason   = 22;
 }
 
 // KnowledgeChunk 是一份切片原文（溯源"点开看原文"的展示单位）。
@@ -109,6 +125,12 @@ message KnowledgeHit {
   string source_id   = 9;
   // JSON 元数据（R-1/R-3：kind/category/platform/source/license/upstream_url 等）。
   string meta        = 10;
+  // ── P4 引用来源标识（生成时记录，不复制全文）──
+  string owner_kind    = 11;
+  string logical_id    = 12;
+  int64  version_no    = 13;
+  string system_version = 14;
+  string content_hash  = 15;
 }
 
 message ListKnowledgeDocsRequest {
@@ -145,8 +167,6 @@ message UpsertKnowledgeDocRequest {
   // 原文全文（文本类）。上限 8MB —— gRPC 单消息 16MB 的一半留余量；
   // 设计 §6.3.2 的 100MB 单文件上限针对 PDF/Word 二进制批（含受限子进程沙箱）。
   string content = 3;
-  // 归属项目；空 = 全局知识。
-  string project_id = 4;
 }
 
 message UpsertKnowledgeDocResponse {
@@ -362,9 +382,8 @@ message HybridSearchResponse {
   // semantic_used=false 时的原因（人话，供界面提示与日志）；true 时为空。
   string semantic_note = 4;
   // 命中总数（两路候选池内融合去重条数 =「相关候选总数」；降级纯关键词时 =
-  // 关键词命中总数）。界面拿它算页数。候选池窗口有上限（数值由 AI 侧
-  // ai/rag/search.py 的 BM25_POOL / SEMANTIC_POOL 决定，2026-10-05 收紧为
-  // 120 / 60 且语义路按库规模自适应）—— 超过窗口按上限如实报，不虚报也不猜。
+  // 关键词命中总数）。界面拿它算页数。候选池窗口有上限（由核心混合检索
+  // 的候选池决定）—— 超过窗口按上限如实报，不虚报也不猜。
   int64 total_hits = 5;
 }
 
@@ -374,12 +393,11 @@ message HybridSearchResponse {
 //    ChromaDB），**不是知识库内容** —— AI 对知识库内容只读的裁定不变；
 //    向量库仍由 Python 进程独占，核心只做转发（deps.AIBridge.Request）。
 
-// RebuildVectorIndex 触发一轮建索引（**异步**：立即回执，进度经
-// knowledge.vector_report 上报核心，界面从健康度面板看真实进度）。
+// RebuildVectorIndex 触发一轮按作用域集合的建索引（**异步**：立即回执，
+// 进度经 AI 侧 vector.status 上报，界面从健康度面板看真实进度）。
 message RebuildVectorIndexRequest {
-  // true = 换模型后的强制全量重建：先 ResetVectorStates（全库打回 pending）
-  // + DeleteVectorCollectionInfo（撤销旧模型指纹登记）+ AI 侧清空向量库
-  // （store.reset_collection），再重跑。D-17「换模型强制重建」的唯一入口。
+  // true = 换模型后的强制全量重建：按作用域重置向量状态（打回 pending）+
+  // 撤销旧模型指纹登记 + 清空作用域向量集合，再重跑。D-17「换模型强制重建」的唯一入口。
   bool fresh = 1;
 }
 
@@ -520,6 +538,303 @@ message PlaceVectorModelResponse {
   string detail = 4;
 }
 
+// ============================================================================
+// P4 · 知识域：平台不可变发布版本、项目精确选择、复制/发布与待归类处置
+// ============================================================================
+
+message PlatformKnowledgeVersion {
+  string logical_id   = 1;
+  int64  version_no   = 2;
+  string doc_id       = 3;
+  string title        = 4;
+  string collection   = 5;
+  string content_hash = 6;
+  string meta         = 7;
+  // manual / project_copy / quarantine_publish / legacy_projection
+  string source_kind  = 8;
+  // 来源说明（不含项目 ID、内部路径、会话/任务引用等私密元数据）
+  string source_ref   = 9;
+  string created_at   = 10;
+  string withdrawn_at = 11;
+  string withdrawn_reason = 12;
+  // 有项目仍固定引用（不能硬删除，只能下架/停止新选择）
+  bool   in_use       = 13;
+  bool   selectable   = 14;
+}
+
+message PlatformKnowledgeDraft {
+  string logical_id  = 1;
+  string collection  = 2;
+  string title       = 3;
+  string content     = 4;
+  string meta        = 5;
+  string updated_at  = 6;
+}
+
+message PlatformKnowledgeEntry {
+  string logical_id  = 1;
+  string collection  = 2;
+  string title       = 3;
+  string created_at  = 4;
+  string updated_at  = 5;
+  PlatformKnowledgeDraft draft = 6;
+  repeated PlatformKnowledgeVersion versions = 7;
+}
+
+message ListPlatformKnowledgeRequest {
+  string keyword = 1;
+  int32  limit   = 2;
+  int32  offset  = 3;
+}
+
+message ListPlatformKnowledgeResponse {
+  Status status = 1;
+  repeated PlatformKnowledgeEntry entries = 2;
+  int64 total = 3;
+  // 平台目录同步投影（Payload/工具命令）是只读平台归属，不是项目可选版本
+  int64 catalog_projection_docs = 4;
+}
+
+message SavePlatformKnowledgeDraftRequest {
+  // 空 = 新建逻辑条目
+  string logical_id = 1;
+  string collection = 2;
+  string title      = 3;
+  string content    = 4;
+  string meta       = 5;
+}
+
+message SavePlatformKnowledgeDraftResponse {
+  Status status = 1;
+  PlatformKnowledgeDraft draft = 2;
+}
+
+message PublishPlatformKnowledgeRequest {
+  string logical_id = 1;
+  string idem_key   = 2;
+}
+
+message PublishPlatformKnowledgeResponse {
+  Status status = 1;
+  PlatformKnowledgeVersion version = 2;
+}
+
+message WithdrawPlatformKnowledgeVersionRequest {
+  string logical_id = 1;
+  int64  version_no = 2;
+  string reason     = 3;
+}
+
+message WithdrawPlatformKnowledgeVersionResponse {
+  Status status = 1;
+  PlatformKnowledgeVersion version = 2;
+}
+
+message DeletePlatformKnowledgeVersionRequest {
+  string logical_id = 1;
+  int64  version_no = 2;
+}
+
+message DeletePlatformKnowledgeVersionResponse {
+  Status status = 1;
+  bool deleted = 2;
+}
+
+message GetPlatformKnowledgeVersionRequest {
+  string logical_id = 1;
+  int64  version_no = 2;
+}
+
+message GetPlatformKnowledgeVersionResponse {
+  Status status = 1;
+  PlatformKnowledgeVersion version = 2;
+  string content = 3;
+  repeated KnowledgeChunk chunks = 4;
+}
+
+message RebuildPlatformKnowledgeIndexRequest {
+  bool fresh = 1;
+}
+
+message RebuildPlatformKnowledgeIndexResponse {
+  Status status = 1;
+  bool started = 2;
+  string detail = 3;
+}
+
+// 项目可选择的平台共享发布版本目录（只含已发布版本，不含项目资料）。
+message ListSelectablePlatformKnowledgeRequest {
+  PageRequest page = 1;
+  string keyword = 2;
+}
+
+message ListSelectablePlatformKnowledgeResponse {
+  Status status = 1;
+  repeated PlatformKnowledgeVersion versions = 2;
+  PageResponse page = 3;
+}
+
+message KnowledgeSelection {
+  string logical_id = 1;
+  int64  version_no = 2;
+  string title = 3;
+  string collection = 4;
+  string content_hash = 5;
+  string selected_at = 6;
+  bool   withdrawn = 7;
+  bool   upgrade_available = 8;
+  int64  latest_version_no = 9;
+}
+
+message ListKnowledgeSelectionsRequest {}
+
+message ListKnowledgeSelectionsResponse {
+  Status status = 1;
+  repeated KnowledgeSelection selections = 2;
+}
+
+message SetKnowledgeSelectionRequest {
+  string logical_id = 1;
+  int64  version_no = 2;
+  // select / upgrade / remove
+  string action = 3;
+}
+
+message SetKnowledgeSelectionResponse {
+  Status status = 1;
+  KnowledgeSelection selection = 2;
+}
+
+message CopyPlatformKnowledgeRequest {
+  string logical_id = 1;
+  int64  version_no = 2;
+  string idem_key = 3;
+  string title = 4;
+}
+
+message CopyPlatformKnowledgeResponse {
+  Status status = 1;
+  KnowledgeDoc doc = 2;
+}
+
+message PublishProjectKnowledgeRequest {
+  string doc_id = 1;
+  // true = 只返回脱敏预览，不写任何平台对象
+  bool   preview = 2;
+  string title = 3;
+  string collection = 4;
+  string idem_key = 5;
+}
+
+message PublishProjectKnowledgeResponse {
+  Status status = 1;
+  bool   preview = 2;
+  string sanitized_title = 3;
+  string sanitized_content = 4;
+  string sanitized_meta = 5;
+  repeated string redacted_fields = 6;
+  string logical_id = 7;
+  int64  version_no = 8;
+  PlatformKnowledgeVersion version = 9;
+}
+
+message GetKnowledgeScopeRequest {}
+
+message KnowledgeScope {
+  string system_release = 1;
+  string system_manifest_hash = 2;
+  int64  system_docs = 3;
+  int64  selected_platform_docs = 4;
+  int64  project_docs = 5;
+  repeated PlatformKnowledgeVersion selected_versions = 6;
+}
+
+message GetKnowledgeScopeResponse {
+  Status status = 1;
+  KnowledgeScope scope = 2;
+}
+
+// ── 待归类隔离区（仅平台上下文，不向项目/AI/MCP 开放）────────────────────
+
+message QuarantineItem {
+  int64  id = 1;
+  string kind = 2;
+  string legacy_id = 3;
+  string reason = 4;
+  string status = 5;
+  string title = 6;
+  string summary = 7;
+  string created_at = 8;
+  string updated_at = 9;
+  string disposition = 10;
+  string disposition_ref = 11;
+}
+
+message ListQuarantineItemsRequest {
+  PageRequest page = 1;
+  string kind = 2;
+  string status = 3;
+}
+
+message ListQuarantineItemsResponse {
+  Status status = 1;
+  repeated QuarantineItem items = 2;
+  PageResponse page = 3;
+}
+
+message GetQuarantineItemRequest {
+  int64 id = 1;
+}
+
+message GetQuarantineItemResponse {
+  Status status = 1;
+  QuarantineItem item = 2;
+  string preview = 3;
+  string preview_format = 4;
+  string preview_meta = 5;
+  repeated string available_actions = 6;
+}
+
+message DisposeQuarantineItemRequest {
+  int64  id = 1;
+  // assign_project / publish_platform / export / delete
+  string action = 2;
+  string project_id = 3;
+  string dest_dir = 4;
+  bool   preview = 5;
+  bool   confirm = 6;
+  string idem_key = 7;
+  string title = 8;
+  string collection = 9;
+}
+
+message DisposeQuarantineItemResponse {
+  Status status = 1;
+  bool   preview = 2;
+  string action = 3;
+  string result_ref = 4;
+  string message = 5;
+  string preview_title = 6;
+  string preview_content = 7;
+  string preview_meta = 8;
+  repeated string redacted_fields = 9;
+}
+
+message QuarantineKindCount {
+  string kind = 1;
+  int64  count = 2;
+}
+
+message GetIsolationStatusRequest {}
+
+message GetIsolationStatusResponse {
+  Status status = 1;
+  string state = 2;
+  int64  quarantined_items = 3;
+  repeated QuarantineKindCount by_kind = 4;
+  string updated_at = 5;
+}
+
 service KnowledgeService {
   // ListKnowledgeDocs 列文档（updated_at 倒序；keyword 匹配标题）。
   rpc ListKnowledgeDocs (ListKnowledgeDocsRequest) returns (ListKnowledgeDocsResponse);
@@ -558,4 +873,25 @@ service KnowledgeService {
   rpc GetPayloadDetail (GetPayloadDetailRequest) returns (GetPayloadDetailResponse);
   // ImportPayloadData 导入（写路径：审计三段式；dry_run 预览；merge/overwrite 幂等）。
   rpc ImportPayloadData (ImportPayloadDataRequest) returns (ImportPayloadDataResponse);
+
+  // ── P4 · 项目知识域（项目作用域）─────────────────────────────────────
+  rpc ListSelectablePlatformKnowledge (ListSelectablePlatformKnowledgeRequest) returns (ListSelectablePlatformKnowledgeResponse);
+  rpc ListKnowledgeSelections (ListKnowledgeSelectionsRequest) returns (ListKnowledgeSelectionsResponse);
+  rpc SetKnowledgeSelection (SetKnowledgeSelectionRequest) returns (SetKnowledgeSelectionResponse);
+  rpc CopyPlatformKnowledge (CopyPlatformKnowledgeRequest) returns (CopyPlatformKnowledgeResponse);
+  rpc PublishProjectKnowledge (PublishProjectKnowledgeRequest) returns (PublishProjectKnowledgeResponse);
+  rpc GetKnowledgeScope (GetKnowledgeScopeRequest) returns (GetKnowledgeScopeResponse);
+  // ── P4 · 平台知识管理（平台上下文，项目之外）──────────────────────────
+  rpc ListPlatformKnowledge (ListPlatformKnowledgeRequest) returns (ListPlatformKnowledgeResponse);
+  rpc SavePlatformKnowledgeDraft (SavePlatformKnowledgeDraftRequest) returns (SavePlatformKnowledgeDraftResponse);
+  rpc PublishPlatformKnowledge (PublishPlatformKnowledgeRequest) returns (PublishPlatformKnowledgeResponse);
+  rpc WithdrawPlatformKnowledgeVersion (WithdrawPlatformKnowledgeVersionRequest) returns (WithdrawPlatformKnowledgeVersionResponse);
+  rpc DeletePlatformKnowledgeVersion (DeletePlatformKnowledgeVersionRequest) returns (DeletePlatformKnowledgeVersionResponse);
+  rpc GetPlatformKnowledgeVersion (GetPlatformKnowledgeVersionRequest) returns (GetPlatformKnowledgeVersionResponse);
+  rpc RebuildPlatformKnowledgeIndex (RebuildPlatformKnowledgeIndexRequest) returns (RebuildPlatformKnowledgeIndexResponse);
+  // ── P4 · 迁移与待归类处置（平台上下文；最小入口，不是全局业务搜索）──
+  rpc ListQuarantineItems (ListQuarantineItemsRequest) returns (ListQuarantineItemsResponse);
+  rpc GetQuarantineItem (GetQuarantineItemRequest) returns (GetQuarantineItemResponse);
+  rpc DisposeQuarantineItem (DisposeQuarantineItemRequest) returns (DisposeQuarantineItemResponse);
+  rpc GetIsolationStatus (GetIsolationStatusRequest) returns (GetIsolationStatusResponse);
 }

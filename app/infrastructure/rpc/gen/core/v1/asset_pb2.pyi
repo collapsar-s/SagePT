@@ -38,16 +38,14 @@ class Asset(_message.Message):
     def __init__(self, id: _Optional[str] = ..., project_id: _Optional[str] = ..., host: _Optional[str] = ..., port: _Optional[int] = ..., type: _Optional[str] = ..., name: _Optional[str] = ..., state: _Optional[str] = ..., risk: _Optional[str] = ..., tags: _Optional[str] = ..., source_task_id: _Optional[str] = ..., first_seen_at: _Optional[str] = ..., last_seen_at: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
 
 class ListAssetsRequest(_message.Message):
-    __slots__ = ("project_id", "state", "keyword", "page")
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("state", "keyword", "page")
     STATE_FIELD_NUMBER: _ClassVar[int]
     KEYWORD_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    project_id: str
     state: str
     keyword: str
     page: _common_pb2.PageRequest
-    def __init__(self, project_id: _Optional[str] = ..., state: _Optional[str] = ..., keyword: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, state: _Optional[str] = ..., keyword: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListAssetsResponse(_message.Message):
     __slots__ = ("assets", "page", "status")
@@ -82,14 +80,12 @@ class AssetChange(_message.Message):
     def __init__(self, id: _Optional[str] = ..., asset_id: _Optional[str] = ..., asset_name: _Optional[str] = ..., project_id: _Optional[str] = ..., change_type: _Optional[str] = ..., before_value: _Optional[str] = ..., after_value: _Optional[str] = ..., source_task_id: _Optional[str] = ..., changed_at: _Optional[str] = ...) -> None: ...
 
 class ListAssetChangesRequest(_message.Message):
-    __slots__ = ("project_id", "change_type", "page")
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("change_type", "page")
     CHANGE_TYPE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    project_id: str
     change_type: str
     page: _common_pb2.PageRequest
-    def __init__(self, project_id: _Optional[str] = ..., change_type: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, change_type: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListAssetChangesResponse(_message.Message):
     __slots__ = ("changes", "page", "status")
@@ -130,10 +126,8 @@ class AssetRelation(_message.Message):
     def __init__(self, id: _Optional[str] = ..., project_id: _Optional[str] = ..., from_asset_id: _Optional[str] = ..., from_asset_name: _Optional[str] = ..., from_asset_type: _Optional[str] = ..., to_asset_id: _Optional[str] = ..., to_asset_name: _Optional[str] = ..., to_asset_type: _Optional[str] = ..., relation_type: _Optional[str] = ..., source_task_id: _Optional[str] = ..., first_seen_at: _Optional[str] = ..., last_seen_at: _Optional[str] = ...) -> None: ...
 
 class ListAssetRelationsRequest(_message.Message):
-    __slots__ = ("project_id",)
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
-    project_id: str
-    def __init__(self, project_id: _Optional[str] = ...) -> None: ...
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class ListAssetRelationsResponse(_message.Message):
     __slots__ = ("relations", "total", "status")

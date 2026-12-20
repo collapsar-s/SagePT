@@ -9,6 +9,7 @@ import (
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
 	"github.com/sagept/sagept/core/internal/audit"
 	"github.com/sagept/sagept/core/internal/event"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/status"
 	"github.com/sagept/sagept/core/internal/storage"
 )
@@ -29,32 +30,6 @@ func toPBProject(p storage.Project) *pb.Project {
 		CreatedAt:   p.CreatedAt,
 		UpdatedAt:   p.UpdatedAt,
 	}
-}
-
-// attachProjectCounts 给一批项目补上「资产数 / 漏洞数 / 高风险漏洞数」。
-//
-// 为什么三个字段由核心算：界面要的是"这个项目有多高危"，
-// 而「高风险」的判据只有一份（`storage.IsHighSeverity`）。让界面自己按
-// 严重程度过滤，就又多了一份会漂移的规则 —— 本项目"同一语义两处实现"复发过多次。
-//
-// 一次分组查询算全部（§6.1.3「一次聚合查询，避免 N+1」），不是每个项目问一次。
-// 查不到的键取零值：**没有资产就是真的 0 条**，不是"查不到"（两者在界面上
-// 是不同的显示：「0」是结论，「—」是"没做"）。
-func (s *projectServer) attachProjectCounts(ctx context.Context, out []*pb.Project) *status.Error {
-	if len(out) == 0 {
-		return nil
-	}
-	counts, err := s.deps.Store.ProjectDataCounts(ctx)
-	if err != nil {
-		return err
-	}
-	for _, p := range out {
-		c := counts[p.GetId()]
-		p.AssetCount = c.Assets
-		p.VulnCount = c.Vulns
-		p.HighRiskVulnCount = c.HighVulns
-	}
-	return nil
 }
 
 // CreateProject 走完整的审计三段式（设计方案 §5.4.4）。
@@ -122,11 +97,7 @@ func (s *projectServer) CreateProject(ctx context.Context, req *pb.CreateProject
 		Payload:   string(detail),
 	})
 
-	created := toPBProject(p)
-	if cerr := s.attachProjectCounts(ctx, []*pb.Project{created}); cerr != nil {
-		return &pb.CreateProjectResponse{Status: ToPB(cerr)}, nil
-	}
-	return &pb.CreateProjectResponse{Project: created, Status: OK()}, nil
+	return &pb.CreateProjectResponse{Project: toPBProject(p), Status: OK()}, nil
 }
 
 func (s *projectServer) UpdateProject(ctx context.Context, req *pb.UpdateProjectRequest) (*pb.UpdateProjectResponse, error) {
@@ -176,14 +147,13 @@ func (s *projectServer) UpdateProject(ctx context.Context, req *pb.UpdateProject
 	if gerr != nil {
 		return &pb.UpdateProjectResponse{Status: ToPB(gerr)}, nil
 	}
+	if full.Status == "archived" {
+		s.deps.Scopes.InvalidateProject(req.GetId())
+	}
 	s.deps.Bus.Publish(event.Event{
 		Type: "project_updated", Source: "core", Actor: audit.ActorUser, ProjectID: req.GetId(),
 	})
-	pbFull := toPBProject(full)
-	if cerr := s.attachProjectCounts(ctx, []*pb.Project{pbFull}); cerr != nil {
-		return &pb.UpdateProjectResponse{Status: ToPB(cerr)}, nil
-	}
-	return &pb.UpdateProjectResponse{Project: pbFull, Status: OK()}, nil
+	return &pb.UpdateProjectResponse{Project: toPBProject(full), Status: OK()}, nil
 }
 
 func (s *projectServer) ListProjects(ctx context.Context, req *pb.ListProjectsRequest) (*pb.ListProjectsResponse, error) {
@@ -213,9 +183,6 @@ func (s *projectServer) ListProjects(ctx context.Context, req *pb.ListProjectsRe
 	}
 	for _, p := range projects {
 		out.Projects = append(out.Projects, toPBProject(p))
-	}
-	if cerr := s.attachProjectCounts(ctx, out.Projects); cerr != nil {
-		return &pb.ListProjectsResponse{Status: ToPB(cerr)}, nil
 	}
 	if offset+len(projects) < int(total) {
 		out.Page.NextCursor = itoa(offset + len(projects))
@@ -247,6 +214,7 @@ func (s *projectServer) ArchiveProject(ctx context.Context, req *pb.ArchiveProje
 		_ = s.deps.Audit.Abort(contextWithoutCancel(ctx), intentSeq, "业务写入失败")
 		return &pb.ArchiveProjectResponse{Status: ToPB(status.As(werr))}, nil
 	}
+	s.deps.Scopes.InvalidateProject(req.GetId())
 	if err := s.deps.Audit.Commit(contextWithoutCancel(ctx), intentSeq, req.GetId()); err != nil {
 		s.deps.Bus.Publish(event.Event{
 			Type: "audit_degraded", Source: "core", Actor: audit.ActorSystem, ProjectID: req.GetId(),
@@ -301,4 +269,75 @@ func (s *projectServer) ImportProject(ctx context.Context, req *pb.ImportProject
 		return nil, err
 	}
 	return &pb.ImportProjectResponse{Project: res.GetProject(), Status: res.GetStatus()}, nil
+}
+
+func toPBProjectScope(scope projectscope.Scope) *pb.ProjectScope {
+	return &pb.ProjectScope{
+		ScopeId:       scope.ID,
+		ProjectId:     scope.ProjectID,
+		WindowId:      scope.WindowID,
+		CreatedAt:     scope.CreatedAt.UTC().Format(time.RFC3339),
+		LastRenewedAt: scope.LastRenewedAt.UTC().Format(time.RFC3339),
+		ExpiresAt:     scope.ExpiresAt.UTC().Format(time.RFC3339),
+	}
+}
+
+// OpenProjectScope is the only entry that mints a project scope. Any previous
+// scope in the same window is invalidated before validating the target, so a
+// failed switch cannot leave the old project context alive.
+func (s *projectServer) OpenProjectScope(
+	ctx context.Context, req *pb.OpenProjectScopeRequest,
+) (*pb.OpenProjectScopeResponse, error) {
+	projectID := trimEmpty(req.GetProjectId())
+	windowID := trimEmpty(req.GetWindowId())
+	if projectID == "" || windowID == "" {
+		return &pb.OpenProjectScopeResponse{Status: ToPB(status.InvalidArgument(
+			"project_id 与 window_id 不能为空"))}, nil
+	}
+	s.deps.Scopes.InvalidateWindow(windowID)
+	if required, ierr := s.deps.Store.IsolationRequired(ctx); ierr != nil || required {
+		return &pb.OpenProjectScopeResponse{Status: ToPB(status.IsolationMigrationRequired(
+			"旧数据项目隔离迁移尚未完成；项目工作区保持关闭，请先完成迁移待归类处置"))}, nil
+	}
+
+	project, perr := s.deps.Store.GetProject(ctx, projectID)
+	if perr != nil {
+		if perr.Code == status.CodeNotFound {
+			perr = status.ProjectObjectNotFound("当前项目内不存在")
+		}
+		return &pb.OpenProjectScopeResponse{Status: ToPB(perr)}, nil
+	}
+	if project.Status == "archived" {
+		return &pb.OpenProjectScopeResponse{Status: ToPB(
+			status.ProjectArchivedError("项目已归档，先在项目管理中恢复再打开"),
+		)}, nil
+	}
+	scope, serr := s.deps.Scopes.Open(projectID, windowID)
+	if serr != nil {
+		return &pb.OpenProjectScopeResponse{Status: ToPB(serr)}, nil
+	}
+	return &pb.OpenProjectScopeResponse{Scope: toPBProjectScope(scope), Status: OK()}, nil
+}
+
+func (s *projectServer) RenewProjectScope(
+	_ context.Context, req *pb.RenewProjectScopeRequest,
+) (*pb.RenewProjectScopeResponse, error) {
+	scope, serr := s.deps.Scopes.Renew(
+		trimEmpty(req.GetScopeId()), trimEmpty(req.GetWindowId()),
+	)
+	if serr != nil {
+		return &pb.RenewProjectScopeResponse{Status: ToPB(serr)}, nil
+	}
+	return &pb.RenewProjectScopeResponse{Scope: toPBProjectScope(scope), Status: OK()}, nil
+}
+
+func (s *projectServer) CloseProjectScope(
+	_ context.Context, req *pb.CloseProjectScopeRequest,
+) (*pb.CloseProjectScopeResponse, error) {
+	if _, serr := s.deps.Scopes.Close(
+		trimEmpty(req.GetScopeId()), trimEmpty(req.GetWindowId()),
+	); serr != nil {
+		return &pb.CloseProjectScopeResponse{Status: ToPB(serr)}, nil
+	}
+	return &pb.CloseProjectScopeResponse{Status: OK()}, nil
 }

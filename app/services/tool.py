@@ -139,6 +139,14 @@ class ToolService(Service):
         """
         return self.provider.mcp_recent()
 
+    def mcp_bind_project(self) -> dict[str, Any]:
+        """将本机对外 MCP 显式绑定到当前窗口打开的项目作用域。"""
+        return self.provider.mcp_bind_project()
+
+    def mcp_unbind_project(self) -> dict[str, Any]:
+        """撤销当前项目作用域上的 MCP 绑定。"""
+        return self.provider.mcp_unbind_project()
+
     # ------------------------------------------------------------------
     # 模型服务通道（客户端配置 —— 不走数据源，见下）
     # ------------------------------------------------------------------

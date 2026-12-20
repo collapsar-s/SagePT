@@ -32,16 +32,14 @@ class AuditRecord(_message.Message):
     def __init__(self, seq: _Optional[int] = ..., event_type: _Optional[str] = ..., actor: _Optional[str] = ..., source: _Optional[str] = ..., project_id: _Optional[str] = ..., target: _Optional[str] = ..., detail: _Optional[str] = ..., ts_utc: _Optional[str] = ..., status: _Optional[str] = ..., business_ref: _Optional[str] = ...) -> None: ...
 
 class QueryAuditLogRequest(_message.Message):
-    __slots__ = ("project_id", "page", "actor", "event_type")
-    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("page", "actor", "event_type")
     PAGE_FIELD_NUMBER: _ClassVar[int]
     ACTOR_FIELD_NUMBER: _ClassVar[int]
     EVENT_TYPE_FIELD_NUMBER: _ClassVar[int]
-    project_id: str
     page: _common_pb2.PageRequest
     actor: str
     event_type: str
-    def __init__(self, project_id: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., actor: _Optional[str] = ..., event_type: _Optional[str] = ...) -> None: ...
+    def __init__(self, page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ..., actor: _Optional[str] = ..., event_type: _Optional[str] = ...) -> None: ...
 
 class QueryAuditLogResponse(_message.Message):
     __slots__ = ("status", "records", "page")

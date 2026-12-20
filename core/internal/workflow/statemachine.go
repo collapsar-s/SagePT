@@ -1,5 +1,13 @@
 package workflow
 
+import "errors"
+
+// 停止运行时的 context 原因。它们只决定运行最终如何描述，不负责写库。
+var (
+	ErrStopFlow    = errors.New("workflow stopped")
+	ErrCancelTasks = errors.New("workflow stop and cancel tasks")
+)
+
 // 运行状态与节点状态的**唯一出处**（设计方案 V6.2 §5.6.7 的节点状态机）。
 //
 // 为什么单独一个文件：参考实现把状态写成散落的字符串字面量（"running" /
@@ -24,6 +32,10 @@ const (
 	RunFailed = "failed"
 	// RunCancelled 人点了取消。
 	RunCancelled = "cancelled"
+	// RunCancelling 已请求停止并取消任务，仍待任务中心确认结束。
+	RunCancelling = "cancelling"
+	// RunStopped 人只停止了后续调度；已经启动的任务可能仍在运行。
+	RunStopped = "stopped"
 )
 
 // 节点状态（§5.6.7 的状态机：pending → running → succeeded / failed / skipped）。
@@ -38,10 +50,10 @@ const (
 )
 
 // runStatuses 是**全部**运行状态（顺序 = 生命周期的先后）。
-var runStatuses = []string{RunPending, RunRunning, RunSucceeded, RunFailed, RunCancelled}
+var runStatuses = []string{RunPending, RunRunning, RunSucceeded, RunFailed, RunCancelled, RunCancelling, RunStopped}
 
 // runTerminal 是终态（到了就不会再变）。
-var runTerminal = []string{RunSucceeded, RunFailed, RunCancelled}
+var runTerminal = []string{RunSucceeded, RunFailed, RunCancelled, RunStopped}
 
 // nodeStatuses 是全部节点状态。
 var nodeStatuses = []string{NodePending, NodeRunning, NodeSucceeded, NodeFailed, NodeSkipped}
@@ -94,9 +106,11 @@ func RunCanTransition(from, to string) bool {
 	}
 	switch from {
 	case RunPending:
-		return to == RunRunning || to == RunCancelled
+		return to == RunRunning || to == RunCancelled || to == RunStopped
 	case RunRunning:
-		return to == RunSucceeded || to == RunFailed || to == RunCancelled
+		return to == RunSucceeded || to == RunFailed || to == RunCancelled || to == RunCancelling || to == RunStopped
+	case RunCancelling:
+		return to == RunCancelled || to == RunStopped
 	}
 	return false
 }

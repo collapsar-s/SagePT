@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ai.core.errors import AIError
 from ai.llm.types import ChatChunk
@@ -146,6 +147,24 @@ class GenerateDraftTest(unittest.TestCase):
             config.load_channels = orig_channels
         # AIError 的 str() 天然带"想做什么"（项目硬约定）
         self.assertIn("生成工作流草稿", str(ctx.exception))
+
+
+class HandlerCancellationTest(unittest.TestCase):
+    class _Peer:
+        def cancelled(self) -> bool:
+            return True
+
+    def test_workflow_draft_handler_passes_parent_cancel(self) -> None:
+        """P3 取消传播：Core 放弃等待后，main 的草稿 handler 不能继续烧模型。"""
+        from ai.__main__ import _workflow_draft
+
+        peer = self._Peer()
+        with patch("ai.workflow_draft.generate_draft",
+                   return_value={"name": "n", "notes": "", "definition": {}}) as generate:
+            _workflow_draft({"description": "扫端口"}, peer)
+        kwargs = generate.call_args.kwargs
+        self.assertIsNotNone(kwargs.get("should_stop"))
+        self.assertTrue(kwargs["should_stop"]())
 
 
 class _FakeChannels:

@@ -31,7 +31,6 @@ B4 起撤掉：本机只有**一个**对外服务，台账形态不再成立；�
 from __future__ import annotations
 
 import json
-import time
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -55,6 +54,7 @@ from ...widgets.empty_state import EmptyState
 from ...widgets.inputs import TextInput
 from ...widgets.switch import Switch
 from ....infrastructure.providers import backend as backend_state
+from ....infrastructure.runtime_context import current_runtime
 from ....infrastructure.providers.specs.tools import (
     MCP_REJECT_REASON,
     MCP_STATE_LABEL,
@@ -111,6 +111,13 @@ class McpView(QWidget):
             "**核心启动后本服务一律是关闭的**，开启是当次动作，重启后要重新开。",
             tone_name="info",
             icon="plug",
+        ))
+        lay.addWidget(Banner(
+            "外部 MCP 不接收项目名称或 ID。请先在某个窗口中打开项目，再把本机服务"
+            "显式绑定到当前打开项目；绑定只在本次窗口作用域内有效，关闭、切换、"
+            "解绑、服务停用或核心重启后立即失效。",
+            tone_name="warning",
+            icon="alert-triangle",
         ))
 
         # 核心没连上：整页只留一句"为什么"，不放任何点了必然失败的入口。
@@ -363,6 +370,22 @@ class McpView(QWidget):
         )
         card.add(self.access_flash)
 
+        self.binding_main = QLabel("—")
+        self.binding_main.setWordWrap(True)
+        card.add(self.binding_main)
+        binding_actions = QWidget()
+        ba = QHBoxLayout(binding_actions)
+        ba.setContentsMargins(0, 0, 0, 0)
+        ba.setSpacing(8)
+        self.bind_btn = SecondaryButton("绑定到当前打开项目", icon="link")
+        self.bind_btn.clicked.connect(self._bind_project)
+        ba.addWidget(self.bind_btn)
+        self.unbind_btn = SecondaryButton("解绑当前项目")
+        self.unbind_btn.clicked.connect(self._unbind_project)
+        ba.addWidget(self.unbind_btn)
+        ba.addStretch(1)
+        card.add(binding_actions)
+
         self.access_main = QLabel("—")
         self.access_main.setWordWrap(True)
         card.add(self.access_main)
@@ -449,9 +472,8 @@ class McpView(QWidget):
     def refresh(self) -> None:
         """重新取状态并整页渲染。**唯一数据来源是核心**，界面不自己推导。
 
-        两次取数：服务状态（控制面）+ 外部接入记录（审计里 `actor=mcp-client`）。
-        后者是**独立的一次查询**而不是塞进状态里 —— 它不是"服务的状态"，
-        服务关着的时候它照样有历史可看。
+        P2 只读取平台层的服务状态与工具目录；外部接入记录来自项目审计，
+        属于项目业务数据，平台页不查询也不展示。
         """
         status = services.tool.mcp_status()
 
@@ -467,22 +489,90 @@ class McpView(QWidget):
             self.tools_card.setVisible(False)
             return
 
-        recent = services.tool.mcp_recent()
-
         self._status = status
         self.offline.setVisible(False)
         self.service_card.setVisible(True)
         self.access_card.setVisible(True)
         self.tools_card.setVisible(True)
         self._render(status)
-        # ⚠️ 顺序不能反：`_render_access` 要用 `_status` 里的工具清单把英文名
-        #    翻成中文显示名（唯一翻译处是核心给的清单，不自己维护第二张表）。
-        self._render_access(recent)
-        # 数据是什么时候取的：停在这一页不动时，眼前这份就是旧数 ——
-        # 说清楚比让人猜"怎么没变"要好（不做定时刷新：见本类 docstring）。
-        self.access_updated.setText(
-            f"数据取自 {time.strftime('%H:%M:%S')} · 点页头「刷新」重取"
+        self._render_binding(status)
+        self._render_access_unavailable()
+
+    def _render_access_unavailable(self) -> None:
+        """Avoid project audit/task data on this platform-control page."""
+
+        self.access_flash.setVisible(False)
+        self.access_main.setStyleSheet("")
+        self.access_main.setText("外部 MCP 调用记录随项目作用域隔离")
+        self.access_sub.setText(
+            "平台控制页不读取项目任务或审计内容；请到当前项目任务中心查看来源为 MCP 的任务。"
         )
+        self.access_sub.setVisible(True)
+        self.access_reject.setVisible(False)
+        self.access_denied.setVisible(False)
+        self.access_updated.setText("")
+
+    def _render_binding(self, status: dict) -> None:
+        runtime = current_runtime()
+        current_project = str(getattr(runtime, "project_id", "") or "").strip()
+        bound = bool(status.get("project_bound"))
+        bound_project = str(status.get("bound_project_id") or "").strip()
+        if bound and current_project and bound_project == current_project:
+            self.binding_main.setText(
+                f"已绑定当前打开项目（{bound_project}）。关闭或切换本窗口后将自动撤销。"
+            )
+            self.bind_btn.setEnabled(False)
+            self.unbind_btn.setEnabled(True)
+            return
+        if bound and current_project:
+            self.binding_main.setText(
+                f"服务当前绑定到项目 {bound_project}；不能用于本窗口打开的其他项目。"
+                "请切回该项目的窗口解绑后再绑定。"
+            )
+            self.bind_btn.setEnabled(False)
+            self.unbind_btn.setEnabled(False)
+            return
+        if bound:
+            self.binding_main.setText(
+                f"服务已绑定到项目 {bound_project}；请先打开该项目窗口后再解绑。"
+            )
+            self.bind_btn.setEnabled(False)
+            self.unbind_btn.setEnabled(False)
+            return
+        if current_project:
+            self.binding_main.setText(
+                "尚未绑定当前打开项目；此时外部 tools/call 会被核心拒绝。"
+            )
+            self.bind_btn.setEnabled(True)
+            self.unbind_btn.setEnabled(False)
+            return
+        self.binding_main.setText(
+            "尚未绑定项目。请先在项目入口打开一个项目，再回来显式绑定。"
+        )
+        self.bind_btn.setEnabled(False)
+        self.unbind_btn.setEnabled(False)
+
+    def _bind_project(self) -> None:
+        result = services.tool.mcp_bind_project()
+        if not result.get("ok"):
+            self._notify(
+                f"绑定 MCP 项目失败：{result.get('error') or '原因未知'}",
+                icon="alert-triangle",
+            )
+            return
+        self._render_binding(result.get("mcp") or self._status)
+        self._notify("已把外部 MCP 服务绑定到当前打开项目")
+
+    def _unbind_project(self) -> None:
+        result = services.tool.mcp_unbind_project()
+        if not result.get("ok"):
+            self._notify(
+                f"解绑 MCP 项目失败：{result.get('error') or '原因未知'}",
+                icon="alert-triangle",
+            )
+            return
+        self._render_binding(result.get("mcp") or self._status)
+        self._notify("已解绑当前项目的 MCP 服务")
 
     def _render_access(self, recent: dict) -> None:
         """渲染「外部接入」：最近一次外部调用 + 累计建了多少任务。

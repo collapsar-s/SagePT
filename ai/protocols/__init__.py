@@ -26,7 +26,7 @@ from .messages import (
     request,
     result_response,
 )
-from .server import PeerCaller, RequestPeer, serve
+from .server import PeerCaller, RequestCancelled, RequestPeer, serve
 
 __all__ = [
     "MAX_FRAME_SIZE",
@@ -48,5 +48,6 @@ __all__ = [
     "error_response",
     "PeerCaller",
     "RequestPeer",
+    "RequestCancelled",
     "serve",
 ]

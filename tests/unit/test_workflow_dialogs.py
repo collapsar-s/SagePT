@@ -13,9 +13,21 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication, QRadioButton  # noqa: E402
+from PyQt6.QtCore import QPoint, QRect, QTimer  # noqa: E402
+from PyQt6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QLabel,
+    QPushButton,
+    QRadioButton,
+    QWidget,
+)
 
-from app.ui.pages.workflow.dialogs import BranchLabelDialog  # noqa: E402
+from app.ui.components.dialog import ModalDialog  # noqa: E402
+from app.ui.pages.workflow.dialogs import (  # noqa: E402
+    BranchLabelDialog,
+    RunDetailDialog,
+    RunWorkflowDialog,
+)
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -55,6 +67,56 @@ class BranchLabelDialogTest(unittest.TestCase):
         self.assertEqual(dlg.choice(), "是")
 
 
+class RunWorkflowDialogSchemaTest(unittest.TestCase):
+    def test_declared_inputs_generate_values_without_legacy_fields(self) -> None:
+        dlg = RunWorkflowDialog(
+            None, projects=[], requires_project=False, inputs_declared=True,
+            input_schema=[
+                {"name": "host", "type": "string", "required": True, "description": "目标"},
+                {"name": "count", "type": "number", "default": 3},
+                {"name": "deep", "type": "boolean"},
+                {"name": "ports", "type": "string_list"},
+            ],
+        )
+        self.assertEqual(set(dlg._input_widgets), {"host", "count", "deep", "ports"})
+        dlg._input_widgets["host"].setText("example.com")
+        dlg._input_widgets["deep"].setText("true")
+        dlg._input_widgets["ports"].setText("80,443")
+        values = dlg.values()
+        self.assertEqual(values["inputs"], {
+            "host": "example.com", "count": 3.0, "deep": True,
+            "ports": ["80", "443"],
+        })
+
+
+class RunDetailActionsTest(unittest.TestCase):
+    def test_core_actions_control_buttons_and_steps_show_origin(self) -> None:
+        run = {
+            "id": "r2", "workflow": "流程", "status": "失败", "status_tone": "danger",
+            "progress": "2 / 3", "cost": "1 秒", "error": "失败",
+            "allowed_actions": ["stop_flow", "stop_cancel", "rerun"],
+            "steps": [{
+                "id": "s1", "node_id": "n1", "title": "上游", "type_name": "工具",
+                "status": "已完成", "status_code": "succeeded", "result_origin": "reused",
+                "origin_run_id": "old-run", "origin_time": "2026-10-11 10:00:00",
+                "started": "2026-10-11 10:00:00", "duration_ms": 5,
+                "tasks": [{"task_id": "t1", "relation": "reused"}],
+            }, {
+                "id": "s2", "node_id": "n2", "title": "失败步", "type_name": "工具",
+                "status": "失败", "status_code": "failed", "iteration_index": -1,
+                "tasks": [],
+            }],
+        }
+        dlg = RunDetailDialog(
+            None, run=run, on_stop=lambda _cancel: None, on_rerun=lambda: None,
+            on_resume=lambda _step: None, on_open_task=lambda _task: None)
+        labels = [b.text() for b in dlg.findChildren(QPushButton)]
+        for expected in ("停止流程", "停止并取消任务", "重新运行", "从这一步继续", "查看任务"):
+            self.assertIn(expected, labels)
+        texts = [l.text() for l in dlg.findChildren(QLabel)]
+        self.assertTrue(any("沿用结果" in t for t in texts))
+        self.assertTrue(any("来自运行 old-run" in t for t in texts))
+
 class DraftDialogRefitTest(unittest.TestCase):
     """AI 草稿弹窗：结果区是显示之后才长出来的（生成要等几十秒）——
     exec 的定高不含它，不重算弹窗就把内容裁住、只能滚轮
@@ -87,6 +149,87 @@ class DraftDialogRefitTest(unittest.TestCase):
         self.assertLess(dlg.height(), grown,
                         "失败后结果区收起，弹窗要缩回去，不留大块空白")
         dlg.deleteLater()
+
+
+class ModalDialogGeometryTest(unittest.TestCase):
+    def _host(self, width: int = 800, height: int = 700) -> QWidget:
+        host = QWidget()
+        host.resize(width, height)
+        host.move(0, 0)
+        host.show()
+        _APP.processEvents()
+        self.addCleanup(host.close)
+        self.addCleanup(host.deleteLater)
+        return host
+
+    def test_narrow_panel_centers_on_host_and_overlay_covers_host(self) -> None:
+        host = self._host(800, 700)
+        panel = QWidget(host)
+        panel.setGeometry(520, 70, 240, 580)
+        panel.show()
+        _APP.processEvents()
+        self.addCleanup(panel.deleteLater)
+
+        dialog = ModalDialog(
+            "测试弹窗", width=560, max_height=240, parent=panel)
+        seen: dict[str, object] = {}
+
+        def inspect() -> None:
+            overlays = host.findChildren(QWidget, "ModalOverlay")
+            seen["overlay"] = overlays[0].geometry() if overlays else None
+            seen["geometry"] = dialog.geometry()
+            seen["bounds"] = dialog._available_bounds()
+            seen["center"] = dialog.frameGeometry().center()
+            dialog.reject()
+
+        QTimer.singleShot(0, inspect)
+        dialog.exec()
+        dialog.deleteLater()
+
+        host_rect = QRect(
+            host.mapToGlobal(QPoint(0, 0)), host.size())
+        self.assertEqual(seen["overlay"], host.rect())
+        self.assertTrue(seen["bounds"].contains(seen["geometry"]))
+        self.assertLess(
+            seen["geometry"].left(),
+            panel.mapToGlobal(QPoint(0, 0)).x(),
+        )
+        self.assertLessEqual(
+            abs(seen["center"].x() - host_rect.center().x()), 2)
+
+    def test_show_error_and_refit_keep_dialog_inside_bounds(self) -> None:
+        host = self._host(500, 480)
+        dialog = ModalDialog(
+            "边界测试", width=560, max_height=260, parent=host)
+        label = QLabel("")
+        label.setWordWrap(True)
+        label.setVisible(False)
+        dialog.add(label)
+
+        dialog._apply_modal_geometry(center=True)
+        dialog.show()
+        _APP.processEvents()
+        dialog.show_error("很长的错误说明" * 30)
+        _APP.processEvents()
+        bounds = dialog._available_bounds()
+        self.assertTrue(
+            bounds.contains(dialog.geometry()),
+            (bounds, dialog.geometry()),
+        )
+        self.assertLessEqual(dialog.height(), bounds.height())
+
+        label.setText("后续内容" * 120)
+        label.setVisible(True)
+        dialog.refit()
+        _APP.processEvents()
+        bounds = dialog._available_bounds()
+        self.assertTrue(
+            bounds.contains(dialog.geometry()),
+            (bounds, dialog.geometry()),
+        )
+        self.assertLessEqual(dialog.width(), bounds.width())
+        self.assertLessEqual(dialog.height(), bounds.height())
+        dialog.deleteLater()
 
 
 if __name__ == "__main__":

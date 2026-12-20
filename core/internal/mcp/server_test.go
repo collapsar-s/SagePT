@@ -432,7 +432,7 @@ func TestHTTPToolsListAndCall(t *testing.T) {
 
 	// tools/call 缺 target：HTTP 200 + `isError: true`（不是协议错误，也不是 4xx）。
 	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call",` +
-		`"params":{"name":"port_scan","arguments":{"project":"内部演练"}}}`
+		`"params":{"name":"port_scan","arguments":{}}}`
 	code, body = postJSON(t, port, call, tok)
 	if code != http.StatusOK {
 		t.Fatalf("参数错误的 tools/call 应 200（业务错误走 isError），实际 %d（%s）", code, body)
@@ -593,7 +593,7 @@ func TestStatusKeepsDenialWithoutCallback(t *testing.T) {
 
 	// 缺 target → 参数层拒绝（业务层根本没被调到）。
 	body := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":` +
-		`{"name":"port_scan","arguments":{"project":"某项目"}}}`
+		`{"name":"port_scan","arguments":{}}}`
 	if code, resp := postJSON(t, port, body, tok); code != http.StatusOK {
 		t.Fatalf("工具调用应 200（拒绝放在 isError 里），实际 %d（%s）", code, resp)
 	}

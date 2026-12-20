@@ -39,7 +39,7 @@ from ....infrastructure.providers import backend as backend_state
 from ....infrastructure.providers.specs import settings as settings_spec
 from ....infrastructure.rpc import mapping
 from ....services import services
-from ....services.session import ALL_PROJECTS
+from ....services.workspace import WorkspaceController
 from ...theme import tokens
 
 #: 「量不到」的显示值 —— 全平台口径：**查不到显示「—」，不显示 0**。
@@ -663,8 +663,8 @@ class DataManagementView(ScrollPane):
     def _on_reset_business(self) -> None:
         """「恢复出厂」（★ 2026-10-25 二批：由「重置业务库」升级）。
 
-        ⚠️ 成功后**必须**把当前项目上下文清回「全部项目」—— 所选项目刚被
-        清空，留着一个不存在的项目名，后续每个页面都拿它当过滤条件查空。
+        ⚠️ 成功后平台会撤销所有项目作用域并返回项目入口，旧项目内容不得
+        继续留在当前窗口。
         ⚠️ `vector_swept=False` 不算失败（AI 不在时向量清不了）：如实转告
         "残留会随「对账」清理"，不许含糊成一句"已恢复出厂"糊过去。
         """
@@ -677,7 +677,6 @@ class DataManagementView(ScrollPane):
                 show("恢复出厂失败：核心未连接，或核心拒绝了这次操作",
                      icon="alert-circle")
             return
-        services.session.set_current_project(ALL_PROJECTS)
         text = (f"已恢复出厂：清空 {int(result.get('total', 0))} 行"
                 "（逐表明细已记入审计链）")
         if not result.get("vector_swept", False):
@@ -685,6 +684,9 @@ class DataManagementView(ScrollPane):
         show = getattr(self.window_ref, "show_toast", None)
         if callable(show):
             show(text, icon="alert-circle")
+        WorkspaceController.invalidate_all_windows(
+            "平台已执行恢复出厂，项目作用域已失效，请重新打开项目"
+        )
 
     def _notify(self, text: str) -> None:
         show = getattr(self.window_ref, "show_toast", None)

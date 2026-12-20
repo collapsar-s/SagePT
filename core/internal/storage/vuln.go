@@ -150,6 +150,24 @@ func NewScanVuln(projectID, taskID, title, vulnType, severity, cveID, affectedAs
 
 // CreateVulnTx 在事务里写入漏洞记录（供服务层把业务写入与审计三段式放进同一事务）。
 func (s *Store) CreateVulnTx(ctx context.Context, tx *sql.Tx, v VulnRow) error {
+	projectID, serr := scopeProjectID(ctx, v.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	if projectID != "" {
+		v.ProjectID = projectID
+	}
+	if v.TaskID != "" {
+		var taskProject string
+		err := tx.QueryRowContext(ctx,
+			`SELECT project_id FROM tasks WHERE id = ?`, v.TaskID).Scan(&taskProject)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && taskProject != v.ProjectID) {
+			return status.ProjectObjectNotFound("当前项目内不存在")
+		}
+		if err != nil {
+			return fmt.Errorf("校验漏洞来源任务失败: %w", err)
+		}
+	}
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO vulns
 		  (id, project_id, title, vuln_type, severity, status, cve_id,
@@ -173,9 +191,22 @@ func (s *Store) CreateVuln(ctx context.Context, v VulnRow) error {
 
 // GetVuln 按 id 读取。
 func (s *Store) GetVuln(ctx context.Context, id string) (VulnRow, *status.Error) {
-	row := s.reader.QueryRowContext(ctx, vulnSelect+` WHERE id = ?`, id)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return VulnRow{}, serr
+	}
+	query := vulnSelect + ` WHERE id = ?`
+	args := []any{id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	row := s.reader.QueryRowContext(ctx, query, args...)
 	v, err := scanVuln(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if projectID != "" {
+			return VulnRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return VulnRow{}, status.NotFound("漏洞记录不存在：%s", id)
 	}
 	if err != nil {
@@ -191,9 +222,19 @@ func (s *Store) GetVuln(ctx context.Context, id string) (VulnRow, *status.Error)
 // 没有这个查询就只能给出写死的 0，而 `{{工具节点.output.count}} > 0`
 // 这类判断会**永远为假**（静默误判，正是 Schema 这批要消灭的东西）。
 func (s *Store) CountVulnsByTask(ctx context.Context, taskID string) (int64, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return 0, serr
+	}
+	query := `SELECT COUNT(*) FROM vulns WHERE task_id = ?`
+	args := []any{taskID}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
 	var total int64
 	if err := s.reader.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM vulns WHERE task_id = ?", taskID).Scan(&total); err != nil {
+		query, args...).Scan(&total); err != nil {
 		return 0, status.Internal("统计任务的命中漏洞数失败: %v", err)
 	}
 	return total, nil
@@ -204,6 +245,10 @@ func (s *Store) CountVulnsByTask(ctx context.Context, taskID string) (int64, *st
 // 筛选条件在后端实现（此域的显示值与落库值是一对一，不存在任务状态那种
 // "一个显示名对应多个落库值"的问题），排序按发现时间倒序 —— 最新发现的排最前。
 func (s *Store) ListVulns(ctx context.Context, projectID, severity, vulnStatus, keyword string, limit, offset int) ([]VulnRow, int64, *status.Error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return nil, 0, serr
+	}
 	cond := "1=1"
 	args := []any{}
 	if projectID != "" {
@@ -262,16 +307,28 @@ func (s *Store) ListVulns(ctx context.Context, projectID, severity, vulnStatus, 
 // 用项目维度拉一遍再在 Go 里筛，会把整个项目的漏洞都读出来，且总量口径也算错。
 // 与 `CountVulnsByTask`（工作流信封用）同一条 WHERE，两处口径必须一致。
 func (s *Store) ListVulnsByTask(ctx context.Context, taskID string, limit int) ([]VulnRow, int64, *status.Error) {
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return nil, 0, serr
+	}
+	scopeCond := ""
+	scopeArgs := []any{}
+	if projectID != "" {
+		scopeCond = ` AND project_id = ?`
+		scopeArgs = append(scopeArgs, projectID)
+	}
 	var total int64
 	if err := s.reader.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM vulns WHERE task_id = ?", taskID).Scan(&total); err != nil {
+		`SELECT COUNT(*) FROM vulns WHERE task_id = ?`+scopeCond,
+		append([]any{taskID}, scopeArgs...)...).Scan(&total); err != nil {
 		return nil, 0, status.Internal("统计任务的命中漏洞数失败: %v", err)
 	}
 	if limit <= 0 {
 		limit = 200
 	}
 	rows, err := s.reader.QueryContext(ctx,
-		vulnSelect+" WHERE task_id = ? ORDER BY found_at DESC LIMIT ?", taskID, limit)
+		vulnSelect+" WHERE task_id = ?"+scopeCond+" ORDER BY found_at DESC LIMIT ?",
+		append(append([]any{taskID}, scopeArgs...), limit)...)
 	if err != nil {
 		return nil, 0, status.Internal("查询任务漏洞失败: %v", err)
 	}
@@ -297,14 +354,25 @@ func (s *Store) ListVulnsByTask(ctx context.Context, taskID string, limit int) (
 // `evidence` 是**整列的新值**（空串 = 置空）。"留空表示不动已有证据"这条语义
 // 由调用方（服务层）负责兑现 —— 存储层只管把给它的值写进去，不猜意图。
 func (s *Store) UpdateVulnStatusTx(ctx context.Context, tx *sql.Tx, id, toStatus, evidence, updatedAt string) error {
-	res, err := tx.ExecContext(ctx,
-		`UPDATE vulns SET status = ?, evidence = ?, updated_at = ? WHERE id = ?`,
-		toStatus, nullable(evidence), updatedAt, id)
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return serr
+	}
+	query := `UPDATE vulns SET status = ?, evidence = ?, updated_at = ? WHERE id = ?`
+	args := []any{toStatus, nullable(evidence), updatedAt, id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("更新漏洞状态失败: %w", err)
 	}
 	// 行不存在要让上层知道 —— 否则"改了个不存在的漏洞"会静默成功。
 	if n, _ := res.RowsAffected(); n == 0 {
+		if projectID != "" {
+			return status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return status.NotFound("漏洞记录不存在：%s", id)
 	}
 	return nil
@@ -329,18 +397,30 @@ func (s *Store) UpdateVulnStatus(ctx context.Context, id, toStatus, evidence str
 // 不是 `UpdateVulnStatusTx` 那种"留空 = 不动"。
 func (s *Store) UpdateVulnTx(ctx context.Context, tx *sql.Tx, id, title, vulnType, severity,
 	cveID, affectedAsset, description, updatedAt string) error {
-	res, err := tx.ExecContext(ctx, `
+	projectID, serr := requireScopedProject(ctx)
+	if serr != nil {
+		return serr
+	}
+	query := `
 		UPDATE vulns
 		   SET title = ?, vuln_type = ?, severity = ?, cve_id = ?,
 		       affected_asset = ?, description = ?, updated_at = ?
-		 WHERE id = ?`,
-		title, nullable(vulnType), severity, nullable(cveID),
-		nullable(affectedAsset), nullable(description), updatedAt, id)
+		 WHERE id = ?`
+	args := []any{title, nullable(vulnType), severity, nullable(cveID),
+		nullable(affectedAsset), nullable(description), updatedAt, id}
+	if projectID != "" {
+		query += ` AND project_id = ?`
+		args = append(args, projectID)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("更新漏洞基本信息失败: %w", err)
 	}
 	// 行不存在要让上层知道 —— 否则"改了个不存在的漏洞"会静默成功。
 	if n, _ := res.RowsAffected(); n == 0 {
+		if projectID != "" {
+			return status.ProjectObjectNotFound("当前项目内不存在")
+		}
 		return status.NotFound("漏洞记录不存在：%s", id)
 	}
 	return nil

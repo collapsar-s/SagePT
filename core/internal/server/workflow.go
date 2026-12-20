@@ -36,14 +36,15 @@ import (
 //     本层只负责读设置、开事务、写审计、翻协议 —— 这也是 `SaveWorkflow`
 //     与 `ValidateWorkflow` 两份入口能共用同一份校验本体的原因。
 //
-// ── 为什么不发事件 ───────────────────────────────────────────────────────
+// ── 事件边界 ─────────────────────────────────────────────────────────────
 //
 // 第一批的写入**没有任何订阅方**（界面保存后自己重取；首页不显示工作流），
 // 所以当时刻意**不新增事件总线类型**。第二批的**运行**必须发（进度靠它驱动）。
-// 第三批的改名 / 删除 / 清理又是"没有别的订阅方"那一类：能发起这些动作的页面
-// 自己会重取。⛔ 别在这里"顺手补一个事件" —— 每加一个类型都要同步
-// `mapping.EVENT_NAME` 与 `_EVENT_STYLE`，漏一处就是界面上的静默失效
-// （显示英文代号 / 默认灰点），而这一批并不需要它。
+// 第三批的改名 / 删除 / 清理仍由发起页面自己重取。AI 能力生成草稿不同：
+// 动作发生在对话页，工作流列表需要 `workflow_changed` 才能及时重取；该事件
+// 由 `capability_workflow.go` 在业务写入成功后发布。⛔ 别在普通 CRUD 里
+// "顺手补事件"—— 每加一个类型都必须同步 `mapping.EVENT_NAME` 与
+// `_EVENT_STYLE`，漏一处就是界面上的静默失效。
 type workflowServer struct {
 	pb.UnimplementedWorkflowServiceServer
 	deps Deps
@@ -51,10 +52,15 @@ type workflowServer struct {
 	// ⚠️ 它是**内存态**：进程重启后表是空的，那些运行由启动时的
 	// `FailStaleRuns` 收成 failed —— 两条路径合起来保证"运行不会永远挂在运行中"。
 	runs *runRegistry
+	// 可选入口身份：AI 能力复用 RunWorkflow 时把真实 Actor/Source/Trigger
+	// 传下来；界面入口保持零值，走既有的 user / workflow / manual。
+	runActor   string
+	runSource  string
+	runTrigger string
 }
 
 func toPBWorkflow(w storage.WorkflowRow, nodeCount int, stat storage.WorkflowRunStat) *pb.Workflow {
-	return &pb.Workflow{
+	out := &pb.Workflow{
 		Id:          w.ID,
 		ProjectId:   w.ProjectID,
 		Name:        w.Name,
@@ -69,6 +75,22 @@ func toPBWorkflow(w storage.WorkflowRow, nodeCount int, stat storage.WorkflowRun
 		RunCount:    stat.Runs,
 		LastRunAt:   stat.LastAt,
 	}
+	if def, issues := workflow.ParseDefinition(w.Definition); def != nil && len(issues) == 0 {
+		out.InputsDeclared = def.InputsDeclared()
+		out.RequiresProject = def.RequiresProject()
+		for _, in := range def.InputDeclarations() {
+			item := &pb.WorkflowInput{
+				Name: in.Name, Type: in.Type, Required: in.Required, Description: in.Description,
+			}
+			if in.Default != nil {
+				if raw, err := json.Marshal(in.Default); err == nil {
+					item.DefaultJson = string(raw)
+				}
+			}
+			out.Inputs = append(out.Inputs, item)
+		}
+	}
+	return out
 }
 
 func toPBWorkflowNode(n workflow.Node, fields []*pb.OutputFieldInfo) *pb.WorkflowNode {
@@ -414,15 +436,12 @@ func (s *workflowServer) CreateWorkflow(
 	ctx context.Context, req *pb.CreateWorkflowRequest,
 ) (*pb.CreateWorkflowResponse, error) {
 	name := strings.TrimSpace(req.GetName())
-	projectID := strings.TrimSpace(req.GetProjectId())
-	if projectID != "" {
-		// 本批界面**没有项目选择器**（列表页也没有项目列），新建的一律是全局模板。
-		// 这里直接拒绝而不是"忽略"：忽略会让人以为绑定成功了。
-		return &pb.CreateWorkflowResponse{Status: ToPB(status.InvalidArgument(
-			"本批还不支持把工作流绑定到项目（界面还没有项目选择器）—— 请留空，建出来的是全局模板"))}, nil
+	projectID, pserr := projectIDFromContext(ctx)
+	if pserr != nil {
+		return &pb.CreateWorkflowResponse{Status: ToPB(pserr)}, nil
 	}
 
-	w, nerr := storage.NewWorkflow(name, strings.TrimSpace(req.GetDescription()),
+	w, nerr := storage.NewProjectWorkflow(projectID, name, strings.TrimSpace(req.GetDescription()),
 		storage.WorkflowTriggerManual, "{}")
 	if nerr != nil {
 		return &pb.CreateWorkflowResponse{Status: ToPB(nerr)}, nil
@@ -430,6 +449,7 @@ func (s *workflowServer) CreateWorkflow(
 
 	detail, _ := json.Marshal(map[string]any{
 		"workflow_id":  w.ID,
+		"project_id":   projectID,
 		"name":         w.Name,
 		"status":       w.Status,
 		"trigger_type": w.TriggerType,
@@ -438,6 +458,7 @@ func (s *workflowServer) CreateWorkflow(
 		EventType: "workflow_created_intent",
 		Actor:     audit.ActorUser,
 		Source:    "ui",
+		ProjectID: projectID,
 		Target:    w.Name,
 		Detail:    string(detail),
 	})
@@ -545,10 +566,12 @@ func (s *workflowServer) SaveWorkflow(
 		"node_count":  rep.NodeCount,
 		"risk_level":  rep.RiskLevel,
 	})
+	projectID, _ := projectIDFromContext(ctx)
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "workflow_saved_intent",
 		Actor:     audit.ActorUser,
 		Source:    "ui",
+		ProjectID: projectID,
 		Target:    before.Name,
 		Detail:    string(detail),
 	})
@@ -624,12 +647,13 @@ func (s *workflowServer) ListWorkflowRuns(
 	out := &pb.ListWorkflowRunsResponse{Page: &pb.PageResponse{Total: total}, Status: OK()}
 	for _, r := range rows {
 		settled, total := runProgress(r.NodeStates)
-		out.Runs = append(out.Runs, &pb.WorkflowRun{
-			Id: r.ID, WorkflowId: r.WorkflowID, WorkflowName: r.WorkflowName,
-			TriggerType: r.TriggerType, Status: r.Status,
-			SettledNodes: int32(settled), TotalNodes: int32(total),
-			Error: r.Error, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt,
-		})
+		if steps, serr := s.deps.Store.ListWorkflowRunSteps(ctx, r.ID); serr == nil && len(steps) > 0 {
+			settled, total = runProgressFromSteps(steps)
+		}
+		item := toPBWorkflowRun(r, settled, total)
+		active, _ := activeTasksForRun(ctx, s.deps.Store, r.ID)
+		item.ActiveTaskCount = active
+		out.Runs = append(out.Runs, item)
 	}
 	if off := cursorOffset(page.GetCursor()); off+len(rows) < int(total) {
 		out.Page.NextCursor = itoa(off + len(rows))
@@ -745,6 +769,7 @@ func (s *workflowServer) UpdateWorkflow(
 		EventType: "workflow_updated_intent",
 		Actor:     audit.ActorUser,
 		Source:    "ui",
+		ProjectID: before.ProjectID,
 		Target:    before.Name,
 		Detail:    string(detail),
 	})
@@ -835,6 +860,7 @@ func (s *workflowServer) DeleteWorkflow(
 		EventType: "workflow_deleted_intent",
 		Actor:     audit.ActorUser,
 		Source:    "ui",
+		ProjectID: before.ProjectID,
 		Target:    before.Name,
 		Detail:    string(detail),
 	})
@@ -892,10 +918,12 @@ func (s *workflowServer) PurgeWorkflowRuns(
 		"scope":           purgeScopeText(workflowID),
 		"skipped_running": skipped,
 	})
+	purgeProjectID, _ := projectIDFromContext(ctx)
 	intentSeq, aerr := s.deps.Audit.Begin(ctx, audit.Record{
 		EventType: "workflow_runs_purged_intent",
 		Actor:     audit.ActorUser,
 		Source:    "ui",
+		ProjectID: purgeProjectID,
 		Target:    purgeScopeText(workflowID),
 		Detail:    string(detail),
 	})

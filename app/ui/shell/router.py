@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QStackedWidget, QWidget
 
 from ..navigation import breadcrumb, default_page, find_nav_key_of_page, find_page_of
+from ..pages.registry import PLATFORM_PAGES
 from ...infrastructure.rpc.client import CoreUnavailable
 
 
@@ -15,6 +16,10 @@ class Router(QObject):
     """把"导航 key"翻译成"页面实例"，并驱动 QStackedWidget。"""
 
     pageChanged = pyqtSignal(str)  # page_key
+    navigationBlocked = pyqtSignal(str, str)
+
+    #: The only page available before a project scope has been opened.
+    ENTRY_PAGE = "project_management"
 
     def __init__(self, stack: QStackedWidget, parent: QObject | None = None):
         super().__init__(parent)
@@ -22,6 +27,18 @@ class Router(QObject):
         self._factories: dict[str, Callable[[], QWidget]] = {}
         self._pages: dict[str, QWidget] = {}
         self._current: str | None = None
+        self._window = parent
+
+    def _workspace(self):
+        return getattr(self._window, "workspace", None)
+
+    def _allowed(self, page_key: str) -> bool:
+        workspace = self._workspace()
+        if workspace is None:
+            return True
+        if page_key in PLATFORM_PAGES:
+            return True
+        return bool(workspace.is_open)
 
     # -----------------------------------------------------------------
     def register(self, page_key: str, factory: Callable[[], QWidget]) -> None:
@@ -32,6 +49,8 @@ class Router(QObject):
 
     def page(self, page_key: str) -> QWidget | None:
         """惰性创建并缓存页面实例。"""
+        if not self._allowed(page_key):
+            return None
         if page_key in self._pages:
             return self._pages[page_key]
         factory = self._factories.get(page_key)
@@ -44,6 +63,25 @@ class Router(QObject):
 
     # -----------------------------------------------------------------
     def navigate(self, page_key: str, *, tab: int | None = None) -> bool:
+        if not self._allowed(page_key):
+            workspace = self._workspace()
+            if workspace is not None:
+                with workspace.bind():
+                    self.navigationBlocked.emit(
+                        page_key, "请先从项目入口打开一个项目"
+                    )
+            else:
+                self.navigationBlocked.emit(
+                    page_key, "请先从项目入口打开一个项目"
+                )
+            return False
+        workspace = self._workspace()
+        if workspace is not None:
+            with workspace.bind():
+                return self._navigate(page_key, tab=tab)
+        return self._navigate(page_key, tab=tab)
+
+    def _navigate(self, page_key: str, *, tab: int | None = None) -> bool:
         # 页面惰性创建也收进守卫（10-27 bug 审查 #6）：构造此前在 try 之外
         # —— 将来谁写了"构造期取数"的页面，断线窗口点导航就是构造期裸抛
         # = 闪退。构造失败时页面实例都没有，盖层无处可挂：导航如实失败
@@ -101,4 +139,29 @@ class Router(QObject):
         return find_nav_key_of_page(page_key)
 
     def start(self) -> None:
-        self.navigate(default_page())
+        """Startup always lands on the platform project entry."""
+
+        self.navigate(self.ENTRY_PAGE)
+
+    def on_workspace_opened(self) -> None:
+        """After a scope is successfully established, enter its workspace."""
+
+        page = default_page()
+        if page in PLATFORM_PAGES:
+            page = "dashboard"
+        self.navigate(page)
+
+    def clear_pages(self) -> None:
+        """Destroy every cached page/model/filter/selection for a scope change."""
+
+        for page in list(self._pages.values()):
+            for timer in page.findChildren(QTimer):
+                timer.stop()
+            try:
+                self._stack.removeWidget(page)
+            except Exception:  # noqa: BLE001
+                pass
+            page.setParent(None)
+            page.deleteLater()
+        self._pages.clear()
+        self._current = None

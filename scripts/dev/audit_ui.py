@@ -112,6 +112,8 @@ check("④ 表单描边对比度 ≥ 1.6:1", ct >= 1.6, f"border_input {bi} vs #
 
 # ---------------- 运行时检查 ----------------
 app = QApplication([]); app.setStyle('Fusion'); apply_theme(app)
+from app.ui.shell.workspace_context import install_workspace_event_context as _install_ws_ctx  # noqa: E402
+_install_ws_ctx(app)
 
 # 验收断言全部基于浅色基准。主题是持久化的用户偏好，若上次退出时是深色，
 # 这里不强制回来的话，所有依赖"浅色底"的检查都会莫名其妙地失败。
@@ -131,6 +133,99 @@ except OSError:
 w = MainWindow(); w.resize(1440, 856); w.show()
 for _ in range(6): app.processEvents()
 
+# P2：启动必须处于平台模式；项目业务导航不渲染、直接路由被拒绝。
+from app.services.workspace import WorkspaceState as _AuditWSState
+check("P2-1 启动停在平台模式项目中心（未进入项目）",
+      w.workspace.state is _AuditWSState.UNOPENED
+      and w.router.current_page_key() == "project_management"
+      and w.sidebar.mode() == "platform"
+      and w.sidebar.visible_nav_keys() == [
+          "project_management", "tools", "preferences"
+      ]
+      and w.topbar.breadcrumb_text() == ("平台", "项目中心")
+      and not w.topbar.search.isVisible()
+      and w.topbar.context_badge.isVisible(),
+      f"state={w.workspace.state} page={w.router.current_page_key()}")
+check("P2-2 平台模式不渲染项目业务导航且直接路由被拒绝",
+      "task_center" not in w.sidebar.visible_nav_keys()
+      and not w.navigate("task_center")
+      and w.router.current_page_key() == "project_management",
+      f"page={w.router.current_page_key()}")
+
+# 旧界面契约检查在离线环境跑：给窗口装入一个只用于 UI 构造的假已打开作用域；
+# 它不连接核心，业务数据仍走 NotConnectedProvider 的诚实空态。
+def _activate_audit_workspace(window):
+    from app.services.workspace import _WindowGeneration
+    from app.infrastructure.rpc.scope import RpcScope
+
+    class _NoopClient:
+        def close(self):
+            pass
+
+    scope = RpcScope("audit-scope", window.workspace.window_id, "audit-project", 1)
+    window.workspace._state = _AuditWSState.OPEN
+    window.workspace._generation = 1
+    window.workspace._project_id = "audit-project"
+    window.workspace._project_name = "审计项目"
+    window.workspace._scope_id = "audit-scope"
+    window.workspace._last_project_id = "audit-project"
+    window.workspace._active = _WindowGeneration(
+        generation=1,
+        scope=scope,
+        core_client=_NoopClient(),
+        rpc_client=object(),
+        provider=None,
+        commands=None,
+        project_name="审计项目",
+        expires_at=None,
+    )
+    window._apply_workspace_chrome()  # noqa: SLF001
+    window.router.on_workspace_opened()
+    window.notifications.set_project("audit-project")
+    # 离线夹具不起收流线程，但保留生产接线的对象关系：事件桥信号 →
+    # MainWindow._on_project_event → NotificationCenter。
+    from app.ui.events import CoreEventBridge as _AuditEventBridge
+    _orig_start = _AuditEventBridge.start
+    _AuditEventBridge.start = lambda self: None
+    try:
+        window._start_project_event_bridge()  # noqa: SLF001
+    finally:
+        _AuditEventBridge.start = _orig_start
+
+_activate_audit_workspace(w)
+
+# P2 的正常路由将 P1 关闭的领域明确显示为“不可用”；这里另行直接构造原页面，
+# 继续保留这些已关闭模块的控件级视觉/布局回归覆盖。路由门禁本身由
+# `tests/unit/test_p2_project_workspace.py` 对真实 MainWindow 验证。
+from app.ui.pages import registry as _audit_registry
+from app.ui.pages.placeholder import UnavailableCapabilityPage as _AuditUnavailable
+_audit_gated = ("ai_assistant", "knowledge", "workflow", "agents", "skills")
+check("P2-3 项目业务页面均已注册真实实现（作用域门禁由 Router 承接）",
+      all(_audit_registry.create_page(k, w) is not None for k in _audit_gated)
+      and not _audit_registry._UNAVAILABLE_PROJECT_PAGES,
+      f"pages={list(_audit_gated)}")
+def _override_gated_audit_factories(window):
+    for _gk in _audit_gated:
+        _gcls = _audit_registry._REAL_PAGES[_gk]  # noqa: SLF001
+        window.router._factories[_gk] = (  # noqa: SLF001
+            lambda _k=_gk, _c=_gcls, _w=window: _c(_w)
+        )
+        window.router._pages.pop(_gk, None)  # noqa: SLF001
+
+
+_override_gated_audit_factories(w)
+_audit_orig_rebuild_ui = w.rebuild_ui
+
+
+def _audit_rebuild_ui():
+    _audit_orig_rebuild_ui()
+    _override_gated_audit_factories(w)
+
+
+w.rebuild_ui = _audit_rebuild_ui
+
+for _ in range(6): app.processEvents()
+
 # ② 面包屑间距
 tb = w.topbar
 sp = tb.layout().itemAt(0).widget().layout().spacing()
@@ -143,17 +238,16 @@ check("② 面包屑间距收紧", sp <= 6 and gap1 <= 6 and gap2 <= 6,
       f"spacing={sp} 实际间隙={gap1}px / {gap2}px（修复前 37.5px）")
 
 # ④ 工具条下拉框 = filled
-w.navigate('project_management')
+w.navigate('task_center')
 for _ in range(10): app.processEvents()
 p = w.router.current_page()
-sel = p.list_view.table_page.toolbar.select('status')
+sel = p.task_list.toolbar.select('status')
 check("④ 工具条下拉框使用 filled 变体", sel.property('variant') == 'filled',
       f"variant={sel.property('variant')}")
 
 # ③ 所有列表页：不整页滚动 + 分页条在各窗口高度下均可见
 from app.ui.components.table_page import TablePage
 LIST_PAGES = [
-    ('project_management', lambda pg: pg.list_view.table_page),
     ('recon', lambda pg: pg.tasks_view),
     ('recon', lambda pg: pg.results_view),
     ('asset_center', lambda pg: pg.ledger_view),
@@ -272,15 +366,14 @@ _sec_labels = re.findall(
     (ROOT / 'app/infrastructure/providers/api_provider.py').read_text(encoding='utf-8')
     .split('overview["security"] = [', 1)[-1].split(']', 1)[0],
 )
-_hint_m = re.search(
-    r'\("ov_security",\s*"[^"]*",\s*"[^"]*",\s*"([^"]+)"\)',
+_dash_security_labels = set(re.findall(
+    r'by_label\(security_specs,\s*"([^"]+)"\)',
     (ROOT / 'app/ui/pages/dashboard.py').read_text(encoding='utf-8'),
-)
+))
 check("㉑ 首页安全数据卡：说明文案与数据层四个标签逐字一致",
       len(_sec_labels) == 4
-      and _hint_m is not None
-      and _hint_m.group(1) == " · ".join(_sec_labels),
-      f"数据层标签={_sec_labels} 说明文案={_hint_m.group(1) if _hint_m else '（没找到）'!r}")
+      and set(_sec_labels) <= _dash_security_labels,
+      f"数据层标签={_sec_labels} 界面读取={sorted(_dash_security_labels)}")
 
 # ⚠️ 只看**代码行**（整行注释跳过）：注释里写「为什么不再显示新增资产」
 # 是为了记录来龙去脉，不是给使用者看的文案。与 `check_backend_ui.py` 的
@@ -325,7 +418,8 @@ _refresh_body = re.search(
 )
 check("㉓ 重取数字是「就地改数值」，不是重建卡片（否则会闪 / 丢滚动位置）",
       _refresh_body is not None
-      and 'set_values(' in _refresh_body.group(0)
+      and '.set_value(' in _refresh_body.group(0)
+      and '_set_risk(' in _refresh_body.group(0)
       and 'build_stat_grid(' not in _refresh_body.group(0),
       "设计 §6.1.3：绝不整页刷新 —— 只改标签，控件树与布局参数一个不动")
 
@@ -334,20 +428,22 @@ check("㉓ 重取数字是「就地改数值」，不是重建卡片（否则会
 # 窗口宽度都 3+1 换行，孤格吊在第二排，与左右两卡不对称。
 # ⚠️ 快照防不住这条：快照跑的是离线骨架模式，真数字卡不在快照里；
 # 本断言钉在类属性规格层，离线可断（引入缺陷的那行 1d817a2 起就在）。
-from app.ui.pages.dashboard import DashboardPage as _DashPage  # noqa: E402
-_dash_cols = {spec[3] for spec in _DashPage._OVERVIEW_CARDS.values()}
-check("㉓ 三张概览卡列数一致=4（对称：任务卡 3 列会 3+1 换行出孤格）",
-      _dash_cols == {4},
-      f"列数集合={_dash_cols or '空'}（ov_projects/ov_security/ov_tasks 必须同列数）")
+from app.ui.pages import dashboard as _dash_mod  # noqa: E402
+_metric_keys = [item[0] for item in _dash_mod._METRIC_DEFS]
+check("㉓ 项目仪表盘四张指标卡齐全（任务/漏洞/资产/知识）",
+      _metric_keys == ["tasks", "vulns", "assets", "knowledge"],
+      f"指标卡={_metric_keys}")
 
 # ㉓ 补二（2026-10-02 所有者第二轮红框「怎么还是这样」）：光列数相等不够——
 # 宽窗口三列宽度配比曾是 36/36/**28**，右列窄约 22% → 任务卡装不下 4 格、
 # StatGrid 退 3 列，孤格复发。配比收进 _WIDE_COLUMN_STRETCH 类常量并钉死
 # **三列必须相等**（等宽后右卡与左右两卡行为构造上必然一致）。
-_dash_stretch = getattr(_DashPage, "_WIDE_COLUMN_STRETCH", ())
-check("㉓ 宽窗口三列宽度配比相等（右列 28 曾窄 22% 致任务卡装不下 4 格）",
-      len(_dash_stretch) == 3 and len(set(_dash_stretch)) == 1,
-      f"配比={_dash_stretch or '缺失'}（_WIDE_COLUMN_STRETCH 三值必须相等）")
+_dash_src_v2 = (ROOT / _DASH).read_text(encoding="utf-8")
+check("㉓ 项目仪表盘采用「优先任务 + 风险分布 + 当前作用域」目标布局",
+      all(name in _dash_src_v2 for name in (
+          "def _build_tasks_card", "def _build_risk_card", "def _build_scope_card",
+      )),
+      "任务列表 / 漏洞风险分布 / 当前作用域卡三块齐全")
 
 # ㉓ 补三（2026-10-02 所有者红框：系统状态卡「出站通道」把核心长说明整句
 # 塞进状态列、还染警示红——整列节奏被撑乱，且"骨架已就位"不是故障，谎红）：
@@ -369,21 +465,11 @@ check("㉓ 系统状态卡：状态列只放短词，核心说明走行悬停（
 # 盾牌是问候语的视觉锚点——真页头与骨架页头里都必须位于文本块**之前**、
 # 尺寸 64；右端 88px 的旧摆法废除。谁挪回去/放大，本锚当场咬红。
 # 连接状态端口弱化（_weaken_port，tokens 取色）一并钉住。
-_dash_src_v2 = (ROOT / _DASH).read_text(encoding="utf-8")
-_hdr_bodies = re.findall(
-    r"def _build_(?:header_band|skeleton_header).*?(?=\n    def )",
-    _dash_src_v2, re.S)
-_shield_ok = all(
-    0 <= b.find("ShieldDecoration(64)") < b.find("addLayout(text_box")
-    for b in _hdr_bodies)
-check("㉓ 横幅方案 D：两页头盾牌先于问候语且 64px，端口弱化在位（88 旧摆法已废）",
-      len(_hdr_bodies) == 2 and _shield_ok
-      and "ShieldDecoration(88)" not in _dash_src_v2
-      and "_weaken_port(" in _dash_src_v2
-      and '"text_tertiary"' in _dash_src_v2,
-      f"页头数={len(_hdr_bodies)}，盾牌顺序/尺寸={_shield_ok}，"
-      f"88 残留={'ShieldDecoration(88)' in _dash_src_v2}，"
-      f"端口弱化={'_weaken_port(' in _dash_src_v2}")
+check("㉓ 项目仪表盘页头表明当前项目作用域与数据来源",
+      "ScopeKicker" in _dash_src_v2
+      and "以下数据仅来自" in _dash_src_v2
+      and "切换或退出项目后，页面状态将完全重置" in _dash_src_v2,
+      "页头含当前项目 / 独立作用域 / 项目名与数据来源说明")
 
 # ㉓ 补五（2026-10-02 所有者红框第二轮 → 在方案 1 / 方案 2 中选定**方案 2**）：
 # 系统状态卡此前是「内容靠上堆、余量全落末行下方」（实测末行文字到卡片下边
@@ -446,22 +532,14 @@ check("㉓ 系统状态卡：补充信息取自核心已上报的数据（界面
 #     `empty_state_notice()`（它在讲这条口径的来龙去脉）—— 于是把代码改坏后
 #     这条锚**照样绿**（反向对照当场暴露：211 通过 / 1 失败里没有它）。
 #     "断言替缺陷站岗"的又一例，记在这里免得下一个人再踩。
-_skel_code = ""
-for _n in _pages_ast.walk(_pages_ast.parse(_dash_src_v2)):
-    if isinstance(_n, _pages_ast.FunctionDef) and _n.name == "_skeleton_card":
-        _skel_code = "\n".join(
-            _pages_ast.unparse(_st) for _st in _n.body
-            if not (isinstance(_st, _pages_ast.Expr)
-                    and isinstance(_st.value, _pages_ast.Constant)
-                    and isinstance(_st.value.value, str))
-        )
-_skel_hardcoded = [w for w in ("CORE_OFFLINE_TITLE", "NOT_IMPLEMENTED_TITLE",
-                               "核心未连接", "功能未完成开发")
-                   if w in _skel_code]
-check("㉓ 首页占位卡：标题按「核心连没连」现取（两条路共用同一函数，写死即误报）",
-      "empty_state_notice()" in _skel_code and not _skel_hardcoded,
-      f"取唯一出处={'有' if 'empty_state_notice()' in _skel_code else '无'}，"
-      f"写死的常量名/字面量={_skel_hardcoded or '无'}")
+check("㉓ 项目仪表盘数据全部来自现有服务，不硬编码样例数字",
+      all(text in _dash_src_v2 for text in (
+          "services.dashboard.overview()",
+          "services.task.tasks()",
+          "services.knowledge.scope_summary()",
+      ))
+      and not re.search(r'"value"\s*:\s*\d+', _dash_src_v2),
+      "指标/任务/知识来自服务；未写死样例行")
 
 # ㉓ 补七（2026-10-08：首页「漏洞风险分布」从占位变真数据）：
 #
@@ -487,7 +565,7 @@ check("㉓ 首页风险分布：五档颜色取唯一出处 `tokens.SEVERITY`（
 # 出现次数 = 1 处定义 + 建卡 1 次 + 刷新 1 次。少一次就说明有人另写了一份上色逻辑。
 _sev_uses = _dash_src_v2.count("_severity_colors(")
 check("㉓ 首页风险分布：建卡与刷新共用同一个上色函数（不许两处各写一份）",
-      _sev_uses >= 3, f"_severity_colors 出现 {_sev_uses} 次（应 ≥ 3：定义 1 + 调用 2）")
+      _sev_uses >= 2, f"_severity_colors 出现 {_sev_uses} 次（应 ≥ 2：定义 1 + 调用 1）")
 
 _API_SRC = (ROOT / 'app/infrastructure/providers/api_provider.py').read_text(encoding='utf-8')
 _risk_dist_code = ""
@@ -531,25 +609,11 @@ _qa_names = re.findall(
     r'"label":\s*"([^"]+)"',
     _API_SRC.split("quick_actions = [", 1)[-1].split("]", 1)[0],
 )
-_qa_hint_m = re.search(r'\("quick",\s*"[^"]*",\s*"[^"]*",\s*"([^"]+)"\)', _dash_src_v2)
-check("㉓ 首页快速操作：骨架文案与数据层六个入口逐字一致",
-      len(_qa_names) == 6
-      and _qa_hint_m is not None
-      and _qa_hint_m.group(1) == " · ".join(_qa_names),
-      f"数据层={_qa_names} / 骨架文案="
-      f"{_qa_hint_m.group(1) if _qa_hint_m else '（没找到）'!r}")
+check("㉓ 快速操作规格仍提供六个入口（点击入口走真实页面路由）",
+      len(_qa_names) == 6 and len(set(_qa_names)) == 6,
+      f"数据层={_qa_names}")
 
-# ㊷ 「全部项目」唯一出处与四页跟随（2026-10-09 所有者裁定）
-#
-# 回归背景：「全部项目」此前只是列表筛选里的普通字面量、顶栏没有它；
-# 四个列表页的项目筛选也不跟随当前项目（"在顶栏切了项目、列表还是全部混着"）。
-# 本批统一后：
-#   · 「全部项目」的值 = 常量 `session.ALL_PROJECTS`（唯一出处），
-#     顶栏 / 首页卡片 / 主窗口 / 四页 / TablePage 一处定义、各处引用；
-#   · 四个列表页都挂 `track_current_project`（初始对齐一次 + 订阅切换）；
-#   · 启动默认当前项目 =「全部项目」（看全部 = 不筛项目）。
-# 谁把这些"顺手合并 / 改名 / 写死回去"，这里立刻变红。运行时的更强版
-# （真切换、真比对行数）在 `check_backend_ui.py` 的 🅔 段。
+# ㊷ P2：旧的全局“全部项目”筛选语义必须从正常路径移除。
 _ap_files = [
     'app/ui/shell/topbar.py',
     'app/ui/pages/dashboard.py',
@@ -560,24 +624,22 @@ _ap_files = [
     'app/ui/pages/task_center/list_view.py',
     'app/ui/pages/vuln_center/list_view.py',
 ]
-_ap_def = srcline('app/services/session.py', r'\nALL_PROJECTS = "全部项目"')
-_ap_literal = [f for f in _ap_files if srcline(f, r'\[\s*"全部项目"')]
-_ap_noimport = [f for f in _ap_files if not srcline(f, r'ALL_PROJECTS')]
-check("㊷ 「全部项目」唯一出处 = `session.ALL_PROJECTS`（选项不许写死字面量）",
-      _ap_def and not _ap_literal and not _ap_noimport,
-      f"常量={'有' if _ap_def else '无'} / 写死清单字面量={_ap_literal or '无'}"
-      f" / 未引用={_ap_noimport or '无'}")
-_fol_miss = [f for f in _ap_files[4:]
-             if not srcline(f, r'track_current_project\(services\.')]
-check("㊷ 四个列表页都挂了「项目筛选跟随当前项目」（初始对齐 + 订阅切换）",
-      not _fol_miss, f"漏挂={_fol_miss or '无'}")
-from app.services import services as _ctx_services  # noqa: E402
-check("㊷ 启动默认当前项目 =「全部项目」（顶栏第一项 + 服务层落值，离线也成立）",
-      w.topbar.project_select.itemText(0) == "全部项目"
-      and w.topbar.project_select.currentText() == "全部项目"
-      and _ctx_services.session.current_project() == "全部项目",
-      f"顶栏首项={w.topbar.project_select.itemText(0)!r} / "
-      f"当前={_ctx_services.session.current_project()!r}")
+_retired_hits = [
+    f for f in _ap_files
+    if srcline(f, r'ALL_PROJECTS|track_current_project|services\.session')
+]
+check("㊷ 旧 ALL_PROJECTS / 项目筛选跟随 / 全局 session 已从 UI 移除",
+      not _retired_hits and not (ROOT / 'app/services/session.py').exists(),
+      f"残留={_retired_hits or '无'}")
+check("㊷ P2 项目模式由侧栏项目卡标示当前窗口项目，顶栏恢复项目内搜索",
+      w.sidebar.mode() == "project"
+      and w.sidebar.project_name() == "审计项目"
+      and w.sidebar.project_card is not None
+      and "切换项目" in w.sidebar.project_card.state_text()
+      and not hasattr(w.topbar, "project_select")
+      and w.topbar.search.isVisible()
+      and not w.topbar.context_badge.isVisible(),
+      f"project={w.sidebar.project_name()!r}")
 
 # ㉔ 任务类型：不给「死选项」（裁定 C-36，2026-09-21）
 #
@@ -620,7 +682,7 @@ _DASH_SRC = (ROOT / _DASH).read_text(encoding='utf-8')
 
 def _body(src: str, name: str) -> str:
     """抓一个方法的函数体（到下一个同级 `def` 为止）。抓不到返回空串。"""
-    m = re.search(rf'def {name}\b.*?(?=\n    def )', src, re.S)
+    m = re.search(rf'def {name}\b.*?(?=\n    def |\Z)', src, re.S)
     return m.group(0) if m else ""
 
 
@@ -692,7 +754,9 @@ if not BACKEND_READY:
     #: 声明了 CLIENT_DATA 的表（客户端配置数据，见 ㉘）—— ⓪ 对它们豁免，
     #: 但要记录名单：㉘ 钉住"这个豁免只允许模型页签一家持有"。
     _client_datas: list[str] = []
-    for _key in page_keys():
+    # 平台页 project_management 在项目模式会被「返回项目中心」语义关闭作用域，
+    # 它已在 P2 单独验证；此循环只遍历项目内页面，避免把当前作用域关掉。
+    for _key in [k for k in page_keys() if k != "project_management"]:
         try:
             w.navigate(_key)
             for _ in range(6):
@@ -716,7 +780,7 @@ if not BACKEND_READY:
             _bad.append(f"{_key} 打开失败：{type(_exc).__name__}: {_exc}")
 
     check("⓪ 全部页面在后端未接入时都能正常打开",
-          not _bad and _pages == len(page_keys()),
+          not _bad and _pages == len(page_keys()) - 1,
           "；".join(_bad) if _bad else f"共 {_pages} 个页面，无异常")
 
     # 「安全策略」页（含 4 个页签）已整体删除，相关断言随之移除
@@ -750,38 +814,24 @@ if not BACKEND_READY:
     w.navigate("dashboard")
     for _ in range(10):
         app.processEvents()
-    _dash_titles = [lb.text() for lb in w.router.current_page().findChildren(QLabel)
-                    if lb.objectName() == "EmptyTitle"]
-    check("⓪ 仪表盘骨架态：九张卡如实说「核心未连接」（不把「核心没连」说成「功能没做」）",
-          len(_dash_titles) == 9 and set(_dash_titles) == {_CO},
-          f"卡片空态标题 {len(_dash_titles)} 处={sorted(set(_dash_titles))}"
-          f"（应九处全为「{_CO}」）")
+    _dash_texts = [lb.text() for lb in w.router.current_page().findChildren(QLabel)
+                   if lb.isVisible()]
+    check("⓪ 仪表盘离线态如实说「核心未连接」（不把「核心没连」说成「功能没做」）",
+          any("核心未连接" in text for text in _dash_texts)
+          and not any("功能未完成开发" in text for text in _dash_texts),
+          f"可见文案含核心未连接={'是' if any('核心未连接' in t for t in _dash_texts) else '否'}")
 
     # ⓪ 侧边栏底部：核心没连时**不许亮绿灯说「系统运行正常」**。
     #
-    # ★ 2026-10-26 趋势批（0033）：安全态势趋势接真 —— 三条源码锚
-    #   ① 数据层给 trend 块（dashboard() 取 dashboard_trend，取不到不放键）；
-    #   ② 页面真消费（LineChart 用真 labels/series；y 轴自适应 —— 不再用设计稿
-    #      0~1500 固定刻度）；③ 范围切换真生效（换档重取，不再弹"后端接入后生效"）。
-    #   离线行为：skeleton 趋势卡如实说「核心未连接」（上面 ⓪ 组已钉，不重复）。
-    check("⑭ 趋势：数据层给 trend 块（dashboard_trend 取数 + 取不到不放键）",
-          srcline('app/infrastructure/providers/api_provider.py',
-                  r'def dashboard_trend')
-          and srcline('app/infrastructure/providers/api_provider.py',
+    # P5：跨项目业务趋势协议面已整体删除 —— 取数层不再引用 GetDashboardTrend，
+    # 仪表盘页也不再保留趋势卡/趋势选择器。
+    check("⑭ P5 趋势：跨项目业务趋势已从仪表盘与公开协议移除",
+          not srcline('app/infrastructure/providers/api_provider.py',
                       r'data\["trend"\] = trend')
-          and srcline('app/services/dashboard.py', r'def trend'),
-          "provider 方法 + dashboard() 挂块 + services 门面")
-    check("⑭ 趋势：页面真消费（LineChart 真数据 + y 轴自适应 + 单点诚实说明）",
-          srcline('app/ui/pages/dashboard.py', r'LineChart\(trend\["labels"\]')
-          and srcline('app/ui/pages/dashboard.py', r'y_min=0, y_ticks=5')
-          and srcline('app/ui/pages/dashboard.py', r'_trend_note_text')
-          and not srcline('app/ui/pages/dashboard.py', r'y_max=1500'),
-          "真 labels/series + 无 0~1500 mock 刻度 + 少于 2 点时如实说明")
-    check("⑭ 趋势：范围切换真生效（换档重取就地换图，不再说「后端接入后生效」）",
-          srcline('app/ui/pages/dashboard.py', r'def _on_trend_range')
-          and srcline('app/ui/pages/dashboard.py', r'replaceWidget')
-          and not srcline('app/ui/pages/dashboard.py', r'趋势范围切换为'),
-          "切换编排 + 就地换图 + 旧 toast 话术已删")
+          and not srcline('app/infrastructure/providers/api_provider.py',
+                          r'GetDashboardTrend')
+          and not srcline('app/ui/pages/dashboard.py', r'trend'),
+          "dashboard 不再挂 trend / 不调用 GetDashboardTrend")
     # 回归背景（2026-10-02，真机暴露，与上面仪表盘两条同一次）：
     # `services.dashboard.runtime()` 在核心没连时返回**空字典**
     # （`NotConnectedProvider` 不提供业务数据），而取数处写的是
@@ -1479,17 +1529,18 @@ check("⑬-g 试运行弹窗：带入值显示在输入框、提示写明来源"
       f" / 带入提示命中={any('已从节点配置带入' in t for t in _hints13g)}")
 
 # 运行弹窗同一款带入（第二批补的）——值上框、提示写来源，端口也带
-_rdlg13g = _RunDlg13g(None, workflow_name="test", projects=["真机验收-临时项目"],
+_rdlg13g = _RunDlg13g(w, workflow_name="test", projects=["真机验收-临时项目"],
                       default_project="真机验收-临时项目",
                       default_target="127.0.0.1", default_ports="80")
 _rhints13g = [l.text() for l in _rdlg13g.findChildren(QLabel)]
-check("⑬-g 运行弹窗：目标/端口同样从节点配置带入、提示写明来源",
+check("⑬-g 运行弹窗：目标/端口带入，项目继承当前窗口作用域且无项目下拉",
       _rdlg13g.target_input.text() == "127.0.0.1"
       and _rdlg13g.ports_input.text() == "80"
-      and _rdlg13g.project_select.currentText() == "真机验收-临时项目"
+      and _rdlg13g.project_label.text() == "审计项目"
+      and not hasattr(_rdlg13g, "project_select")
       and any("已从节点配置带入" in t for t in _rhints13g),
       f"目标框='{_rdlg13g.target_input.text()}' 端口框='{_rdlg13g.ports_input.text()}'"
-      f" 项目='{_rdlg13g.project_select.currentText()}'"
+      f" 项目='{_rdlg13g.project_label.text()}'"
       f" / 带入提示命中={any('已从节点配置带入' in t for t in _rhints13g)}")
 _rdlg13g.deleteLater()
 _gdlg13g.deleteLater()
@@ -1553,12 +1604,12 @@ for _ in range(14):
     app.processEvents()
 _ap13c = w.router.current_page()
 _cp_texts = [l.text() for l in _ap13c.context_panel.findChildren(QLabel)]
-check("⑬-c 右栏三节齐全，且如实标注演示数据（未接核心不冒充实账）",
-      "当前项目" in _cp_texts and "平台数据" in _cp_texts
-      and "本会话统计" in _cp_texts
-      and any("演示数据" in t for t in _cp_texts),
-      f"节={[t for t in _cp_texts if t in ('当前项目', '平台数据', '本会话统计')]}"
-      f" 注记={next((t for t in _cp_texts if '演示数据' in t or '实时读账' in t), '（无）')}")
+_p5_sections = ("本会话绑定项目", "本会话 AI 权限", "平台数据", "本会话统计")
+check("⑬-c 右栏四节齐全，且如实标注未接入核心（不冒充实时权限）",
+      all(title in _cp_texts for title in _p5_sections)
+      and any("未接入核心" in t for t in _cp_texts),
+      f"节={[t for t in _cp_texts if t in _p5_sections]}"
+      f" 注记={next((t for t in _cp_texts if '未接入核心' in t or '实时读账' in t), '（无）')}")
 _copy_msg = ChatMessage("assistant", text="复制验收正文")
 _copy_btn = next((_b for _b in _copy_msg.findChildren(_PB13b)
                   if _b.toolTip() == "复制这条消息"), None)
@@ -1870,13 +1921,14 @@ check("⑪-d AI 助手顶部标题用 ElidedLabel（过长结尾省略 + 悬停�
       f"类型={type(_ap.chat_view._title).__name__} "  # noqa: SLF001
       f"悬停={_ap.chat_view._title.toolTip()!r}")  # noqa: SLF001
 
-# 2026-10-06 优化批：右栏三节各装进一张浅底分组卡片（原来只是裸标题 + 行，显得散）。
-# 三节**恒存在**（数据空时也各出一张，内文写"（暂无数据）"）→ 不依赖会话/核心数据。
+# 2026-10-06 优化批：右栏各节装进一张浅底分组卡片（原来只是裸标题 + 行，显得散）。
+# P5 起为四节（绑定项目 / AI 权限 / 平台数据 / 本会话统计）；四节**恒存在**
+# （数据空时也各出一张，内文写"（暂无数据）"）→ 不依赖会话/核心数据。
 from PyQt6.QtWidgets import QFrame as _QF_ai  # noqa: PLC0415
 
 _ai_cards = _ap.context_panel.findChildren(_QF_ai, "ContextCard")  # noqa: SLF001
-check("⑪-e AI 助手右栏三节各在一张分组卡片里",
-      len(_ai_cards) == 3, f"卡片数={len(_ai_cards)}")
+check("⑪-e AI 助手右栏四节各在一张分组卡片里",
+      len(_ai_cards) == 4, f"卡片数={len(_ai_cards)}")
 
 # 2026-10-06（方案 A+B）：浮起三栏 / 输入区收成一体 / 降权提示条紧凑版。
 # 三条都**不依赖核心数据**（只看控件与属性），离屏可判。
@@ -1895,6 +1947,68 @@ check("⑪-g AI 助手输入区收成一个整体（模型行与输入框同一�
 check("⑪-h AI 助手降权提示条是紧凑版（不再整条满色抢注意力）",
       _ap.chat_view._untrusted_banner.property("slim") == "true",  # noqa: SLF001
       f"slim={_ap.chat_view._untrusted_banner.property('slim')}")  # noqa: SLF001
+
+# 2026-12-14：输入 `@` 必须直接列出可选项，数据由 Core 能力快照提供；
+# 不要求使用者先猜名称。这里用临时候选验证浮层真的出现、过滤与选中链路可走。
+from app.ui.components.mention_menu import MentionItem as _MI_ai  # noqa: PLC0415
+
+_mention_input = _ap.chat_view.input  # noqa: SLF001
+_mention_old_provider = _mention_input._mention_provider  # noqa: SLF001
+_mention_old_text = _mention_input.text()
+try:
+    _mention_input.set_mention_provider(lambda: ([
+        _MI_ai("知识库", "", "6 项能力", "book", "knowledge.search"),
+        _MI_ai("工作流", "", "8 项能力", "workflow", "workflow.list"),
+    ], ""))
+    _mention_input._edit.setPlainText("@")  # noqa: SLF001
+    _mc = _mention_input._edit.textCursor()  # noqa: SLF001
+    _mc.movePosition(_mc.MoveOperation.End)
+    _mention_input._edit.setTextCursor(_mc)  # noqa: SLF001
+    _mention_input._sync_mentions()  # noqa: SLF001
+    app.processEvents()
+    _mention_menu = _mention_input._mention_menu  # noqa: SLF001
+    _mention_labels = (
+        [item.label for item in _mention_menu.visible_items()]
+        if _mention_menu is not None else [])
+    check("⑪-@ 输入 @ 直接显示可用能力（无需猜名称）",
+          _mention_menu is not None and _mention_menu.isVisible()
+          and _mention_labels == ["知识库", "工作流"],
+          f"候选={_mention_labels}")
+finally:
+    _mention_input.dismiss_mentions()
+    _mention_input.set_mention_provider(_mention_old_provider)
+    _mention_input.set_text(_mention_old_text)
+
+# 2026-12-15：AI 回复正文按 Markdown 模板渲染（表格 / 代码围栏 / 引用 / 列表）。
+# 这里直接构造真实消息控件，防止以后退回"整段管道符当纯文本"。
+from app.ui.components.chat import ChatMessage as _ChatMD_ai  # noqa: PLC0415
+from app.ui.components.code_block import CodeBlock as _CodeMD_ai  # noqa: PLC0415
+from app.ui.components.markdown_block import MarkdownBlock as _MDBlock_ai  # noqa: PLC0415
+
+_md_ai = _ChatMD_ai(
+    "assistant",
+    text=(
+        "## 知识库概览\n\n"
+        "| 知识库 | 文档数 | 切片数 |\n"
+        "|---|---:|---:|\n"
+        "| technique_knowledge | 790 | 3226 |\n\n"
+        "```bash\nplugin.path=/usr1/plug/plug_crm\n```"
+    ),
+)
+_md_labels_ai = [lb.text() for lb in _md_ai.findChildren(QLabel)]
+_md_codes_ai = _md_ai.findChildren(_CodeMD_ai)
+check(
+    "⑪-Markdown AI 回复按模板显示表格与深色代码块",
+    _md_ai.findChildren(_MDBlock_ai)
+    and _md_ai.findChildren(_QF_ai, "ChatMarkdownTable")
+    and len(_md_codes_ai) == 1
+    and _md_codes_ai[0].property("variant") == "chat"
+    and not any("|---" in text for text in _md_labels_ai),
+    f"Markdown={len(_md_ai.findChildren(_MDBlock_ai))} "
+    f"表格={len(_md_ai.findChildren(_QF_ai, 'ChatMarkdownTable'))} "
+    f"代码块={len(_md_codes_ai)}",
+)
+_md_ai.deleteLater()
 
 # ⚠️ 这条是"改一处、动两页"的守门：`ThreeColumn` 被 AI 助手页与**工作流设计页共用**。
 # 浮起模式**必须默认关** —— 2026-10-11 UI 同步批起工作流页**显式传 floating=True**
@@ -2223,12 +2337,13 @@ check("⑯ 三库一目录：核心没连时整卡是「核心未连接」，卡
 
 _versions = get_provider().about_versions()
 check("⑯ 关于页含组件版本与开源清单",
-      len(_versions) == 7 and len(get_provider().open_source_components()) == 13,
+      len(_versions) == 7 and len(get_provider().open_source_components()) == 14,
       f"版本 {len(_versions)} 项，开源组件 {len(get_provider().open_source_components())} 项")
 # ⚠️ 组件数 **11 → 13**（★ 2026-10-15）：旧那 11 行里有 3 行是**编的**
 #    （版本全过期 + 列了 ffuf / dnsx 两个平台不用的外部工具 + sentence-transformers
 #    根本没装），又漏了 4 个真依赖（grpcio / onnxruntime / numpy / huggingface-hub）。
 #    删 3 补 5（另加一行区分 Python 库 httpx 与外挂工具 httpx）= 13。
+#    2026-12-15 AI Markdown 模板接入 markdown-it-py，运行依赖 +1 = 14。
 #    **数字本身是不是真的**在下面「56 关于页数字」那一组验。
 
 # ---- ⑮ 全局不变量（静态半边）：表单引用的选项表齐全且非空 ----
@@ -2459,7 +2574,7 @@ check("⑰ 两套主题关键对比度达标", not contrast_bad,
       "；".join(contrast_bad) if contrast_bad else " / ".join(contrast_detail))
 
 # ---- 运行时：切换后 QSS / QPalette / 令牌三处同步 ----
-w.navigate("project_management")
+w.navigate("dashboard")
 for _ in range(12): app.processEvents()
 _light_img = w.grab().toImage()
 
@@ -2511,7 +2626,10 @@ check("⑰ 深色下关键区域均为深色", not probe_bad,
 # ---- 运行时：逐页扫描，确认没有任何一页残留亮面 ----
 # 单页抽查会漏掉"某个模块自己写了一套样式"的情况，所以 13 个页面全扫一遍。
 page_sweep = []
-for page_key in page_keys():
+# project_management 是平台页；项目模式下进入会先关闭作用域，这里不把它算进
+# 项目内页面扫描（平台态由 P2 检查覆盖）。
+_sweep_keys = [k for k in page_keys() if k != "project_management"]
+for page_key in _sweep_keys:
     try:
         w.navigate(page_key)
     except Exception as exc:  # noqa: BLE001
@@ -2525,7 +2643,7 @@ for page_key in page_keys():
     page_sweep.append((frac, page_key))
 sweep_bad = [f"{k}={f * 100:.2f}%" for f, k in page_sweep if f >= 0.05]
 worst_page = max(page_sweep)
-check("⑰ 全部 13 个页面在深色下均无残留亮面", not sweep_bad,
+check(f"⑰ 全部 {len(_sweep_keys)} 个项目页面在深色下均无残留亮面", not sweep_bad,
       "；".join(sweep_bad) if sweep_bad else
       f"最深页 {worst_page[1]} 近白占比 {worst_page[0] * 100:.2f}%（阈值 5%）")
 
@@ -2560,7 +2678,7 @@ check("⑰ 换主题不会被弹回首页",
       f"切换前 asset_center → 切换后 {w.router.current_page_key()}")
 
 # ---- 运行时：往返切换像素级可逆 ----
-w.navigate("project_management")
+w.navigate("dashboard")
 for _ in range(12): app.processEvents()
 _base = w.grab().toImage()
 theme().set_mode("dark")
@@ -2742,7 +2860,10 @@ check("㉙ AI 辅助组三个入口一级平铺、没有二级展开",
       f"带子项={[i['key'] for i in _ai_items if i.get('children')] or '无'}")
 _system_items = next(g["items"] for g in NAV_GROUPS if g["key"] == "system")
 check("㉙ 系统管理组同样一级平铺（2026-10-09 裁定：侧边栏不再有组内展开）",
-      len(_system_items) == 2 and all(not i.get("children") for i in _system_items),
+      len(_system_items) == 3 and all(not i.get("children") for i in _system_items)
+      and [i["title"] for i in _system_items] == [
+          "返回项目中心", "工具与集成", "系统设置"
+      ],
       f"条目={[i['key'] for i in _system_items]}，"
       f"带子项={[i['key'] for i in _system_items if i.get('children')] or '无'}")
 
@@ -2835,10 +2956,8 @@ _ag_pg31 = w.router.page("agents")
 _sk_pg31 = w.router.page("skills")
 
 _kb_detail31 = _kb_services.knowledge.doc_detail
-_ag_proj31 = _kb_services.project.selectable_names
 _ag_trace31 = _kb_services.agent.trace
 _kb_services.knowledge.doc_detail = lambda _id: {"title": "验收探针", "chunks": []}
-_kb_services.project.selectable_names = lambda: ["验收项目"]
 _kb_services.agent.trace = lambda _id: {"agent_name": "验收探针", "status": "终态"}
 
 _exec_orig31, _qfd_orig31 = _QD31.exec, _QFD31.getOpenFileName
@@ -2869,7 +2988,6 @@ _probe31("技能·删除确认", lambda: _sk_pg31._on_delete("probe31", "验收�
 _QD31.exec = _exec_orig31
 _QFD31.getOpenFileName = _qfd_orig31
 _kb_services.knowledge.doc_detail = _kb_detail31
-_kb_services.project.selectable_names = _ag_proj31
 _kb_services.agent.trace = _ag_trace31
 
 check("㉛ 六个真实弹窗构造路径零 TypeError（e2e 换桩的盲区，这里走真的）",
@@ -4200,28 +4318,27 @@ check("⑬-o 镜像：skill 在界面清单里、按它判「可点」（Go 侧�
       "skill" in _impl13n and _impld13n("skill"))
 
 _p13n = _wf13n.node_props(
-    "skill", title="技能", skill_label="端口探测",
-    skill_options=["端口探测", "子域名收集"],
-    skill_codes={"端口探测": "sk-1", "子域名收集": "sk-2"})
+    "skill", title="技能", config={"skill": "sk-1"},
+    available_skills=[
+        {"value": "sk-1", "label": "端口探测"},
+        {"value": "sk-2", "label": "子域名收集"},
+    ])
 _skill13n = next((p for p in _p13n if p["label"] == "技能"), None)
-check("⑬-o node_props：技能下拉（值=已启用的技能、data=名字→id 对照）+ 目标/端口",
-      _skill13n is not None and _skill13n["kind"] == "select"
-      and _skill13n["value"] == "端口探测"
-      and _skill13n.get("data") == {"端口探测": "sk-1", "子域名收集": "sk-2"}
+check("⑬-o node_props：技能资源选择器（值=技能 id、选项带显示名）+ 目标/端口",
+      _skill13n is not None and _skill13n["kind"] == "resource"
+      and _skill13n["value"] == "sk-1"
+      and [o["value"] for o in _skill13n.get("options", [])] == ["sk-1", "sk-2"]
       and {"目标", "端口"} <= {p["label"] for p in _p13n})
 
 _c13n = _WCanvas13m(None)
-_kw13n = _c13n._skill_prop_kwargs("skill", {})  # noqa: SLF001
-# 环境无关的三条硬性质：形状固定是那三把钥匙；
-# config 里认得的 id 能翻回显示名；认不得的 id **原样透出**（不编名字）。
-_known13n = next(iter(_kw13n["skill_codes"]), "")
-_cfg13n = {"skill": _kw13n["skill_codes"].get(_known13n, "sk-nope")} if _known13n else {}
-_lab13n = _c13n._skill_prop_kwargs("skill", _cfg13n)  # noqa: SLF001
-_unknown13n = _c13n._skill_prop_kwargs("skill", {"skill": "sk-nope"})  # noqa: SLF001
-check("⑬-o 画布取技能选项：形状固定三键、id 翻得回名、认不得的原样透出",
-      set(_kw13n) == {"skill_label", "skill_options", "skill_codes"}
-      and (not _known13n or _lab13n["skill_label"] == _known13n)
-      and _unknown13n["skill_label"] == "sk-nope")
+_unknown13n = _wf13n.node_props(
+    "skill", title="技能", config={"skill": "sk-nope"},
+    available_skills=[{"value": "sk-1", "label": "端口探测"}])
+_unknown_skill13n = next(p for p in _unknown13n if p["label"] == "技能")
+check("⑬-o 技能选择器：认不得的旧 id 原样保留并标为不可用",
+      _unknown_skill13n["value"] == "sk-nope"
+      and any(o["value"] == "sk-nope" and o["unavailable"]
+              for o in _unknown_skill13n["options"]))
 _c13n.add_node("skill")
 _new13n = next((n for n in _c13n._nodes if n["type"] == "skill"), None)  # noqa: SLF001
 check("⑬-o 节点库解禁：Skill 点得动、加进画布带「技能」字段",
@@ -4254,18 +4371,17 @@ check("⑬-o 汇聚点判定扩到技能：两条入边的技能节点拿到「�
 
 _svc13n_nodes = [{
     "id": "n1", "type": "skill", "title": "技能", "config": {},
-    "props": [{"label": "技能", "kind": "select", "value": "端口探测",
-               "data": {"端口探测": "sk-1"}}],
+    "props": [{"key": "skill", "label": "技能", "kind": "resource",
+               "value": "sk-1"}],
 }]
-check("⑬-o 写回：技能名经 data 对照翻回 id 落库",
+check("⑬-o 写回：技能选择器的 id 落库",
       _json13m.loads(_svc_wf_mod13m.build_definition(_svc13n_nodes))["nodes"][0]
       ["config"]["skill"] == "sk-1")
 _svc13n_keep = [{
     "id": "n1", "type": "skill", "title": "技能", "config": {"skill": "sk-keep"},
-    "props": [{"label": "技能", "kind": "select", "value": "不认识的名字",
-               "data": {"端口探测": "sk-1"}}],
+    "props": [],
 }]
-check("⑬-o 写回：对照里没有的名字不抹原配置（打开就保存不许丢技能）",
+check("⑬-o 写回：没有对应字段时保留原配置（打开就保存不许丢技能）",
       _json13m.loads(_svc_wf_mod13m.build_definition(_svc13n_keep))["nodes"][0]
       ["config"]["skill"] == "sk-keep")
 _c13n.deleteLater()
@@ -4281,21 +4397,24 @@ from app.infrastructure.providers.specs.workflows import HTTP_METHODS as _method
 check("⑬-p 镜像：http 在界面清单里（Go 侧全表比对见 ⑬ 守卫）",
       "http" in _impl13n and _impld13n("http"))
 
-_p13p = _wf13n.node_props("http", title="HTTP", url="http://127.0.0.1:9/x",
-                          method="POST", headers='{"X-Token":"abc"}', body='{"a":1}')
+_p13p = _wf13n.node_props(
+    "http", title="HTTP",
+    config={"url": "http://127.0.0.1:9/x", "method": "POST",
+            "headers": '{"X-Token":"abc"}', "body": '{"a":1}'})
 _m13p = next((p for p in _p13p if p["label"] == "请求方法"), None)
 check("⑬-p node_props：地址/方法/头/体四项，方法下拉=核心白名单、值真是选项之一",
       {"请求地址", "请求方法", "请求头", "请求体"} <= {p["label"] for p in _p13p}
-      and _m13p is not None and _m13p["options"] == _methods13p
+      and _m13p is not None
+      and [o["value"] for o in _m13p["options"]] == _methods13p
       and _methods13p == ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"]
-      and _m13p["value"] in _m13p["options"])
+      and _m13p["value"] in [o["value"] for o in _m13p["options"]])
 
 _svc13p = [{
     "id": "n1", "type": "http", "title": "HTTP", "config": {},
-    "props": [{"label": "请求地址", "kind": "text", "value": "http://127.0.0.1:9/x"},
-              {"label": "请求方法", "kind": "select", "value": "POST"},
-              {"label": "请求头", "kind": "text", "value": '{"X-Token":"abc"}'},
-              {"label": "请求体", "kind": "text", "value": '{"a":1}'}],
+    "props": [{"key": "url", "kind": "text", "value": "http://127.0.0.1:9/x"},
+              {"key": "method", "kind": "select", "value": "POST"},
+              {"key": "headers", "kind": "kv_json", "value": '{"X-Token":"abc"}'},
+              {"key": "body", "kind": "multiline", "value": '{"a":1}'}],
 }]
 _cfg13p = _json13m.loads(_svc_wf_mod13m.build_definition(_svc13p))["nodes"][0]["config"]
 check("⑬-p 写回：url/method/headers/body 四项进 config（方法原样存大写代号）",
@@ -4323,15 +4442,19 @@ from app.infrastructure.providers.specs.recon import tool_code as _recon13q_tool
 check("⑬-q 镜像：loop 在界面清单里（Go 侧全表比对见 ⑬ 守卫）",
       "loop" in _impl13n and _impld13n("loop"))
 
-_p13q = _wf13n.node_props("loop", title="循环", over="{{n1.output.ports}}",
-                          max_iterations="3", truncate_policy="取前 N 个", tool_label="端口")
+_p13q = _wf13n.node_props(
+    "loop", title="循环",
+    config={"over": "{{n1.output.ports}}", "max_iterations": "3",
+            "truncate_policy": "first", "tool": _recon13q_tool_code("端口"),
+            "target": "127.0.0.1"})
 _pol13q = next((p for p in _p13q if p["label"] == "截断策略"), None)
 check("⑬-q node_props：清单/次数/策略/工具（循环体）/目标/端口，策略下拉=核心同源",
-      {"遍历清单", "最大次数", "截断策略", "工具（循环体）", "目标", "端口"}
+      {"遍历清单", "最大次数", "截断策略", "循环工具", "目标", "端口"}
       <= {p["label"] for p in _p13q}
-      and _pol13q is not None and _pol13q["options"] == _lpo13q()
+      and _pol13q is not None
+      and [o["label"] for o in _pol13q["options"]] == _lpo13q()
       and [p["code"] for p in _lp13q] == ["first", "sample"]
-      and _pol13q["value"] in _pol13q["options"])
+      and _pol13q["value"] == "first")
 
 # ⑬-y 分批续跑与覆盖说明（§5.6.4② 另两半，2026-10-26）—— 三条源码断言：
 #   ① 复盘弹窗有覆盖行与「分批续跑剩余项」按钮（真编排在页面层，按钮只在
@@ -4353,11 +4476,11 @@ check("⑬-y 项目报告：测试方法章节带工作流循环截断实况（f
 
 _svc13q = [{
     "id": "n1", "type": "loop", "title": "循环", "config": {},
-    "props": [{"label": "遍历清单", "kind": "text", "value": "{{n1.output.ports}}"},
-              {"label": "最大次数", "kind": "text", "value": "3"},
-              {"label": "截断策略", "kind": "select", "value": "均匀抽样"},
-              {"label": "工具（循环体）", "kind": "select", "value": "端口"},
-              {"label": "目标", "kind": "text", "value": "127.0.0.1"}],
+    "props": [{"key": "over", "kind": "field_ref", "value": "{{n1.output.ports}}"},
+              {"key": "max_iterations", "kind": "number", "value": "3"},
+              {"key": "truncate_policy", "kind": "select", "value": "sample"},
+              {"key": "tool", "kind": "resource", "value": _recon13q_tool_code("端口")},
+              {"key": "target", "kind": "text", "value": "127.0.0.1"}],
 }]
 _cfg13q = _json13m.loads(_svc_wf_mod13m.build_definition(_svc13q))["nodes"][0]["config"]
 check("⑬-q 写回：over/max_iterations 进 config、策略与工具翻回代号",
@@ -4842,10 +4965,11 @@ _orig_notify_gate = _prefs.notify_enabled
 # 使用者可能自己关掉了「任务失败通知」—— 那是正常用法，不该让这条断言变红。
 _prefs.notify_enabled = lambda key: True
 try:
-    if _notif_center is not None:
-        w.core_events.event_received.emit(_types_N.SimpleNamespace(
+    _notif_bridge = getattr(w, "_event_bridge", None)
+    if _notif_center is not None and _notif_bridge is not None:
+        _notif_bridge.event_received.emit(_types_N.SimpleNamespace(
             type="task_failed", payload="", task_id="audit0c0ffee",
-            timestamp_utc="2026-10-21T00:00:00Z", project_id=""))
+            timestamp_utc="2026-10-21T00:00:00Z", project_id="audit-project"))
     for _ in range(4):
         app.processEvents()
 finally:
@@ -6265,15 +6389,16 @@ check("57 恢复默认：页面代码里没有「该功能尚未实现」死占�
       f"含确认入口={'_confirm_reset_defaults' in _src_text_K}；"
       f"含核心侧调用={'reset_core_settings' in _src_text_K}")
 
-# 接线扫描：事件桥的断开 / 恢复信号必须真接进通知中心（★ 2026-10-26 通知批）。
+# P2 接线扫描：项目事件流断开必须使当前窗口作用域失效并回到项目入口，
+# 同时清掉该项目的通知；核心重开后必须重新打开项目，不自动沿用旧作用域。
 _mw_src_K = (_root_K / "app" / "ui" / "shell" / "main_window.py").read_text(encoding="utf-8")
-check("57 核心断开提醒：stream_lost / stream_restored 真接进通知中心（接线扫描）",
-      "stream_lost.connect" in _mw_src_K
-      and "stream_restored.connect" in _mw_src_K
-      and "push_system" in _mw_src_K,
+check("57 核心断开：项目事件流丢失 → 作用域失效回入口并清项目通知（接线扫描）",
+      "stream_lost.connect(self._on_project_stream_lost)" in _mw_src_K
+      and "handle_core_stream_loss" in _mw_src_K
+      and "self.notifications.clear()" in _mw_src_K,
       f"lost={'stream_lost.connect' in _mw_src_K} "
-      f"restored={'stream_restored.connect' in _mw_src_K} "
-      f"push_system={'push_system' in _mw_src_K}")
+      f"invalidate={'handle_core_stream_loss' in _mw_src_K} "
+      f"clear={'self.notifications.clear()' in _mw_src_K}")
 
 _w_K = w.router.current_page() if w.router else None
 _reset_btn_K = next(
@@ -6429,13 +6554,11 @@ try:
           f"调用={_rbd_calls_K}；提示={_fwK3.toasts[-1:]}")
 
     # ③乙 成功腿：服务层回真形状（AI 不在 → vector_swept=False）→ 提示带行数
-    #    + 如实转告向量残留 + 项目上下文清回「全部项目」。
-    from app.services.session import ALL_PROJECTS as _AP58K  # noqa: E402
+    #    + 如实转告向量残留 + P2 项目作用域失效回项目入口。
     _svcs_K.setting.reset_business_data = lambda **kw: (
         _rbd_calls_K.append(kw) or
         {"deleted": {"projects": 2, "settings": 1}, "total": 3,
          "vector_swept": False})
-    _svcs_K.session.set_current_project("重置前随便一个项目")
     for _ in range(6):
         app.processEvents()
     _fwK3.toasts.clear()
@@ -6443,13 +6566,17 @@ try:
         _btn_reset_K.click()
     for _ in range(10):
         app.processEvents()
-    check("58 恢复出厂：成功 → 提示带行数 + 向量残留如实转告 + 上下文回「全部项目」",
+    check("58 恢复出厂：成功 → 提示带行数 + 向量残留如实转告 + 作用域失效回入口",
           len(_rbd_calls_K) == 2
           and bool(_fwK3.toasts) and "已恢复出厂：清空 3 行" in _fwK3.toasts[-1]
           and "向量库残留将随「对账」清理" in _fwK3.toasts[-1]
-          and _svcs_K.session.current_project() == _AP58K,
+          and w.workspace.state is _AuditWSState.INVALID
+          and w.router.current_page_key() == "project_management",
           f"调用={len(_rbd_calls_K)}；提示={_fwK3.toasts[-1:]}；"
-          f"上下文={_svcs_K.session.current_project()!r}")
+          f"状态={w.workspace.state} 页面={w.router.current_page_key()}")
+    _activate_audit_workspace(w)
+    for _ in range(6):
+        app.processEvents()
 
     # ③丙 备份「打开所在文件夹」：点击 → 公共动作真被调起、目标是备份目录。
     #      ⚠️ 打桩 `open_directory` —— 真函数会弹访达（离屏体检没资格开窗口）。
@@ -6644,9 +6771,9 @@ finally:
         w.show_toast = _real_toast49
 
 
-# ---------------- 60 计划任务（2026-10-26 所有者拍板，登记簿 §102①）----------------
+# ---------------- 60 计划任务下线回归（休眠实现继续做控件单测）----------------
 # 判据全落在**真窗口真控件**上，数据用桩（本脚本不连核心）：
-#  ① 导航里有「计划任务」（二级条目随本次拍板新增）且页面真的能导航过去；
+#  ① 导航里没有「计划任务」，路由不可达、页面未注册；休眠页面仍可单独构造验证；
 #  ② 列表渲染：周期翻成人话（每天 09:00 / 每 6 小时）、时间按显示口径翻译、
 #     「上次结果」如实显示核心现查的任务状态，跳过的显示「有跳过」徽标；
 #  ③ 新建表单校验：空名 / 坏时刻 / 坏端口当场拒（不发命令），合法值才提交；
@@ -6737,19 +6864,21 @@ try:
     _pl_svc60.tool = _FakeToolAPI60()
     _pl_be60.BACKEND_READY = True
     w.show_toast = lambda text, **kw: _toasts60.append(text)
-    _pl_pg60 = w.router.page("plans")
+    _pl_pg60 = _pl_page60.PlansPage(w)
 
-    # ① IA：导航里有「计划任务」，页面能导航过去且列表真的刷出来了。
+    # ① IA：计划任务已下线，入口与路由都不可达；下面的休眠实现仍单独验证。
     from app.ui.navigation.structure import page_keys as _pk60
-    w.navigate("plans")
+    _pl_nav60 = w.navigate("plans")
     for _ in range(10):
         app.processEvents()
     _pl_pg60.on_enter()
     for _ in range(10):
         app.processEvents()
-    check("60 导航里有「计划任务」（本次拍板新增的二级条目），页面能导航过去",
-          "plans" in _pk60() and len(_pl_pg60.plan_list.rows()) == 2,
-          f"IA 含 plans={'plans' in _pk60()}；行数={len(_pl_pg60.plan_list.rows())}")
+    check("60 计划任务已下线：导航无入口、路由不可达、页面未注册",
+          "plans" not in _pk60() and not _pl_nav60
+          and w.router.page("plans") is None,
+          f"IA 含 plans={'plans' in _pk60()}；导航成功={_pl_nav60}；"
+          f"路由页面={w.router.page('plans')}")
 
     _rows60 = list(_pl_pg60.plan_list.rows())
     check("60 列表渲染：周期翻人话 / 时间按显示口径 / 上次结果如实",

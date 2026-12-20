@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/sagept/sagept/core/gen/proto/core/v1"
 	"github.com/sagept/sagept/core/internal/status"
+	"github.com/sagept/sagept/core/internal/storage"
 )
 
 // reportPDFBlocks 一份"三种块都用到"的 PDF 内容（标题 / 段落 / 表格 / 证据代码块）。
@@ -56,6 +57,12 @@ func mustGenReport(t *testing.T, c pb.ReportServiceClient, req *pb.GenerateRepor
 	return resp.GetRecord()
 }
 
+func projectReportArtifact(h *harness, projectID, relative string) string {
+	return filepath.Join(
+		h.deps.Cfg.DataRoot, "projects", projectID, "reports", filepath.FromSlash(relative),
+	)
+}
+
 // md 竖切：生成 → 真文件落盘 + .sha256 侧车 → 台账返回 → 列表看得到 → 校验 ok。
 func TestReportVerticalSliceMarkdown(t *testing.T) {
 	// 项目要先建出来 —— 报告必须挂在项目下（台账按项目归属）。
@@ -66,10 +73,11 @@ func TestReportVerticalSliceMarkdown(t *testing.T) {
 	projectID := newProject(t, conn, "报告竖切项目")
 	client := pb.NewReportServiceClient(conn)
 
-	path := filepath.Join(t.TempDir(), "渗透测试报告.md")
+	relative := "渗透测试报告.md"
+	path := projectReportArtifact(h, projectID, relative)
 	rec := mustGenReport(t, client, &pb.GenerateReportRequest{
-		ProjectId: projectID, Title: "渗透测试报告", Format: "md",
-		FilePath: path, TextPayload: "# 渗透测试报告\n\n正文一段。\n",
+		Title: "渗透测试报告", Format: "md",
+		FilePath: relative, TextPayload: "# 渗透测试报告\n\n正文一段。\n",
 	})
 
 	// ① 真文件真的在磁盘上，内容就是传进去的那份（核心不加工 md/html 正文）。
@@ -94,12 +102,13 @@ func TestReportVerticalSliceMarkdown(t *testing.T) {
 
 	// ③ 台账返回的就是真存下去的那条（不是内存里准备存的那份）。
 	if rec.GetId() == "" || rec.GetProjectId() != projectID || rec.GetFormat() != "md" ||
-		rec.GetFilePath() != path || rec.GetFileSha256() != digest || rec.GetFileHmac() == "" {
+		rec.GetOrigin() != storage.ReportOriginUI ||
+		rec.GetFilePath() != "reports/"+relative || rec.GetFileSha256() != digest || rec.GetFileHmac() == "" {
 		t.Fatalf("台账返回不完整或不一致: %+v", rec)
 	}
 
 	// ④ 列表看得到（页签的数据源）。
-	list, err := client.ListReports(ctx, &pb.ListReportsRequest{ProjectId: projectID})
+	list, err := client.ListReports(ctx, &pb.ListReportsRequest{})
 	if err != nil {
 		t.Fatalf("列报告台账失败: %v", err)
 	}
@@ -126,9 +135,10 @@ func TestReportPdfIsReallyRendered(t *testing.T) {
 	projectID := newProject(t, conn, "报告PDF项目")
 	client := pb.NewReportServiceClient(conn)
 
-	path := filepath.Join(t.TempDir(), "报告.pdf")
+	relative := "报告.pdf"
+	path := projectReportArtifact(h, projectID, relative)
 	rec := mustGenReport(t, client, &pb.GenerateReportRequest{
-		ProjectId: projectID, Title: "PDF 报告", Format: "pdf", FilePath: path,
+		Title: "PDF 报告", Format: "pdf", FilePath: relative,
 		Content: &pb.ReportContent{Title: "PDF 报告", MetaLines: []string{"授权依据：未填写"}, Blocks: reportPDFBlocks()},
 	})
 	if rec.GetFormat() != "pdf" {
@@ -165,10 +175,11 @@ func TestVerifyReportDetectsTamperAndMissingFile(t *testing.T) {
 	projectID := newProject(t, conn, "报告防伪项目")
 	client := pb.NewReportServiceClient(conn)
 
-	path := filepath.Join(t.TempDir(), "防伪报告.md")
+	relative := "防伪报告.md"
+	path := projectReportArtifact(h, projectID, relative)
 	rec := mustGenReport(t, client, &pb.GenerateReportRequest{
-		ProjectId: projectID, Title: "防伪报告", Format: "md",
-		FilePath: path, TextPayload: "# 原始内容\n",
+		Title: "防伪报告", Format: "md",
+		FilePath: relative, TextPayload: "# 原始内容\n",
 	})
 
 	// ① 原样 → ok
@@ -215,39 +226,34 @@ func TestGenerateReportRejectsBadInput(t *testing.T) {
 	h := newHarness(t)
 	conn := dialWithToken(t, h.addr)
 	defer conn.Close()
-	projectID := newProject(t, conn, "报告坏输入项目")
+	newProject(t, conn, "报告坏输入项目")
 	client := pb.NewReportServiceClient(conn)
-	dir := t.TempDir()
 
 	cases := []struct {
 		name string
 		req  *pb.GenerateReportRequest
 		want string
 	}{
-		{"缺项目", &pb.GenerateReportRequest{Title: "t", Format: "md",
-			FilePath: filepath.Join(dir, "a.md"), TextPayload: "x"}, status.CodeInvalidArgument},
-		{"项目不存在", &pb.GenerateReportRequest{ProjectId: "no-such-project", Title: "t", Format: "md",
-			FilePath: filepath.Join(dir, "a.md"), TextPayload: "x"}, status.CodeNotFound},
-		{"缺标题", &pb.GenerateReportRequest{ProjectId: projectID, Format: "md",
-			FilePath: filepath.Join(dir, "a.md"), TextPayload: "x"}, status.CodeInvalidArgument},
-		{"格式不支持", &pb.GenerateReportRequest{ProjectId: projectID, Title: "t", Format: "docx",
-			FilePath: filepath.Join(dir, "a.docx"), TextPayload: "x"}, status.CodeInvalidArgument},
-		{"相对路径", &pb.GenerateReportRequest{ProjectId: projectID, Title: "t", Format: "md",
-			FilePath: "报告.md", TextPayload: "x"}, status.CodeInvalidArgument},
-		{"后缀与格式不符", &pb.GenerateReportRequest{ProjectId: projectID, Title: "t", Format: "md",
-			FilePath: filepath.Join(dir, "a.pdf"), TextPayload: "x"}, status.CodeInvalidArgument},
-		{"目录不存在", &pb.GenerateReportRequest{ProjectId: projectID, Title: "t", Format: "md",
-			FilePath: filepath.Join(dir, "没有这个目录", "a.md"), TextPayload: "x"}, status.CodeInvalidArgument},
-		{"md 正文为空", &pb.GenerateReportRequest{ProjectId: projectID, Title: "t", Format: "md",
-			FilePath: filepath.Join(dir, "a.md")}, status.CodeInvalidArgument},
-		{"pdf 没有内容块", &pb.GenerateReportRequest{ProjectId: projectID, Title: "t", Format: "pdf",
-			FilePath: filepath.Join(dir, "a.pdf"), Content: &pb.ReportContent{}}, status.CodeInvalidArgument},
-		{"pdf 未知块类型", &pb.GenerateReportRequest{ProjectId: projectID, Title: "t", Format: "pdf",
-			FilePath: filepath.Join(dir, "a.pdf"),
+		{"缺标题", &pb.GenerateReportRequest{Format: "md",
+			FilePath: "a.md", TextPayload: "x"}, status.CodeInvalidArgument},
+		{"格式不支持", &pb.GenerateReportRequest{Title: "t", Format: "docx",
+			FilePath: "a.docx", TextPayload: "x"}, status.CodeInvalidArgument},
+		{"绝对路径", &pb.GenerateReportRequest{Title: "t", Format: "md",
+			FilePath: filepath.Join(t.TempDir(), "a.md"), TextPayload: "x"}, status.CodeInvalidArgument},
+		{"目录穿越", &pb.GenerateReportRequest{Title: "t", Format: "md",
+			FilePath: "../escape.md", TextPayload: "x"}, status.CodeInvalidArgument},
+		{"后缀与格式不符", &pb.GenerateReportRequest{Title: "t", Format: "md",
+			FilePath: "a.pdf", TextPayload: "x"}, status.CodeInvalidArgument},
+		{"md 正文为空", &pb.GenerateReportRequest{Title: "t", Format: "md",
+			FilePath: "a.md"}, status.CodeInvalidArgument},
+		{"pdf 没有内容块", &pb.GenerateReportRequest{Title: "t", Format: "pdf",
+			FilePath: "a.pdf", Content: &pb.ReportContent{}}, status.CodeInvalidArgument},
+		{"pdf 未知块类型", &pb.GenerateReportRequest{Title: "t", Format: "pdf",
+			FilePath: "a.pdf",
 			Content:  &pb.ReportContent{Blocks: []*pb.ReportBlock{{Kind: "iframe", Text: "x"}}}},
 			status.CodeInvalidArgument},
-		{"pdf 表格块缺数据", &pb.GenerateReportRequest{ProjectId: projectID, Title: "t", Format: "pdf",
-			FilePath: filepath.Join(dir, "a.pdf"),
+		{"pdf 表格块缺数据", &pb.GenerateReportRequest{Title: "t", Format: "pdf",
+			FilePath: "a.pdf",
 			Content:  &pb.ReportContent{Blocks: []*pb.ReportBlock{{Kind: "table"}}}},
 			status.CodeInvalidArgument},
 	}
@@ -265,7 +271,7 @@ func TestGenerateReportRejectsBadInput(t *testing.T) {
 	}
 
 	// 全部被拒 → 一条台账都不该留下（"拒了但记了一笔"是脏数据）。
-	list, _ := client.ListReports(context.Background(), &pb.ListReportsRequest{ProjectId: projectID})
+	list, _ := client.ListReports(context.Background(), &pb.ListReportsRequest{})
 	if list.GetTotal() != 0 {
 		t.Fatalf("坏输入被拒后不该留下台账，实际 %d 条", list.GetTotal())
 	}
@@ -279,25 +285,57 @@ func TestGenerateReportLeavesNothingWhenWriteFails(t *testing.T) {
 	projectID := newProject(t, conn, "报告写盘失败项目")
 	client := pb.NewReportServiceClient(conn)
 
-	ro := filepath.Join(t.TempDir(), "只读目录")
-	if err := os.Mkdir(ro, 0o500); err != nil {
+	path := projectReportArtifact(h, projectID, "blocked.md")
+	if err := os.MkdirAll(path, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
 
-	path := filepath.Join(ro, "报告.md")
 	resp := genReport(t, client, &pb.GenerateReportRequest{
-		ProjectId: projectID, Title: "写不进去", Format: "md", FilePath: path, TextPayload: "# x\n",
+		Title: "写不进去", Format: "md", FilePath: "blocked.md", TextPayload: "# x\n",
 	})
 	if code := resp.GetStatus().GetCode(); code == "" {
 		t.Fatal("目录不可写时应如实报错，实际报成功了")
 	}
-	if _, err := os.Stat(path); err == nil {
-		t.Fatal("写失败不该留下半截文件")
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Fatalf("失败时不应把目标目录改成报告文件: %v %+v", err, info)
 	}
-	list, _ := client.ListReports(context.Background(), &pb.ListReportsRequest{ProjectId: projectID})
+	list, _ := client.ListReports(context.Background(), &pb.ListReportsRequest{})
 	if list.GetTotal() != 0 {
 		t.Fatalf("写盘失败不该记台账，实际 %d 条", list.GetTotal())
+	}
+}
+
+func TestGenerateReportDoesNotFollowSidecarSymlink(t *testing.T) {
+	h := newHarness(t)
+	conn := dialWithToken(t, h.addr)
+	defer conn.Close()
+	projectID := newProject(t, conn, "报告侧车边界项目")
+	client := pb.NewReportServiceClient(conn)
+
+	mainPath := projectReportArtifact(h, projectID, "symlink.md")
+	sidecarPath := mainPath + ".sha256"
+	if err := os.MkdirAll(filepath.Dir(mainPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("unchanged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, sidecarPath); err != nil {
+		t.Skipf("当前平台不支持符号链接: %v", err)
+	}
+
+	resp := genReport(t, client, &pb.GenerateReportRequest{
+		FilePath: "symlink.md", TextPayload: "# x\n",
+	})
+	if resp.GetStatus().GetCode() == "" {
+		t.Fatal("校验侧车路径存在符号链接时必须拒绝")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "unchanged" {
+		t.Fatalf("不得通过符号链接写项目外文件: %v %q", err, data)
+	}
+	if _, err := os.Stat(mainPath); !os.IsNotExist(err) {
+		t.Fatalf("拒绝后不得留下主报告文件: %v", err)
 	}
 }
 
@@ -308,13 +346,12 @@ func TestGenerateReportLeavesAuditChain(t *testing.T) {
 	conn := dialWithToken(t, h.addr)
 	defer conn.Close()
 	ctx := context.Background()
-	projectID := newProject(t, conn, "报告审计项目")
+	newProject(t, conn, "报告审计项目")
 	client := pb.NewReportServiceClient(conn)
 
 	headBefore, _ := h.auditLg.Head()
-	path := filepath.Join(t.TempDir(), "审计报告.md")
 	rec := mustGenReport(t, client, &pb.GenerateReportRequest{
-		ProjectId: projectID, Title: "审计留痕报告", Format: "md", FilePath: path, TextPayload: "# x\n",
+		Title: "审计留痕报告", Format: "md", FilePath: "audit.md", TextPayload: "# x\n",
 	})
 
 	if rec.GetChainSeq() != headBefore {
@@ -357,36 +394,46 @@ func TestListReportsIsScopedToProject(t *testing.T) {
 	pbID := newProject(t, conn, "报告项目乙")
 	client := pb.NewReportServiceClient(conn)
 
-	dir := t.TempDir()
+	resetTestDialProject(conn, pa)
 	mustGenReport(t, client, &pb.GenerateReportRequest{
-		ProjectId: pa, Title: "甲的报告", Format: "md",
-		FilePath: filepath.Join(dir, "a.md"), TextPayload: "# a\n"})
+		Title: "甲的报告", Format: "md",
+		FilePath: "a.md", TextPayload: "# a\n"})
 
-	listB, _ := client.ListReports(ctx, &pb.ListReportsRequest{ProjectId: pbID})
+	resetTestDialProject(conn, pbID)
+	listB, _ := client.ListReports(ctx, &pb.ListReportsRequest{})
 	if listB.GetTotal() != 0 || len(listB.GetReports()) != 0 {
 		t.Fatalf("项目乙不该看到项目甲的台账，实际 %d 条", listB.GetTotal())
 	}
-	listA, _ := client.ListReports(ctx, &pb.ListReportsRequest{ProjectId: pa})
+	resetTestDialProject(conn, pa)
+	listA, _ := client.ListReports(ctx, &pb.ListReportsRequest{})
 	if listA.GetTotal() != 1 {
 		t.Fatalf("项目甲应有 1 条台账，实际 %d", listA.GetTotal())
 	}
-	// 缺项目 id 一律拒 —— 台账没有"全部项目"这种查法（与审计检索的口径不同，
-	// 报告是交付物，必须归属明确）。
-	if resp, _ := client.ListReports(ctx, &pb.ListReportsRequest{}); resp.GetStatus().GetCode() != status.CodeInvalidArgument {
-		t.Fatalf("不指定项目应被拒，实际 %q", resp.GetStatus().GetCode())
+	// 无项目作用域不能靠省略 project_id 查台账。
+	raw := dialWithTokenRaw(t, h.addr)
+	if _, err := pb.NewReportServiceClient(raw).ListReports(
+		ctx, &pb.ListReportsRequest{},
+	); err == nil {
+		t.Fatal("无项目作用域不得查询报告台账")
 	}
 }
 
 // 校验不存在的台账要报 NOT_FOUND，不是"校验通过"也不是"文件不存在"。
 func TestVerifyUnknownReportIsNotFound(t *testing.T) {
-	client, closeFn := reportClient(t)
-	defer closeFn()
-	resp, err := client.VerifyReport(context.Background(), &pb.VerifyReportRequest{ReportId: "no-such-id"})
+	h := newHarness(t)
+	conn := dialWithTokenRaw(t, h.addr)
+	projectID := newProject(t, conn, "未知报告项目")
+	scope := openTestScope(t, conn, projectID, "report-unknown")
+	client := pb.NewReportServiceClient(conn)
+	resp, err := client.VerifyReport(
+		scopedContext(scope, "report-unknown"),
+		&pb.VerifyReportRequest{ReportId: "no-such-id"},
+	)
 	if err != nil {
 		t.Fatalf("协议级失败: %v", err)
 	}
-	if resp.GetStatus().GetCode() != status.CodeNotFound {
-		t.Fatalf("未知台账应报 NOT_FOUND，实际 %q（verify_status=%q）",
+	if resp.GetStatus().GetCode() != status.CodeProjectObjectNotFound {
+		t.Fatalf("未知台账应报 PROJECT_OBJECT_NOT_FOUND，实际 %q（verify_status=%q）",
 			resp.GetStatus().GetCode(), resp.GetVerifyStatus())
 	}
 }

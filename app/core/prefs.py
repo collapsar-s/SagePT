@@ -384,6 +384,18 @@ def set_table_column_widths(table_id: str | None, widths: dict[str, int]) -> boo
                                       table_id: table_map})
 
 
+def clear_table_column_widths(table_id: str | None) -> bool:
+    """清掉某个表格已记住的列宽（「恢复默认列宽」用）。"""
+    if not table_id:
+        return False
+    data = _hot_value(TABLE_COLUMN_WIDTHS, {})
+    if not isinstance(data, dict) or table_id not in data:
+        return True
+    next_data = dict(data)
+    next_data.pop(table_id, None)
+    return save(TABLE_COLUMN_WIDTHS, next_data)
+
+
 def reset_settings() -> bool:
     """把「恢复默认」覆盖的那组偏好键**从偏好文件里删掉**（= 回出厂默认）。
 

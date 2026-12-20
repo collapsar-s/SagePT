@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/sagept/sagept/core/internal/projectscope"
 	"github.com/sagept/sagept/core/internal/status"
 )
 
@@ -38,6 +39,7 @@ const (
 	KnowledgeCollectionToolManual = "tool_manual"
 	KnowledgeCollectionPOC        = "poc_knowledge"
 	KnowledgeCollectionFixGuide   = "fix_guide"
+	KnowledgeCollectionSystem     = "system_knowledge"
 )
 
 // source_type：来源种类。
@@ -54,6 +56,7 @@ var knowledgeCollections = map[string]bool{
 	KnowledgeCollectionToolManual: true,
 	KnowledgeCollectionPOC:        true,
 	KnowledgeCollectionFixGuide:   true,
+	KnowledgeCollectionSystem:     true,
 }
 
 // ValidKnowledgeCollection 供服务层在入口处校验（单点强制）。
@@ -65,7 +68,16 @@ func ValidKnowledgeCollection(code string) bool { return knowledgeCollections[co
 // 写入时空串落 NULL，读出时 NULL 扫成空串 —— 调用方不需要碰 sql.NullString。
 type KnowledgeDocRow struct {
 	ID               string
-	ProjectID        string // 空 = 全局知识
+	OwnerKind        string
+	ProjectID        string // 仅 project 归属非空；空字符串不代表全局
+	LogicalID        string // 平台共享发布版本的稳定逻辑条目
+	VersionNo        int64  // 平台共享发布版本号（0 = 非发布版本）
+	SystemVersion    string // 系统知识随安装构建确定的版本
+	OriginKind       string
+	OriginLogicalID  string
+	OriginVersionNo  int64
+	OriginTitle      string
+	OriginDocID      string
 	Collection       string
 	SourceType       string
 	SourceID         string // 空 = 无外部来源 id（人工上传）；投影记录非空且受唯一索引保护
@@ -96,22 +108,28 @@ type KnowledgeChunkRow struct {
 // SourceID/Meta 是 B3 投影溯源面：命中项能跳回速查台原条目（I-9）、
 // 能上屏出处元数据（R-3：source/license 在 meta JSON 里）。
 type KnowledgeHit struct {
-	ChunkID    string
-	DocID      string
-	DocTitle   string
-	Collection string
-	SourceType string
-	SourceID   string
-	Meta       string
-	ChunkIndex int64
-	Text       string
-	Rank       float64 // trigram 路 = bm25 分（越小越相关）；LIKE 兜底路 = 0
+	ChunkID       string
+	DocID         string
+	DocTitle      string
+	Collection    string
+	SourceType    string
+	SourceID      string
+	Meta          string
+	ChunkIndex    int64
+	Text          string
+	Rank          float64 // trigram 路 = bm25 分（越小越相关）；LIKE 兜底路 = 0
+	OwnerKind     string
+	LogicalID     string
+	VersionNo     int64
+	SystemVersion string
+	ContentHash   string
 }
 
 // NewKnowledgeDoc 构造一份人工上传的文档行（id / 时间戳由核心生成）。
 func NewKnowledgeDoc(collection, sourceType, sourceID, title string) KnowledgeDocRow {
 	return KnowledgeDocRow{
 		ID:               uuid.NewString(),
+		OwnerKind:        "platform",
 		Collection:       collection,
 		SourceType:       sourceType,
 		SourceID:         sourceID,
@@ -120,6 +138,35 @@ func NewKnowledgeDoc(collection, sourceType, sourceID, title string) KnowledgeDo
 		TokenizerVersion: KnowledgeTokenizerTrigram,
 		UpdatedAt:        time.Now().UTC().Format(time.RFC3339),
 	}
+}
+
+// NewSystemKnowledgeDoc constructs a built-in system knowledge document.
+func NewSystemKnowledgeDoc(systemVersion, collection, logicalID, title string) KnowledgeDocRow {
+	doc := NewKnowledgeDoc(collection, KnowledgeSourceFile, "", title)
+	doc.OwnerKind = "system"
+	doc.SystemVersion = systemVersion
+	doc.LogicalID = logicalID
+	return doc
+}
+
+// NewPlatformVersionDoc constructs the immutable document carrier for a
+// published platform version. The version row is inserted by the domain layer
+// in the same transaction.
+func NewPlatformVersionDoc(logicalID string, versionNo int64, collection, title string) KnowledgeDocRow {
+	doc := NewKnowledgeDoc(collection, "platform", "", title)
+	doc.OwnerKind = "platform"
+	doc.LogicalID = logicalID
+	doc.VersionNo = versionNo
+	return doc
+}
+
+func NewProjectKnowledgeDoc(
+	projectID, collection, sourceType, sourceID, title string,
+) KnowledgeDocRow {
+	doc := NewKnowledgeDoc(collection, sourceType, sourceID, title)
+	doc.OwnerKind = "project"
+	doc.ProjectID = strings.TrimSpace(projectID)
+	return doc
 }
 
 // ---------------------------------------------------------------------------
@@ -315,6 +362,12 @@ func (s *Store) WriteChunkTx(ctx context.Context, tx *sql.Tx, ch KnowledgeChunkR
 // 调用方（服务层）负责审计三段式与本事务的提交/回滚：任一切片失败，整体回滚，
 // 不留"文档在、切片丢"的半截状态（G-3）。
 func (s *Store) CreateKnowledgeDocTx(ctx context.Context, tx *sql.Tx, doc KnowledgeDocRow, chunkTexts []string) error {
+	ownerKind, projectID, serr := catalogOwnership(ctx, doc.OwnerKind, doc.ProjectID)
+	if serr != nil {
+		return serr
+	}
+	doc.OwnerKind = ownerKind
+	doc.ProjectID = projectID
 	if doc.ID == "" {
 		return status.InvalidArgument("文档 id 不能为空（由核心生成）")
 	}
@@ -330,11 +383,16 @@ func (s *Store) CreateKnowledgeDocTx(ctx context.Context, tx *sql.Tx, doc Knowle
 	doc.ChunkCount = int64(len(chunkTexts))
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO knowledge_docs
-		  (id, project_id, collection, source_type, source_id, title, file_path,
+		  (id, owner_kind, project_id, logical_id, version_no, system_version,
+		   origin_kind, origin_logical_id, origin_version_no, origin_title, origin_doc_id,
+		   collection, source_type, source_id, title, file_path,
 		   content_hash, chunk_count, meta, vector_status, retry_count, error,
 		   embed_model, embed_dim, tokenizer_version, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?)`,
-		doc.ID, nullable(doc.ProjectID), doc.Collection, doc.SourceType,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?)`,
+		doc.ID, doc.OwnerKind, nullable(doc.ProjectID), nullable(doc.LogicalID),
+		nullableInt(doc.VersionNo), nullable(doc.SystemVersion),
+		doc.OriginKind, doc.OriginLogicalID, doc.OriginVersionNo, doc.OriginTitle, doc.OriginDocID,
+		doc.Collection, doc.SourceType,
 		nullable(doc.SourceID), doc.Title, nullable(doc.FilePath), doc.ContentHash,
 		doc.ChunkCount, nullable(doc.Meta), doc.VectorStatus,
 		doc.TokenizerVersion, doc.UpdatedAt)
@@ -361,6 +419,29 @@ func (s *Store) CreateKnowledgeDocTx(ctx context.Context, tx *sql.Tx, doc Knowle
 // DeleteKnowledgeDocTx 删除一份文档并**同事务连带删掉全部切片**（G-5）。
 // 返回删除前的标题（删除前快照由服务层取并写审计）。kb_fts 由触发器连带清。
 func (s *Store) DeleteKnowledgeDocTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
+	var ownerKind, ownerProject string
+	err := tx.QueryRowContext(ctx, `
+		SELECT owner_kind, COALESCE(project_id,'')
+		  FROM knowledge_docs WHERE id = ?`, id).
+		Scan(&ownerKind, &ownerProject)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, status.NotFound("知识文档不存在：%s", id)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("读取知识文档归属失败: %w", err)
+	}
+	if resolved, ok := projectscope.FromContext(ctx); ok {
+		allowed := false
+		switch resolved.Class {
+		case projectscope.ClassProject:
+			allowed = ownerKind == "project" && ownerProject == resolved.ProjectID
+		case projectscope.ClassPlatform:
+			allowed = ownerKind == "platform" || ownerKind == "system"
+		}
+		if !allowed {
+			return 0, status.ProjectObjectNotFound("当前项目内不存在")
+		}
+	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM knowledge_chunks WHERE doc_id = ?`, id)
 	if err != nil {
 		return 0, fmt.Errorf("删除切片失败: %w", err)
@@ -381,14 +462,19 @@ func (s *Store) DeleteKnowledgeDocTx(ctx context.Context, tx *sql.Tx, id string)
 // ---------------------------------------------------------------------------
 
 const knowledgeDocCols = `
-  id, COALESCE(project_id,''), collection, source_type, COALESCE(source_id,''),
+  id, owner_kind, COALESCE(project_id,''), COALESCE(logical_id,''), COALESCE(version_no,0),
+  COALESCE(system_version,''), COALESCE(origin_kind,''), COALESCE(origin_logical_id,''),
+  COALESCE(origin_version_no,0), COALESCE(origin_title,''), COALESCE(origin_doc_id,''),
+  collection, source_type, COALESCE(source_id,''),
   title, COALESCE(file_path,''), content_hash, chunk_count, COALESCE(meta,''),
   vector_status, retry_count, COALESCE(error,''), COALESCE(embed_model,''),
   COALESCE(embed_dim,0), tokenizer_version, updated_at`
 
 func scanKnowledgeDoc(row interface{ Scan(...any) error }) (KnowledgeDocRow, error) {
 	var d KnowledgeDocRow
-	err := row.Scan(&d.ID, &d.ProjectID, &d.Collection, &d.SourceType, &d.SourceID,
+	err := row.Scan(&d.ID, &d.OwnerKind, &d.ProjectID, &d.LogicalID, &d.VersionNo,
+		&d.SystemVersion, &d.OriginKind, &d.OriginLogicalID, &d.OriginVersionNo,
+		&d.OriginTitle, &d.OriginDocID, &d.Collection, &d.SourceType, &d.SourceID,
 		&d.Title, &d.FilePath, &d.ContentHash, &d.ChunkCount, &d.Meta,
 		&d.VectorStatus, &d.RetryCount, &d.Error, &d.EmbedModel, &d.EmbedDim,
 		&d.TokenizerVersion, &d.UpdatedAt)
@@ -399,8 +485,78 @@ func scanKnowledgeDoc(row interface{ Scan(...any) error }) (KnowledgeDocRow, err
 // meta.format（R-1 的 JSON 元数据列）；collection/source_type 不设筛选 ——
 // 第一批只有 user_notes 有数据，B3 投影出现后按需再加。
 func (s *Store) ListKnowledgeDocs(ctx context.Context, keyword, fileType string, limit, offset int64) ([]KnowledgeDocRow, int64, error) {
+	return s.listKnowledgeDocs(ctx, nil, keyword, fileType, limit, offset)
+}
+
+// ListKnowledgeDocsScoped 按 AI 会话知识范围列文档：
+// 全局文档始终可见；绑定了项目时再加当前项目文档，其他项目私有文档不可见。
+// projectID 为空表示“没有项目上下文”，此时只返回全局文档。
+func (s *Store) ListKnowledgeDocsScoped(
+	ctx context.Context, projectID, keyword, fileType string, limit, offset int64,
+) ([]KnowledgeDocRow, int64, error) {
+	return s.listKnowledgeDocs(ctx, &projectID, keyword, fileType, limit, offset)
+}
+
+func knowledgeScopeFilter(ctx context.Context) (string, []any, *status.Error) {
+	return knowledgeScopeFilterFor(ctx, "")
+}
+
+// knowledgeAllowedProjectFilter is the single formula for project-visible
+// knowledge: current system release ∪ explicitly selected platform versions ∪
+// the project's own documents. It never includes unselected platform versions,
+// other projects' documents, quarantined rows, or legacy global documents.
+func knowledgeAllowedProjectFilter(prefix, projectID string) (string, []any) {
+	cond := ` AND (` +
+		prefix + `owner_kind = 'system' AND COALESCE(` + prefix + `system_version,'') = COALESCE((SELECT release FROM knowledge_system_release WHERE id = 1),'') OR ` +
+		`(` + prefix + `owner_kind = 'platform' AND EXISTS (` +
+		`SELECT 1 FROM knowledge_project_selections s WHERE s.project_id = ? AND s.logical_id = ` + prefix + `logical_id AND s.version_no = ` + prefix + `version_no)) OR ` +
+		`(` + prefix + `owner_kind = 'project' AND ` + prefix + `project_id = ?))`
+	return cond, []any{projectID, projectID}
+}
+
+func knowledgeScopeFilterFor(ctx context.Context, prefix string) (string, []any, *status.Error) {
+	resolved, ok := projectscope.FromContext(ctx)
+	if !ok {
+		// Internal maintenance may still scan physical rows, but quarantined
+		// unassigned documents never participate in any search/read path.
+		return " AND " + prefix + "owner_kind <> 'unassigned'", nil, nil
+	}
+	switch resolved.Class {
+	case projectscope.ClassPlatform:
+		return " AND " + prefix + "owner_kind IN ('platform', 'system')", nil, nil
+	case projectscope.ClassProject:
+		cond, args := knowledgeAllowedProjectFilter(prefix, resolved.ProjectID)
+		return cond, args, nil
+	default:
+		return "", nil, status.ProjectScopeRequired("缺少有效知识访问作用域")
+	}
+}
+
+func (s *Store) listKnowledgeDocs(
+	ctx context.Context, scopeProject *string, keyword, fileType string,
+	limit, offset int64,
+) ([]KnowledgeDocRow, int64, error) {
 	where := " WHERE 1=1"
 	var args []any
+	if scopeProject != nil {
+		projectID, serr := scopeProjectID(ctx, *scopeProject)
+		if serr != nil {
+			return nil, 0, serr
+		}
+		if projectID == "" {
+			return nil, 0, status.ProjectScopeRequired("知识检索必须绑定项目")
+		}
+		cond, condArgs := knowledgeAllowedProjectFilter("", projectID)
+		where += cond
+		args = append(args, condArgs...)
+	} else {
+		scopeCond, scopeArgs, serr := knowledgeScopeFilter(ctx)
+		if serr != nil {
+			return nil, 0, serr
+		}
+		where += scopeCond
+		args = append(args, scopeArgs...)
+	}
 	if kw := strings.TrimSpace(keyword); kw != "" {
 		where += " AND title LIKE ? ESCAPE '\\'"
 		args = append(args, "%"+escapeLike(kw)+"%")
@@ -438,10 +594,18 @@ func (s *Store) ListKnowledgeDocs(ctx context.Context, keyword, fileType string,
 
 // GetKnowledgeDoc 读单份文档；不存在报 NOT_FOUND（不返回"看起来像空"的零值）。
 func (s *Store) GetKnowledgeDoc(ctx context.Context, id string) (KnowledgeDocRow, error) {
+	scopeCond, scopeArgs, serr := knowledgeScopeFilter(ctx)
+	if serr != nil {
+		return KnowledgeDocRow{}, serr
+	}
 	d, err := scanKnowledgeDoc(s.reader.QueryRowContext(ctx,
-		"SELECT "+knowledgeDocCols+" FROM knowledge_docs WHERE id = ?", id))
+		"SELECT "+knowledgeDocCols+" FROM knowledge_docs WHERE id = ?"+scopeCond,
+		append([]any{id}, scopeArgs...)...))
 	if err != nil {
 		if err == sql.ErrNoRows {
+			if _, ok := projectscope.FromContext(ctx); ok {
+				return KnowledgeDocRow{}, status.ProjectObjectNotFound("当前项目内不存在")
+			}
 			return KnowledgeDocRow{}, status.NotFound("知识文档不存在：%s", id)
 		}
 		return KnowledgeDocRow{}, fmt.Errorf("读知识文档失败: %w", err)
@@ -451,6 +615,9 @@ func (s *Store) GetKnowledgeDoc(ctx context.Context, id string) (KnowledgeDocRow
 
 // GetKnowledgeChunks 读一份文档的全部切片（按序）—— 溯源"点开看原文"的取数。
 func (s *Store) GetKnowledgeChunks(ctx context.Context, docID string) ([]KnowledgeChunkRow, error) {
+	if _, err := s.GetKnowledgeDoc(ctx, docID); err != nil {
+		return nil, err
+	}
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT id, doc_id, chunk_index, text, COALESCE(token_count,0)
 		FROM knowledge_chunks WHERE doc_id = ? ORDER BY chunk_index`, docID)
@@ -491,12 +658,26 @@ func (s *Store) SearchKnowledge(ctx context.Context, keyword string, topK int) (
 // 返回 [offset, offset+limit) 区间的命中与**命中总数**（total 与排序口径
 // 与单页一致：≥3 字符 bm25 序 / 更短 LIKE rowid 序）。
 //
-//   - limit 上限 **500**：混合检索的融合候选池（AI 侧 rag.search 取全量候选
+//   - limit 上限 **500**：混合检索的融合候选池（AI 侧作用域向量查询取全量候选
 //     再 RRF 排序）需要比界面单页（≤50）宽得多的窗口；单查询命中超过 500
 //     按池上限如实截断 —— 界面总数与页数都基于它，不虚报也不猜。
 //   - 排序加 c.rowid 兜底：bm25 同分时 SQLite 的顺序不保证稳定，分页跨页
 //     会"重复/漏条" —— rowid（插入序）做平局裁决，两页之间才有确定的边界。
 func (s *Store) SearchKnowledgePaged(ctx context.Context, keyword string, limit, offset int) ([]KnowledgeHit, int, error) {
+	return s.searchKnowledgePaged(ctx, keyword, limit, offset, nil)
+}
+
+// SearchKnowledgePagedScoped 与 SearchKnowledgePaged 使用同一套分词、排序与
+// 分页实现，只额外套上项目范围：全局知识 + 当前项目知识；无项目时只返回全局。
+func (s *Store) SearchKnowledgePagedScoped(
+	ctx context.Context, projectID, keyword string, limit, offset int,
+) ([]KnowledgeHit, int, error) {
+	return s.searchKnowledgePaged(ctx, keyword, limit, offset, &projectID)
+}
+
+func (s *Store) searchKnowledgePaged(
+	ctx context.Context, keyword string, limit, offset int, scopeProject *string,
+) ([]KnowledgeHit, int, error) {
 	kw := strings.TrimSpace(keyword)
 	if kw == "" {
 		return nil, 0, status.InvalidArgument("检索关键词不能为空")
@@ -512,16 +693,42 @@ func (s *Store) SearchKnowledgePaged(ctx context.Context, keyword string, limit,
 	}
 	const hitCols = `
 	  c.id, c.doc_id, d.title, d.collection, d.source_type,
-	  COALESCE(d.source_id,''), COALESCE(d.meta,''), c.chunk_index, c.text`
+	  COALESCE(d.source_id,''), COALESCE(d.meta,''), c.chunk_index, c.text,
+	  d.owner_kind, COALESCE(d.logical_id,''), COALESCE(d.version_no,0),
+	  COALESCE(d.system_version,''), d.content_hash`
 	const hitJoin = `
 	  FROM knowledge_chunks c
 	  JOIN knowledge_docs d ON d.id = c.doc_id`
+	var scopeSQL string
+	var scopeArgs []any
+	if scopeProject != nil {
+		projectID, serr := scopeProjectID(ctx, *scopeProject)
+		if serr != nil {
+			return nil, 0, serr
+		}
+		if projectID == "" {
+			return nil, 0, status.ProjectScopeRequired("知识检索必须绑定项目")
+		}
+		scopeSQL, scopeArgs = knowledgeAllowedProjectFilter("d.", projectID)
+	} else {
+		scopeCond, scopeFilterArgs, serr := knowledgeScopeFilterFor(ctx, "d.")
+		if serr != nil {
+			return nil, 0, serr
+		}
+		scopeSQL = scopeCond
+		scopeArgs = append(scopeArgs, scopeFilterArgs...)
+	}
 
 	if utf8.RuneCountInString(kw) >= 3 {
 		phrase := `"` + strings.ReplaceAll(kw, `"`, `""`) + `"`
 		var total int
 		if err := s.reader.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM kb_fts WHERE kb_fts MATCH ?`, phrase).Scan(&total); err != nil {
+			`SELECT COUNT(*)
+			   FROM kb_fts f
+			   JOIN knowledge_chunks c ON c.rowid = f.rowid
+			   JOIN knowledge_docs d ON d.id = c.doc_id
+			  WHERE kb_fts MATCH ?`+scopeSQL,
+			append([]any{phrase}, scopeArgs...)...).Scan(&total); err != nil {
 			return nil, 0, fmt.Errorf("知识检索计数失败: %w", err)
 		}
 		rows, err := s.reader.QueryContext(ctx, `
@@ -529,9 +736,10 @@ func (s *Store) SearchKnowledgePaged(ctx context.Context, keyword string, limit,
 		  FROM kb_fts f
 		  JOIN knowledge_chunks c ON c.rowid = f.rowid
 		  JOIN knowledge_docs d ON d.id = c.doc_id
-		  WHERE kb_fts MATCH ?
+		  WHERE kb_fts MATCH ?`+scopeSQL+`
 		  ORDER BY rank, c.rowid
-		  LIMIT ? OFFSET ?`, phrase, limit, offset)
+		  LIMIT ? OFFSET ?`,
+			append(append([]any{phrase}, scopeArgs...), limit, offset)...)
 		if err != nil {
 			return nil, 0, fmt.Errorf("知识检索失败: %w", err)
 		}
@@ -543,14 +751,16 @@ func (s *Store) SearchKnowledgePaged(ctx context.Context, keyword string, limit,
 	like := "%" + escapeLike(kw) + "%"
 	var total int
 	if err := s.reader.QueryRowContext(ctx,
-		`SELECT COUNT(*)`+hitJoin+` WHERE c.text LIKE ? ESCAPE '\'`, like).Scan(&total); err != nil {
+		`SELECT COUNT(*)`+hitJoin+` WHERE c.text LIKE ? ESCAPE '\'`+scopeSQL,
+		append([]any{like}, scopeArgs...)...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("知识检索计数（短查询兜底）失败: %w", err)
 	}
 	rows, err := s.reader.QueryContext(ctx, `
 	  SELECT`+hitCols+`, 0.0 AS rank`+hitJoin+`
-	  WHERE c.text LIKE ? ESCAPE '\'
+	  WHERE c.text LIKE ? ESCAPE '\'`+scopeSQL+`
 	  ORDER BY c.rowid
-	  LIMIT ? OFFSET ?`, like, limit, offset)
+	  LIMIT ? OFFSET ?`,
+		append(append([]any{like}, scopeArgs...), limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("知识检索（短查询兜底）失败: %w", err)
 	}
@@ -564,7 +774,8 @@ func scanHits(rows *sql.Rows) ([]KnowledgeHit, error) {
 	for rows.Next() {
 		var h KnowledgeHit
 		if err := rows.Scan(&h.ChunkID, &h.DocID, &h.DocTitle, &h.Collection,
-			&h.SourceType, &h.SourceID, &h.Meta, &h.ChunkIndex, &h.Text, &h.Rank); err != nil {
+			&h.SourceType, &h.SourceID, &h.Meta, &h.ChunkIndex, &h.Text,
+			&h.OwnerKind, &h.LogicalID, &h.VersionNo, &h.SystemVersion, &h.ContentHash, &h.Rank); err != nil {
 			return nil, err
 		}
 		out = append(out, h)
@@ -597,22 +808,120 @@ var vectorStatuses = map[string]bool{
 	VectorStatusDone: true, VectorStatusFailed: true,
 }
 
-// KnowledgeVectorCollection 是向量库集合在本库的登记代号（vector_collections 主键）。
-// 与 Python 侧 ai/embedding/store.py 的 COLLECTION_NAME 同源 —— 改一边必改另一边。
-const KnowledgeVectorCollection = "kb_chunks"
+// KnowledgeCollectionStat 是一个知识集合在当前检索范围内的文档与切片规模。
+type KnowledgeCollectionStat struct {
+	Collection string
+	DocCount   int64
+	ChunkCount int64
+}
 
-// ListKnowledgeDocsPendingVector 列出需要向量化 / 正在向量化的文档（幂等重跑的依据）。
-//
-// in_progress 也回来：那是上次运行没跑完的（进程崩溃遗留）——每份文档的处理
-// 是"删旧向量再写新向量"，重跑安全（验收④），所以重跑必须**重新接手**它们，
-// 而不是绕开（绕开 = 永远停在 in_progress，界面显示"索引中"到天荒地老）。
-func (s *Store) ListKnowledgeDocsPendingVector(ctx context.Context) ([]KnowledgeDocRow, error) {
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT `+knowledgeDocCols+` FROM knowledge_docs
-		 WHERE vector_status IN (?, ?) ORDER BY updated_at ASC`,
-		VectorStatusPending, VectorStatusInProgress)
+// ListKnowledgeCollectionsScoped 按当前项目的允许知识集合汇总集合。
+func (s *Store) ListKnowledgeCollectionsScoped(
+	ctx context.Context, projectID string,
+) ([]KnowledgeCollectionStat, error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return nil, serr
+	}
+	if projectID == "" {
+		return []KnowledgeCollectionStat{}, nil
+	}
+	cond, args := knowledgeAllowedProjectFilter("", projectID)
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT collection, COUNT(*), COALESCE(SUM(chunk_count),0)
+		  FROM knowledge_docs WHERE 1=1`+cond+`
+		 GROUP BY collection ORDER BY collection`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("列待向量化文档失败: %w", err)
+		return nil, fmt.Errorf("汇总知识集合失败: %w", err)
+	}
+	defer rows.Close()
+	out := []KnowledgeCollectionStat{}
+	for rows.Next() {
+		var r KnowledgeCollectionStat
+		if err := rows.Scan(&r.Collection, &r.DocCount, &r.ChunkCount); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListKnowledgeDocIDsScoped 返回当前项目允许集合内的全部文档 id。
+func (s *Store) ListKnowledgeDocIDsScoped(ctx context.Context, projectID string) ([]string, error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return nil, serr
+	}
+	if projectID == "" {
+		return []string{}, nil
+	}
+	cond, args := knowledgeAllowedProjectFilter("", projectID)
+	rows, err := s.reader.QueryContext(ctx, `SELECT id FROM knowledge_docs WHERE 1=1`+cond, args...)
+	if err != nil {
+		return nil, fmt.Errorf("列当前范围知识文档 id 失败: %w", err)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// CountKnowledgeDocsByVectorStatusScoped 只统计当前项目允许集合内的文档。
+func (s *Store) CountKnowledgeDocsByVectorStatusScoped(
+	ctx context.Context, projectID string,
+) (map[string]int64, error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return nil, serr
+	}
+	if projectID == "" {
+		return map[string]int64{}, nil
+	}
+	cond, args := knowledgeAllowedProjectFilter("", projectID)
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT vector_status, COUNT(*) FROM knowledge_docs WHERE 1=1`+cond+`
+		 GROUP BY vector_status`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("统计当前范围向量状态失败: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var st string
+		var n int64
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[st] = n
+	}
+	return out, rows.Err()
+}
+
+// ScopedKnowledgeDocIDs 返回任意允许过滤条件下的文档 id（供作用域向量维护）。
+func (s *Store) ListKnowledgeDocIDsForScope(ctx context.Context, projectID string) ([]string, error) {
+	return s.ListKnowledgeDocIDsScoped(ctx, projectID)
+}
+
+// AllowedKnowledgeDocs 返回当前项目允许集合的完整文档行。
+func (s *Store) AllowedKnowledgeDocs(ctx context.Context, projectID string) ([]KnowledgeDocRow, error) {
+	projectID, serr := scopeProjectID(ctx, projectID)
+	if serr != nil {
+		return nil, serr
+	}
+	if projectID == "" {
+		return nil, status.ProjectScopeRequired("知识访问必须绑定项目")
+	}
+	cond, args := knowledgeAllowedProjectFilter("", projectID)
+	rows, err := s.reader.QueryContext(ctx,
+		`SELECT `+knowledgeDocCols+` FROM knowledge_docs WHERE 1=1`+cond+` ORDER BY updated_at ASC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("列允许知识文档失败: %w", err)
 	}
 	defer rows.Close()
 	var out []KnowledgeDocRow
@@ -622,35 +931,6 @@ func (s *Store) ListKnowledgeDocsPendingVector(ctx context.Context) ([]Knowledge
 			return nil, err
 		}
 		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
-// CountKnowledgeDocs 全库文档数（进度/健康度的"总量"分母，零筛选）。
-func (s *Store) CountKnowledgeDocs(ctx context.Context) (int64, error) {
-	var n int64
-	if err := s.reader.QueryRowContext(ctx,
-		`SELECT count(*) FROM knowledge_docs`).Scan(&n); err != nil {
-		return 0, fmt.Errorf("统计知识文档失败: %w", err)
-	}
-	return n, nil
-}
-
-// ListKnowledgeDocIDs 全部当前文档 id（向量侧对账的依据：向量库里有、这里没有
-// 的 doc_id = 孤儿向量，由 Python 侧清理 —— 向量库是它的独占地盘）。
-func (s *Store) ListKnowledgeDocIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT id FROM knowledge_docs`)
-	if err != nil {
-		return nil, fmt.Errorf("列知识文档 id 失败: %w", err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
 	}
 	return out, rows.Err()
 }
@@ -696,7 +976,7 @@ func (s *Store) SetKnowledgeDocVectorStatus(ctx context.Context, docID, newStatu
 func (s *Store) writeVectorStatus(ctx context.Context, docID, newStatus string,
 	modelID *string, dim *int64, errMsg *string) error {
 	q := `UPDATE knowledge_docs SET vector_status=?, error=?, embed_model=?, embed_dim=?,
-	      retry_count = retry_count + ? WHERE id=?`
+	      retry_count = retry_count + ? WHERE id=? AND owner_kind <> 'unassigned'`
 	retry := int64(0)
 	if newStatus == VectorStatusFailed {
 		retry = 1
@@ -711,70 +991,6 @@ func (s *Store) writeVectorStatus(ctx context.Context, docID, newStatus string,
 	return nil
 }
 
-// ResetVectorStates 全库向量状态打回 pending（清指纹）—— D-17「换模型强制
-// 全量重建」的重置半边：调用顺序 = 先本函数（SQLite）+ 向量库清空（AI 侧
-// store.reset_collection），再重跑建索引。批量一条 UPDATE，不逐行。
-func (s *Store) ResetVectorStates(ctx context.Context) (int64, error) {
-	res, err := s.writer.ExecContext(ctx, `
-		UPDATE knowledge_docs
-		SET vector_status='pending', error=NULL, embed_model=NULL, embed_dim=NULL
-		WHERE vector_status != ?`, VectorStatusPending)
-	if err != nil {
-		return 0, fmt.Errorf("重置向量状态失败: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	return n, nil
-}
-
-// DeleteVectorCollectionInfo 撤销向量集合的模型指纹登记（与 ResetVectorStates
-// 配套 —— 旧指纹留着，重跑收工时的 UpsertVectorCollectionInfo 会因 D-27 第①道拒绝）。
-func (s *Store) DeleteVectorCollectionInfo(ctx context.Context, collection string) error {
-	_, err := s.writer.ExecContext(ctx,
-		`DELETE FROM vector_collections WHERE collection = ?`, collection)
-	if err != nil {
-		return fmt.Errorf("删除向量集合登记失败: %w", err)
-	}
-	return nil
-}
-
-// UpsertVectorCollectionInfo 写 vector_collections —— 向量批的第一行（模型指纹）。
-//
-// ⚠️ D-27 第①道（写入时校验）：已有一行且 embed_model 不同 → **拒绝**，绝不静默
-// 覆盖 —— 换模型 = 换坐标系（D-17），必须走"强制全量重建"那条路（后续批接界面）。
-func (s *Store) UpsertVectorCollectionInfo(ctx context.Context, collection, modelID string,
-	dim, docCount, chunkCount int64) error {
-	if strings.TrimSpace(collection) == "" || strings.TrimSpace(modelID) == "" || dim <= 0 {
-		return status.InvalidArgument("向量集合登记缺模型指纹（collection / model_id / dim）")
-	}
-	var existingModel string
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT embed_model FROM vector_collections WHERE collection = ?`, collection).
-		Scan(&existingModel)
-	switch {
-	case err == nil && existingModel != modelID:
-		return status.Conflict(
-			"向量集合「%s」已登记模型 %s，与上报的 %s 不一致 —— 换模型必须强制全量重建，不许直接切换",
-			collection, existingModel, modelID)
-	case errors.Is(err, sql.ErrNoRows):
-		// 首行登记 —— 向量批要写的正是它
-	case err != nil:
-		return fmt.Errorf("读向量集合登记失败: %w", err)
-	}
-	_, err = s.writer.ExecContext(ctx, `
-		INSERT INTO vector_collections (collection, embed_model, embed_dim, doc_count, chunk_count, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(collection) DO UPDATE SET
-		  embed_model=excluded.embed_model, embed_dim=excluded.embed_dim,
-		  doc_count=excluded.doc_count, chunk_count=excluded.chunk_count,
-		  updated_at=excluded.updated_at`,
-		collection, modelID, dim, docCount, chunkCount,
-		time.Now().UTC().Format(time.RFC3339))
-	if err != nil {
-		return fmt.Errorf("登记向量集合失败: %w", err)
-	}
-	return nil
-}
-
 // VectorCollectionRow 是 vector_collections 的一行（索引的模型指纹登记）。
 type VectorCollectionRow struct {
 	Collection string
@@ -783,6 +999,10 @@ type VectorCollectionRow struct {
 	DocCount   int64
 	ChunkCount int64
 	UpdatedAt  string
+	ScopeKind  string
+	ScopeID    string
+	LogicalID  string
+	VersionNo  int64
 }
 
 // GetVectorCollectionInfo 读集合登记；不存在返回 (nil, nil) ——
@@ -791,9 +1011,12 @@ type VectorCollectionRow struct {
 func (s *Store) GetVectorCollectionInfo(ctx context.Context, collection string) (*VectorCollectionRow, error) {
 	var r VectorCollectionRow
 	err := s.reader.QueryRowContext(ctx,
-		`SELECT collection, embed_model, embed_dim, doc_count, chunk_count, updated_at
+		`SELECT collection, embed_model, embed_dim, doc_count, chunk_count, updated_at,
+		        COALESCE(scope_kind,'legacy'), COALESCE(scope_id,''),
+		        COALESCE(logical_id,''), COALESCE(version_no,0)
 		   FROM vector_collections WHERE collection = ?`, collection).
-		Scan(&r.Collection, &r.EmbedModel, &r.EmbedDim, &r.DocCount, &r.ChunkCount, &r.UpdatedAt)
+		Scan(&r.Collection, &r.EmbedModel, &r.EmbedDim, &r.DocCount, &r.ChunkCount, &r.UpdatedAt,
+			&r.ScopeKind, &r.ScopeID, &r.LogicalID, &r.VersionNo)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, nil
@@ -801,25 +1024,4 @@ func (s *Store) GetVectorCollectionInfo(ctx context.Context, collection string) 
 		return nil, fmt.Errorf("读向量集合登记失败: %w", err)
 	}
 	return &r, nil
-}
-
-// CountKnowledgeDocsByVectorStatus 文档向量状态分布（设置页健康度面板的数据源）。
-// 返回值**只含出现过的状态**（缺的键 = 0 条）—— 补零是界面的事，不在这里造。
-func (s *Store) CountKnowledgeDocsByVectorStatus(ctx context.Context) (map[string]int64, error) {
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT vector_status, count(*) FROM knowledge_docs GROUP BY vector_status`)
-	if err != nil {
-		return nil, fmt.Errorf("统计向量状态分布失败: %w", err)
-	}
-	defer rows.Close()
-	out := map[string]int64{}
-	for rows.Next() {
-		var st string
-		var n int64
-		if err := rows.Scan(&st, &n); err != nil {
-			return nil, err
-		}
-		out[st] = n
-	}
-	return out, rows.Err()
 }

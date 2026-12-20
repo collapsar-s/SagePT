@@ -9,6 +9,7 @@ package event
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,7 +59,7 @@ func New(e Event) Event {
 type subscriber struct {
 	id        int
 	types     map[string]bool // 空 = 全部
-	projectID string          // 空 = 全部项目
+	projectID string          // 必填：项目订阅只接收该项目的业务事件
 	ch        chan Event
 }
 
@@ -204,6 +205,13 @@ func (b *Bus) fanout(subs []*subscriber, events []Event) {
 // GC。消费方用 ctx 结束接收循环（两处 grpc 流都 select 在
 // stream.Context().Done() 上），不依赖关闭语义。
 func (b *Bus) Subscribe(ctx context.Context, types []string, projectID string) (<-chan Event, func()) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		// 不提供“不携带项目 = 订阅全部项目业务事件”的入口。
+		closed := make(chan Event)
+		close(closed)
+		return closed, func() {}
+	}
 	b.mu.Lock()
 	b.nextID++
 	id := b.nextID
@@ -265,6 +273,35 @@ func (b *Bus) Recent(sinceUTC string, limit int) []Event {
 				break
 			}
 		}
+	}
+	return out
+}
+
+// RecentForProject returns only events bound to projectID. Platform events
+// (empty ProjectID) and events from other projects never enter the result.
+func (b *Bus) RecentForProject(sinceUTC string, limit int, projectID string) []Event {
+	if projectID == "" {
+		return nil
+	}
+	if limit <= 0 || limit > recentCap {
+		limit = 100
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	out := make([]Event, 0, limit)
+	for index := len(b.recent) - 1; index >= 0 && len(out) < limit; index-- {
+		event := b.recent[index]
+		if event.ProjectID != projectID {
+			continue
+		}
+		if sinceUTC != "" && event.TimestampUTC <= sinceUTC {
+			continue
+		}
+		out = append(out, event)
+	}
+	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+		out[left], out[right] = out[right], out[left]
 	}
 	return out
 }

@@ -1,11 +1,9 @@
-"""ai.rag · RAG 引擎（轻量自研，设计裁决：不引 LangChain 等外部框架）。
+"""ai.rag · 作用域向量检索与索引（P4/P5）。
 
-向量批批次④（2026-10-03）落地的"融合"半边：
-
-- `fuse.py` —— RRF 融合纯函数（动态权重 / min_results + Top-K，设计 C-20）；
-- `search.py` —— 混合检索编排（关键词路 + 语义路 + D-27 第②③道校验 + 富化）。
+- `search.py` —— 只按核心显式给出的作用域集合查询/写入向量：
+  `scoped_semantic_candidates` 只返回候选（chunk_id/doc_id/distance），
+  `index_scoped_documents` 按核心推送的文档与集合名建索引。
 
 向量库 ChromaDB 由 Python 进程独占；语义路的一切（编码、查询、指纹核对）
-都只发生在这里。入口 `search.hybrid_search` 被 `rag.search` 专线 handler
-（界面检索经核心转发）与 AI 对话路径（回答带出处）共用 —— **同一条融合路**。
+都只发生在这里。旧的全局混合检索与全库索引路径已整体删除（P5）。
 """

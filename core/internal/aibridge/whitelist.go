@@ -16,27 +16,27 @@ import (
 // 这张表与实现同步增减；只加表不加实现的话，AIDispatcher 的 default 分支会
 // 返回"尚未接线"的显式错误，不会静默。
 //
-//   - `tool.invoke`（2026-09-26，P0-3）：AI 调工具的唯一入口 —— 核心把它翻译成
-//     一次建任务（走 `createTaskCore` 公共段，工具登记校验 / 幂等 / 限速 /
-//     审计三段式全在里面），**绝不自己执行工具**。
-//   - `knowledge.search`（2026-10-02，知识库二批前置）：AI 查本机知识库的**只读**
-//     入口 —— 直接转发给 `storage.SearchKnowledge`（与界面「知识检索」页签同一个
-//     实现，不新造第二条取数路径）。它是只读方法，因此不进审计三段式。
-//   - `knowledge.chunks`（2026-10-03，向量批批次③）：AI 取一份文档的切片原文
-//     （**只读**）—— 建索引的取数路。切片器在核心（`storage.ChunkContent`），
-//     AI 层不切，两个进程只共享一种切片口径。
-//   - `knowledge.vector_report`（2026-10-03，向量批批次③）：建索引状态机的
-//     **状态上报**。⚠️ 唯一的一条"写"类放行，必须说清它写的是什么：它写的是
-//     **向量状态表**（`vector_status` / `vector_collections`），不是知识库**内容**
-//     —— 向量写入进不了 SQLite 事务，设计既定降级就是「状态表 + 对账」
-//     （V6.2 §6.3.2），这条方法就是状态表那半边的写入口（实现在
-//     `server/ai_vector.go`）。AI 对知识库**内容**（文档 / 切片正文）仍然只读，
-//     内容的写入口永远不进这张表。
+//   - `tool.invoke`（2026-09-26，P0-3）：智能体运行调工具的唯一入口 —— 核心
+//     校验调用确实来自 running 的 agent_runs、项目与技能绑定都匹配后，把它
+//     翻译成一次建任务（走 `createTaskCore` 公共段，工具登记校验 / 幂等 /
+//     限速 / 审计三段式全在里面），**绝不自己执行工具**。AI 对话不直接持有
+//     该能力，以 AI 会话编号发起会被拒。
+//   - `capability.invoke`（2026-12-11，AI 能力注册表批）：AI 调平台能力的统一入口。
+//     知识库、项目数据、报告、工作流草稿、智能体调用全部经这一条路由；能力编号、
+//     会话项目、调用方与被调用智能体由核心统一解析，Python/模型不自行判权。
+//     ⚠️ `tool.invoke` 仍只给正在运行的智能体使用，AI 对话不再直接持有技能工具。
+//   - `execution.check`：执行授权校验（每轮模型/工具派发前确认授权仍有效）。
+//
+// P5 收口：旧的无作用域知识检索/切片/向量上报方法已整体退出正常构建，
+// 模型侧只保留经执行授权的 `capability.invoke` / `tool.invoke`；知识检索由
+// 核心按当前项目允许集合执行并最终校验来源，向量维护走独立平台内部通道。
+// P3 keeps the bridge surface deliberately narrow: callbacks must carry an
+// opaque core-issued execution authorization. Legacy unscoped knowledge and
+// vector methods stay closed and are not model-reachable.
 var peerAllowedMethods = map[string]bool{
-	"tool.invoke":             true,
-	"knowledge.search":        true,
-	"knowledge.chunks":        true,
-	"knowledge.vector_report": true,
+	"execution.check":   true,
+	"capability.invoke": true,
+	"tool.invoke":       true,
 }
 
 // PeerMethodAllowed 询问某方法是否在白名单里（闸门检查用）。

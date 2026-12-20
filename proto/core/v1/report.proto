@@ -77,10 +77,9 @@ message ReportContent {
 // ── 生成 / 台账 / 校验 ───────────────────────────────────────────────────
 
 message GenerateReportRequest {
-  string project_id = 1;        // 必填（台账按项目归属）
   string title = 2;             // 报告标题（文件抬头与台账显示）
   string format = 3;            // md / html / pdf
-  string file_path = 4;         // 使用者另存为所选的绝对路径
+  string file_path = 4;         // 项目 reports 目录下的相对文件名；空=自动生成；绝对路径/穿越拒绝
   string text_payload = 5;      // md / html：界面侧渲染好的完整文本
   ReportContent content = 6;    // pdf：结构化内容（核心侧渲染）
 }
@@ -98,16 +97,16 @@ message ReportRecord {
   string project_id = 2;
   string title = 3;
   string format = 4;
-  string file_path = 5;
+  string file_path = 5;         // 项目逻辑相对路径（reports/...），不暴露宿主机绝对路径
   string file_sha256 = 6;
   string file_hmac = 7;
   int64 chain_seq = 8;
   string created_at = 9;
   string verify_status = 10;    // ok / file_missing / hash_mismatch / hmac_mismatch
+  string origin = 11;           // ui / ai；AI 能力生成的报告标记为 ai
 }
 
 message ListReportsRequest {
-  string project_id = 1;
   PageRequest page = 2;
 }
 

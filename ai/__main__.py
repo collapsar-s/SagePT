@@ -18,13 +18,10 @@ stdio JSON-RPC 2.0 —— **stdout 是专线独占的**，任何 print 都不许
     agent.cancel —— 停下一次智能体运行（跨线程经取消登记表通知 agent.run）。
     workflow.draft —— 一句话生成流程草稿（P2-⑥，2026-10-11）：核心传描述与
       登记工具清单，AI 产一版定义 JSON 信封；校验与回喂重试在核心侧。
-    vector.rebuild —— 手动触发一轮向量建索引（2026-10-03 向量批批次③）。
-    **异步**：立即回执，索引在后台线程跑，进度经 knowledge.vector_report
-    如实报给核心落库；已在跑时回 started=false，绝不并发跑两轮。
-    `fresh=true`（批次⑤）= 换模型后的强制全量重建：先清空向量库再重跑
-    （核心侧已先把状态表打回 pending 并撤销模型指纹登记）。
-    vector.reconcile —— 手动对账（批次⑤）：清向量库里"核心已无此文档"的孤儿向量，
-    **同步**返回清了几条；未完成项受保护，不需要模型。
+    vector.scope_search —— 核心按当前项目允许集合调用，只返回候选
+    chunk_id/doc_id/distance；正文由核心回查 SQLite。
+    vector.scope_index —— 核心推送已解析作用域的待索引文档，按作用域集合写入。
+    vector.scope_reconcile —— 只在显式作用域集合内清理孤儿向量。
     vector.status —— 本机模型状态（批次⑤，设置页常驻面板）：ready / missing / invalid，
     只读零出网；deep=true 时做完整 sha256（手动放置后的即时体检）。
     vector.place_model —— 离线手动放置模型（批次⑤）：把源目录的模型文件拷进本机
@@ -35,12 +32,10 @@ stdio JSON-RPC 2.0 —— **stdout 是专线独占的**，任何 print 都不许
     vector.delete_model —— 删除本机语义模型（2026-10-04，破坏性）：模型文件 +
     向量库一并删，正在下载 / 建索引时拒绝；核心收到 ok 才收尾状态。
 
-启动路径上另有两件后台事（2026-10-03 向量批；下载件 2026-10-04 改手动）：
-- 启动只做**零出网**的模型快检：模型已在位 → 放行建索引 watch；不在位 →
-  watch 挂起，等「手动下载 / 手动放置」的结论（绝不自动下载）。
-- 向量建索引 watch（`ai/embedding/indexer.py`）：定时（10 分钟）问核心有没有
-  待向量化文档，有且模型可用才真干活；幂等可重跑，崩溃遗留的 in_progress
-  下轮自动接手。开发/验收用 `SAGEPT_VECTOR_PIPELINE=0` 整体关闭。
+启动路径上的模型快检（2026-10-03 向量批；下载件 2026-10-04 改手动）：
+- 启动只做**零出网**的模型快检；不在位时不自动下载，等使用者手动下载/放置。
+- 旧全局向量集合与无作用域 watch 已删除；向量索引只由核心按作用域推送
+  （`vector.scope_index`）并同步完成。
 """
 
 from __future__ import annotations
@@ -49,8 +44,6 @@ import argparse
 import logging
 import os
 import sys
-import threading
-import time
 from pathlib import Path
 
 from ai.core.config import load_channels, repo_root
@@ -61,21 +54,8 @@ from ai.protocols import serve
 
 logger = logging.getLogger("ai")
 
-#: 向量建索引 watch 的巡检间隔。巡检本身是一次极轻的专线往返；
-#: 有活才真跑（单飞锁保证与 vector.rebuild 不并发）。
-_VECTOR_WATCH_INTERVAL_SECONDS = 600
-
-#: 向量管线的进程级共享状态：data_root 与 watch 线程持有的 indexer 实例。
-#: vector.rebuild handler 复用同一实例 —— 单飞锁在类上，跨实例也安全。
-_VECTOR_STATE: dict = {"data_root": None, "indexer": None}
-
-#: 模型获取**有结论**（下载成功 / 下载失败 / 手动放置成功 / 启动快检就在位）
-#: 后置位。建索引 watch 挂起等它 —— 别在"模型还没有 / 正在下"的时候白跑一轮
-#: 然后睡 600s（2026-10-03 批次⑥ 真机验收发现：那样下载完最多还要等 10 分钟）。
-#: ⚠️ 2026-10-04 改自动为手动后，启动不再有下载线程 —— 这个事件只由
-#: 「启动快检就在位 / vector.download_model 结论 / vector.place_model 成功」置位；
-#: 没模型且用户不下载时它一直不置位，watch 挂着即可（没有模型就没有活可干）。
-_MODEL_DOWNLOAD_CONCLUDED = threading.Event()
+#: 向量作用域请求只读该数据根。
+_VECTOR_STATE: dict = {"data_root": None}
 
 
 def _tool_description(item: dict) -> str:
@@ -118,22 +98,16 @@ def _tool_specs(raw: object) -> tuple[ToolSpec, ...]:
             name=alias,
             description=_tool_description(item),
             parameters=params if isinstance(params, dict) else {},
+            capability_id=str(item.get("capability_id") or "").strip(),
         ))
     return tuple(out)
 
-#: Python 侧允许调用核心的方法白名单（fail-closed，§8.2 铁律 3）。
-#: - `tool.invoke`：AI 调工具 / 调数据的**唯一入口** —— 核心侧把它翻译成
-#:   一次建任务（工具登记校验、幂等、限速、审计三段式全在里面）。
-#: - `knowledge.search`（2026-10-02，知识库二批前置）：查本机知识库的**只读**
-#:   入口 —— 让回答带得出处（见 `ai/retrieval/`）。只读、不建任务、不写库。
-#: - `knowledge.chunks` / `knowledge.vector_report`（2026-10-03，向量批批次③）：
-#:   建索引的取数（只读）与**向量状态上报**。后者写的是状态表
-#:   （vector_status / vector_collections），不是知识库内容 —— 设计既定降级
-#:   「状态表 + 对账」的核心侧通道；知识库**内容**的写入口永远不进这里。
-#: 两侧白名单必须同源（`core/internal/aibridge/whitelist.go`），由
-#: tests/unit/test_ai_protocols.py 的用例钉住；少一条真机就 fail-closed 被拒。
+#: P3 只放行携带核心执行授权的显式回调；旧的无作用域知识/向量方法继续
+#: 禁止进入白名单。两侧白名单同源由单元测试共同钉住。
 OUTBOUND_ALLOWED = frozenset({
-    "tool.invoke", "knowledge.search", "knowledge.chunks", "knowledge.vector_report",
+    "execution.check",
+    "capability.invoke",
+    "tool.invoke",
 })
 
 
@@ -185,7 +159,11 @@ def _llm_chat(params: dict, peer) -> dict:
     from ai.protocols.messages import RPCError, CODE_INTERNAL_ERROR
 
     content = str(params.get("content", "")).strip()
-    session_id = str(params.get("session_id", ""))
+    execution_auth = str(
+        params.get("execution_auth") or params.get("run_id") or ""
+    ).strip()
+    if not execution_auth:
+        raise RPCError(CODE_INTERNAL_ERROR, "llm.chat 缺 execution_auth —— 核心未签发执行授权")
     if not content:
         raise RPCError(CODE_INTERNAL_ERROR, "llm.chat 缺 content —— 没有要回答的问题")
     history = tuple(
@@ -228,19 +206,14 @@ def _llm_chat(params: dict, peer) -> dict:
     try:
         outcome = assistant.run(
             content=content,
-            session_id=session_id,
             history=history,
             peer=peer,
-            project_id=str(params.get("project_id") or ""),
+            execution_auth=execution_auth,
             limits=limits,
             on_event=on_event,
             # 中止（10-27 bug 审查 #7）：对端放弃等待（桥接层取消帧）→
             # 迭代开头与工具边界如实收尾 —— 取消的对话不再继续真建任务。
             should_stop=stop_check,
-            # 知识库二批前置（2026-10-02）：对话开跑前查一次本机知识库，
-            # 命中就把资料连同出处挂在问题前面。智能体路径**不开**
-            # （目标去查知识库多半是噪声；"给智能体绑知识库"已裁定延后）。
-            use_knowledge=True,
         )
     except AIError as exc:
         raise RPCError(CODE_INTERNAL_ERROR, str(exc)) from exc
@@ -266,10 +239,12 @@ def _agent_run(params: dict, peer) -> dict:
     from ai.core.errors import AIError
     from ai.protocols.messages import RPCError, CODE_INTERNAL_ERROR
 
-    run_id = str(params.get("run_id", "")).strip()
+    execution_auth = str(
+        params.get("execution_auth") or params.get("run_id") or ""
+    ).strip()
     goal = str(params.get("goal", "")).strip()
-    if not run_id or not goal:
-        raise RPCError(CODE_INTERNAL_ERROR, "agent.run 缺 run_id 或 goal —— 没法跑")
+    if not execution_auth or not goal:
+        raise RPCError(CODE_INTERNAL_ERROR, "agent.run 缺 execution_auth 或 goal —— 没法跑")
 
     # 刹车随载荷下发（二批）：七项全部从核心配置解析后的具体值读取 ——
     # T1 批只读了前两项且核心恒发全局默认，智能体自己配的迭代上限与续跑
@@ -286,23 +261,10 @@ def _agent_run(params: dict, peer) -> dict:
         step_timeout_seconds=int(raw_limits.get("step_timeout_seconds") or 0),
         finish_on_step_failure=True,
     )
-    # ⚠️ tool.invoke 的 session_id 传 run_id：会话工具调用刹车按它计数、
-    # L3 跨轮判据按它查 agent_runs.untrusted（核心侧两条链共用一个入口）。
-    session_id = run_id
+    # 知识检索由模型按需调用受项目作用域约束的 knowledge.* 能力
+    # （capability.invoke）；旧无作用域预检索与兼容开关已整体删除（P5）。
 
-    # 绑定知识库（★ 0032）：开跑前把知识库相关资料挂在 goal 前面 —— 与对话
-    # 路径（llm.chat 的 _with_references）同一条注入路、同一对函数，不另写一份。
-    # 检索失败 / 命中 0 条 = 原样照跑（"没查到资料"不该拦住智能体干活）。
-    if params.get("use_knowledge"):
-        from ai.retrieval import build_reference_block, search_knowledge
-        try:
-            block = build_reference_block(search_knowledge(peer, goal))
-        except Exception:  # noqa: BLE001 - 注入是尽力而为，检索坏了不拦运行
-            block = ""
-        if block:
-            goal = f"{block}\n\n{goal}"
-
-    stop_event = agent_loop.register(run_id)
+    stop_event = agent_loop.register(execution_auth)
     try:
         data_root = _data_root(None)
         try:
@@ -337,10 +299,9 @@ def _agent_run(params: dict, peer) -> dict:
         try:
             outcome = assistant.run(
                 content=goal,
-                session_id=session_id,
                 history=history,
                 peer=peer,
-                project_id=str(params.get("project_id") or ""),
+                execution_auth=execution_auth,
                 limits=limits,
                 on_event=on_event,
                 # 两条中止路（10-27 bug 审查 #7）：agent.cancel 的登记表
@@ -353,7 +314,7 @@ def _agent_run(params: dict, peer) -> dict:
             raise RPCError(CODE_INTERNAL_ERROR, str(exc)) from exc
         return outcome.to_dict()
     finally:
-        agent_loop.unregister(run_id)
+        agent_loop.unregister(execution_auth)
 
 
 def _agent_cancel(params: dict, _peer) -> dict:
@@ -364,10 +325,12 @@ def _agent_cancel(params: dict, _peer) -> dict:
     """
     from ai.agents import loop as agent_loop
 
-    run_id = str(params.get("run_id", "")).strip()
-    if not run_id:
+    execution_auth = str(
+        params.get("execution_auth") or params.get("run_id") or ""
+    ).strip()
+    if not execution_auth:
         return {"ok": True, "cancelled": False}
-    return {"ok": True, "cancelled": agent_loop.cancel(run_id)}
+    return {"ok": True, "cancelled": agent_loop.cancel(execution_auth)}
 
 
 def _data_root(explicit: str | None) -> Path:
@@ -420,112 +383,27 @@ def _resolve_repo_root() -> Path:
 
 
 def _model_readiness_probe(data_root: Path) -> None:
-    """启动时的模型快检（2026-10-04 改自动为手动）：**零出网**，只决定 watch 何时放行。
-
-    模型已在位 → 置位结论事件，watch 立刻可以开跑第一轮（批次⑦ 机制：
-    "已在位"这条路的建索引不需要等任何下载）；不在位 → **不置位、绝不下载**，
-    watch 挂起等「手动下载 / 手动放置」的结论。懒加载 download 模块 ——
-    它的 import 必须保持零副作用（不出网、不读模型）。
-    """
+    """启动时的模型快检（**零出网**）：只记录本机模型是否就位，不改状态。"""
     from ai.embedding import download as model_download
 
     if model_download.model_looks_ready(data_root):
-        logger.info("模型快检：已在位（零出网）——建索引 watch 放行")
-        _MODEL_DOWNLOAD_CONCLUDED.set()
+        logger.info("模型快检：已在位（零出网）")
     else:
-        logger.info("模型快检：本机没有可用模型 —— 不自动下载（改手动后口径），"
-                    "watch 挂起等「下载模型 / 手动放置」的结论")
-
-
-def _vector_watch(peer) -> None:
-    """向量批批次③：建索引 watch。定时问核心有没有活，有且模型可用才跑。
-
-    run_cycle 自带单飞（与 vector.rebuild handler 共享类级锁）与幂等；
-    模型不可用返回 model_unavailable —— 如实空转，语义检索未启用是合法状态。
-
-    ⚠️ 第一轮**挂起等模型获取有结论**（`_MODEL_DOWNLOAD_CONCLUDED`）再开跑：
-    首启要真下 570MB（实测 173.9s），固定 `sleep(3)` 就开跑必然
-    model_unavailable，然后就睡到下一轮巡检 —— 那就是"下载完最多再等 10 分钟"
-    的根因（批次⑥ 发现，所有者拍板修）。改手动后（2026-10-04）这个事件由
-    「启动快检就在位 / 手动下载结论 / 手动放置成功」置位；用户始终不下载时
-    事件一直不置位 —— watch 挂着即可，没有模型就没有活可干。
-    """
-    from ai.embedding.indexer import VectorIndexer
-
-    indexer = VectorIndexer(_VECTOR_STATE["data_root"], peer)
-    _VECTOR_STATE["indexer"] = indexer
-    _MODEL_DOWNLOAD_CONCLUDED.wait()
-    while True:
-        try:
-            result = indexer.run_cycle()
-            logger.info("向量建索引 watch：%s", result)
-        except Exception as exc:  # noqa: BLE001 —— watch 是后台巡检，死了只记不倒
-            logger.error("向量建索引 watch 异常（下一轮继续）：%s", exc)
-        time.sleep(_VECTOR_WATCH_INTERVAL_SECONDS)
-
-
-def _vector_rebuild(params: dict, peer) -> dict:
-    """vector.rebuild：手动触发一轮建索引（设置页的按钮经核心调到这里）。
-
-    `fresh=true` = 换模型后的强制全量重建：先清空向量库（store.reset_collection）
-    再重跑 —— 核心侧已先把状态表打回 pending 并撤销了模型指纹登记，三边合起来
-    才是 D-17「换模型强制重建」。
-
-    **异步**：立即回执，不吊着对端等 17 分钟（Payloader 全量的实测量级）。
-    """
-    from ai.embedding.indexer import VectorIndexer
-
-    indexer = _VECTOR_STATE.get("indexer")
-    if indexer is None:
-        indexer = VectorIndexer(_VECTOR_STATE["data_root"], peer)
-        _VECTOR_STATE["indexer"] = indexer
-    if indexer.is_running:
-        return {"started": False, "detail": "建索引已在运行中，不重复触发"}
-    if bool((params or {}).get("fresh")):
-        from ai.embedding.store import VectorStore
-
-        VectorStore(_VECTOR_STATE["data_root"]).reset_collection()
-        logger.info("vector.rebuild(fresh)：向量库已清空，开始强制全量重建")
-    threading.Thread(target=indexer.run_cycle, daemon=True,
-                     name="vector-rebuild").start()
-    logger.info("vector.rebuild：后台建索引已触发")
-    return {"started": True, "detail": "后台建索引已启动，进度见设置页的索引健康度"}
+        logger.info("模型快检：本机没有可用模型 —— 不自动下载（改手动后口径）")
 
 
 def _vector_download_model(params: dict, peer) -> dict:
-    """vector.download_model：手动下载语义模型（2026-10-04 改自动为手动）。
-
-    **异步**：立即回执，下载在后台线程跑（幂等：已在下载中不再起第二个）；
-    结论（成功或失败）置位 `_MODEL_DOWNLOAD_CONCLUDED` —— 成功后建索引
-    watch 无需任何手动触发即开跑（批次⑦ 机制的手动版）。已就绪时如实回
-    "无需下载"，绝不出网。
-    """
+    """vector.download_model：手动下载语义模型（异步回执；已就绪时绝不出网）。"""
     from ai.embedding import download as model_download
 
     data_root = _VECTOR_STATE["data_root"]
     if model_download.model_looks_ready(data_root):
         return {"started": False,
                 "detail": "模型已就绪，无需下载（如刚手动放置，点「重建索引」即可）"}
-    result = model_download.start_background_download(
-        data_root, logger, done_event=_MODEL_DOWNLOAD_CONCLUDED)
+    result = model_download.start_background_download(data_root, logger)
     if result.get("started"):
         logger.info("vector.download_model：后台下载已启动（人工确认后的唯一出网下载）")
     return result
-
-
-def _vector_reconcile(params: dict, peer) -> dict:
-    """vector.reconcile：手动对账（清孤儿向量）。**同步**返回清了几条。"""
-    from ai.embedding.indexer import VectorIndexer
-
-    indexer = _VECTOR_STATE.get("indexer")
-    if indexer is None:
-        indexer = VectorIndexer(_VECTOR_STATE["data_root"], peer)
-        _VECTOR_STATE["indexer"] = indexer
-    try:
-        return indexer.reconcile()
-    except Exception as exc:  # noqa: BLE001 —— 对账失败如实回报，不静默
-        logger.error("向量对账失败：%s", exc)
-        return {"removed": 0, "detail": f"对账失败：{exc}"}
 
 
 def _vector_status(params: dict, peer) -> dict:
@@ -533,8 +411,7 @@ def _vector_status(params: dict, peer) -> dict:
 
     两块事实走同一条回执：
       - 模型能不能用（`download.local_status`）；
-      - 建索引这一轮跑到哪了（`indexer.current_run`，2026-10-05「重建索引也要
-        进度条」）。
+      - 建索引这一轮跑到哪了（`indexer.current_run`）。
     它们都是"只有 AI 进程知道"的东西（模型文件与向量库都由 AI 独占），分两条
     RPC 只是多一次往返，不会多出任何真相源。
     """
@@ -558,9 +435,6 @@ def _vector_place_model(params: dict, peer) -> dict:
     data_root = _VECTOR_STATE["data_root"]
     presence = model_download.place_local(data_root, source)
     if presence.ok:
-        # 手动放置成功 = 模型获取有了结论 —— 放行建索引 watch（否则 watch 还挂在
-        # "等结论"上，放置好的模型要白等一轮巡检）。
-        _MODEL_DOWNLOAD_CONCLUDED.set()
         return {"ok": True, "problems": [],
                 "detail": f"模型已就位并通过 sha256 校验：{model_download.model_dir(data_root)}"}
     return {"ok": False, "problems": list(presence.problems),
@@ -576,13 +450,13 @@ def _vector_delete_model(params: dict, peer) -> dict:
     与撤销登记（fail-closed 顺序，见 knowledge_vector_admin.go 同名注释）。
     """
     from ai.embedding import download as model_download
+    from ai.embedding import indexer as vector_indexer
     from ai.embedding.store import VectorStore, store_exists
 
     data_root = _VECTOR_STATE["data_root"]
     if model_download.download_in_progress():
         return {"ok": False, "detail": "模型正在后台下载中，等这轮跑完再删"}
-    indexer = _VECTOR_STATE.get("indexer")
-    if indexer is not None and indexer.is_running:
+    if vector_indexer.is_running():
         return {"ok": False, "detail": "建索引正在进行中，等这轮跑完再删"}
 
     try:
@@ -591,7 +465,7 @@ def _vector_delete_model(params: dict, peer) -> dict:
             return {"ok": False, "detail": "；".join(presence.problems) or "删除失败"}
         # 只在向量库目录已存在时才清 —— 不存在就别凭空建一套空库（副作用纪律）。
         if store_exists(data_root):
-            VectorStore(data_root).reset_collection()
+            VectorStore(data_root).clear_all_collections()
     except Exception as exc:  # noqa: BLE001 —— 删除失败如实回报，核心不会动状态
         logger.error("删除模型失败：%s", exc)
         return {"ok": False, "detail": f"删除失败：{exc}"}
@@ -610,36 +484,63 @@ def _vector_delete_model(params: dict, peer) -> dict:
                       "需要时点「下载模型」即可重新开始"}
 
 
-def _start_vector_watch_if_enabled(peer) -> None:
-    """on_ready：开发/验收开关关闭时不启动 watch（e2e 不能碰向量管线）。
+def _vector_scope_search(params: dict, _peer) -> dict:
+    """vector.scope_search：核心按当前项目允许集合查询语义候选。
 
-    ⚠️ 2026-10-04 改自动为手动后，这个开关管的不再是"自动下载"（已拆除），
-    而是**整条向量建索引 watch** —— 语义不变：验收环境零向量动作。
+    只接受明确的 collections 与 allowed_doc_ids（二者缺一 fail-closed），
+    绝不回退到旧的无作用域集合。返回仅有 chunk_id/doc_id/distance。
     """
-    import os
+    from ai.rag.search import scoped_semantic_candidates
 
-    if os.environ.get("SAGEPT_VECTOR_PIPELINE", "").strip() == "0":
-        logger.info("向量建索引 watch 未启动（SAGEPT_VECTOR_PIPELINE=0）")
-        return
-    threading.Thread(target=_vector_watch, args=(peer,),
-                     name="vector-watch", daemon=True).start()
-
-
-def _rag_search(params: dict, peer) -> dict:
-    """rag.search（2026-10-03 向量批批次④）：混合检索的 AI 侧入口。
-
-    界面的混合检索经核心转发到这里（核心不碰向量库 —— Python 独占）：
-    语义路在本进程跑（编码 + ChromaDB 查询），关键词路回头调核心，
-    RRF 融合在 `ai/rag/`。任何失败都降级纯关键词并**带原因**（D-27 第②道）。
-    2026-10-04 分页批：top_k=每页条数，offset=页偏移，响应带 total_hits。
-    """
-    from ai.rag.search import hybrid_search
-
+    raw_collections = (params or {}).get("collections")
+    raw_allowed = (params or {}).get("allowed_doc_ids")
+    if not isinstance(raw_collections, list) or not isinstance(raw_allowed, list):
+        return {"semantic_used": False,
+                "semantic_note": "缺少作用域允许集合，已拒绝无作用域向量检索",
+                "candidates": []}
     query = str((params or {}).get("query") or "")
-    top_k = int((params or {}).get("top_k") or 5)
-    offset = int((params or {}).get("offset") or 0)
-    return hybrid_search(peer, _VECTOR_STATE.get("data_root"), query,
-                         top_k=top_k, offset=offset)
+    top_k = int((params or {}).get("top_k") or 60)
+    return scoped_semantic_candidates(
+        _VECTOR_STATE.get("data_root"), query,
+        collections=[str(c) for c in raw_collections if str(c).strip()],
+        allowed_doc_ids=[str(d) for d in raw_allowed if str(d).strip()],
+        top_k=top_k,
+    )
+
+
+def _vector_scope_index(params: dict, peer) -> dict:
+    """vector.scope_index：核心推送已解析作用域的文档，按作用域集合建索引。"""
+    from ai.rag.search import index_scoped_documents
+
+    docs = (params or {}).get("docs")
+    if not isinstance(docs, list):
+        return {"ok": False, "reason": "docs 参数不是列表", "results": [], "failed": []}
+    return index_scoped_documents(_VECTOR_STATE.get("data_root"), docs)
+
+
+def _vector_scope_reconcile(params: dict, _peer) -> dict:
+    """vector.scope_reconcile：只在给定作用域集合内清理孤儿向量。"""
+    from ai.embedding.store import VectorStore
+
+    scopes = (params or {}).get("collections")
+    if not isinstance(scopes, list) or not scopes:
+        return {"removed": 0, "detail": "缺少作用域集合清单，拒绝无作用域向量对账"}
+    try:
+        store = VectorStore(_VECTOR_STATE.get("data_root"))
+        removed = 0
+        for item in scopes:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            raw_live = item["live_doc_ids"] if "live_doc_ids" in item else []
+            live = {str(d) for d in (raw_live or []) if str(d)}
+            removed += store.delete_orphan_vectors_in(name, live)
+        return {"removed": removed, "detail": f"作用域向量对账完成，清理孤儿向量 {removed} 条"}
+    except Exception as exc:  # noqa: BLE001
+        logger.error("作用域向量对账失败：%s", exc)
+        return {"removed": 0, "detail": f"对账失败：{exc}"}
 
 
 def _workflow_draft(params: dict, peer) -> dict:
@@ -662,7 +563,10 @@ def _workflow_draft(params: dict, peer) -> dict:
               for k in (params.get("skills") or []) if isinstance(k, dict)]
     issues = [str(i) for i in (params.get("issues") or [])]
     try:
-        envelope = generate_draft(_data_root(None), description, tools, issues, skills)
+        envelope = generate_draft(
+            _data_root(None), description, tools, issues, skills,
+            should_stop=getattr(peer, "cancelled", None),
+        )
     except AIError as exc:
         raise RPCError(CODE_INTERNAL_ERROR, str(exc)) from exc
     return envelope
@@ -683,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
 
     data_root = _data_root(args.data_root)
     logger.info("AI 进程已启动（stdio JSON-RPC · 数据目录 %s）", data_root)
-    # 2026-10-04 改自动为手动：启动**绝不下载**，只做零出网快检（决定 watch 放行）。
+    # 2026-10-04 改自动为手动：启动**绝不下载**，只做零出网快检。
     _model_readiness_probe(data_root)
 
     handlers = {
@@ -691,19 +595,19 @@ def main(argv: list[str] | None = None) -> int:
         "llm.chat": _llm_chat,
         "agent.run": _agent_run,
         "agent.cancel": _agent_cancel,
-        "vector.rebuild": _vector_rebuild,
-        "vector.reconcile": _vector_reconcile,
         "vector.status": _vector_status,
         "vector.place_model": _vector_place_model,
         "vector.download_model": _vector_download_model,
         "vector.delete_model": _vector_delete_model,
-        "rag.search": _rag_search,
+        "vector.scope_search": _vector_scope_search,
+        "vector.scope_index": _vector_scope_index,
+        "vector.scope_reconcile": _vector_scope_reconcile,
         "workflow.draft": _workflow_draft,
     }
     _VECTOR_STATE["data_root"] = data_root
     try:
         serve(sys.stdin.buffer, sys.stdout.buffer, handlers,
-              outbound_allowed=OUTBOUND_ALLOWED, on_ready=_start_vector_watch_if_enabled)
+              outbound_allowed=OUTBOUND_ALLOWED)
     except Exception as exc:  # noqa: BLE001 —— 主循环崩溃要把原因送到 stderr（核心会搬）
         logger.error("专线主循环异常退出：%s", exc)
         return 1

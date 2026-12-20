@@ -611,3 +611,20 @@ def show_notice(parent: QWidget | None, title: str, message: str, *,
     InfoDialog(title, [], description=message,
                description_tone="danger" if danger else "info",
                parent=parent).exec()
+
+
+def confirm_publish_to_platform(parent: QWidget | None, preview: dict) -> bool:
+    """发布到平台前展示脱敏预览并要求明确确认（不自动摘要、不自动发布）。"""
+    redacted = preview.get("redacted_fields") or []
+    content = str(preview.get("sanitized_content") or "")
+    if len(content) > 1600:
+        content = content[:1600] + "\n…（预览截断）"
+    detail = (
+        f"标题：{preview.get('sanitized_title', '')}\n"
+        f"已移除/脱敏字段：{', '.join(redacted) if redacted else '无'}\n\n"
+        f"脱敏后正文预览：\n{content}\n\n"
+        "确认后核心会创建一个独立平台草稿并发布为新版本；"
+        "原项目文档保持不变，其他项目看不到项目原文件或元数据。"
+    )
+    return bool(ConfirmDialog("发布为平台共享知识（预览确认）", detail,
+                              confirm_text="确认发布", parent=parent).exec())

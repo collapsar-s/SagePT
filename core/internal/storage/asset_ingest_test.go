@@ -10,6 +10,7 @@ import (
 // ingestFindings 在事务里跑一次"发现 → 资产"沉淀（与执行器收尾同一入口）。
 func ingestFindings(t *testing.T, s *Store, taskID, projectID string, fs []FindingRow) int {
 	t.Helper()
+	ensureTaskID(t, s, taskID, projectID)
 	created := 0
 	err := s.WithWriteTx(context.Background(), func(tx *sql.Tx) error {
 		var werr error
@@ -88,8 +89,9 @@ func TestSameHostDifferentTypesDoNotCollide(t *testing.T) {
 		findingOf(p.ID, FindingTypeFingerprint, "nginx", "example.com"),   // 技术指纹
 	})
 	// 人工确认的子域名（另一条写路径）落在同一个主机名上
+	tk := mustTask(t, s, p.ID, "example.com")
 	if err := s.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		_, _, werr := s.IngestSubdomainAssetTx(ctx, tx, "task-1", p.ID, "example.com")
+		_, _, werr := s.IngestSubdomainAssetTx(ctx, tx, tk.ID, p.ID, "example.com")
 		return werr
 	}); err != nil {
 		t.Fatalf("沉淀子域名失败: %v", err)

@@ -16,8 +16,89 @@ syntax = "proto3";
 package core.v1;
 
 import "core/v1/common.proto";
+import "core/v1/execution_plan.proto";
 
 option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+// TaskOrigin 是任务创建时的结构化来源关系。只保存引用与展示标签，
+// 不复制消息正文、日志或密钥。
+message TaskOrigin {
+  string channel    = 1;  // ui/ai/workflow/scheduler/mcp
+  string root_ref   = 2;  // 会话 / 工作流运行 / 计划等根对象编号
+  string parent_ref = 3;  // 消息 / 节点等中间对象编号
+  string item_ref   = 4;  // 工具调用 / 具体步骤 / 触发记录编号
+  string label      = 5;  // 短展示标签
+  string created_at = 6;  // RFC 3339 UTC
+}
+
+// AuthorizationBaseline 是项目授权基线的版本化事实。
+message AuthorizationBaseline {
+  string id                      = 1;
+  string project_id              = 2;
+  int32  version                 = 3;
+  string status                  = 4;  // active / superseded / revoked / expired
+  repeated string allowed_actions = 5;
+  repeated string allowed_targets = 6;
+  string allowed_ports           = 7;  // 端口列表/范围；空或 * = 不限
+  repeated string approval_required_risks = 8; // low / high / destructive
+  string not_before              = 9;
+  string expires_at              = 10;
+  string budget_json             = 11;
+  string created_by              = 12;
+  string created_at              = 13;
+  string superseded_by           = 14;
+  string revoked_by              = 15;
+  string revoked_at              = 16;
+  string revoke_reason           = 17;
+}
+
+message AuthorizationDecision {
+  string id                = 1;
+  string project_id        = 2;
+  string baseline_id       = 3;
+  int32  baseline_version  = 4;
+  string task_id           = 5;
+  string attempt_group_id  = 6;
+  int32  attempt_no        = 7;
+  string action            = 8;
+  string trigger_kind      = 9;
+  string tool_id           = 10;
+  string tool_version      = 11;
+  string tool_fingerprint  = 12;
+  string risk_level        = 13;
+  string target            = 14;
+  repeated int32 ports     = 15;
+  string spec_hash         = 16;
+  string origin_summary    = 17; // JSON；只含引用与标签，不含正文/密钥
+  string decision          = 18; // allowed / denied / approval_required
+  string reason_code       = 19;
+  string reason_message    = 20;
+  string expires_at        = 21;
+  string created_by        = 22;
+  string created_at        = 23;
+  string plan_ref          = 24; // 绑定的执行计划版本 id；未绑定为空
+  string step_ref          = 25; // 绑定的执行计划步骤 id；未绑定为空
+}
+
+message ApprovalRequest {
+  string id               = 1;
+  string project_id       = 2;
+  string decision_id      = 3;
+  string task_id          = 4;
+  string attempt_group_id = 5;
+  int32  attempt_no       = 6;
+  string spec_hash        = 7;
+  string scope_snapshot   = 8; // JSON；脱敏后的动作/目标/端口/工具/预算摘要
+  string status           = 9; // pending / approved / rejected / expired / revoked / consumed
+  string requested_by     = 10;
+  string requested_at     = 11;
+  string decided_by       = 12;
+  string decided_at       = 13;
+  string decision_reason  = 14;
+  string expires_at       = 15;
+  string consumed_at      = 16;
+  string consumed_by      = 17;
+}
 
 message Task {
   string id                = 1;
@@ -30,7 +111,7 @@ message Task {
   repeated int32 ports     = 8;   // 计划扫描的端口；空 = 仅常用端口
   string source            = 9;   // ui / ai / mcp / workflow / scheduler
   string idem_key          = 10;  // 幂等键
-  string status            = 12;  // pending/queued/running/paused/succeeded/failed/
+  string status            = 12;  // pending/queued/running/finalizing/paused/succeeded/failed/
                                   // cancelled/interrupted
   int32  progress          = 13;  // 0-100
   string config            = 14;  // JSON
@@ -42,10 +123,37 @@ message Task {
   string created_at        = 20;  // RFC 3339 UTC
   string started_at        = 21;
   string finished_at       = 22;
+  string result_json       = 23;  // 工具的结构化产出（有专属结果表的工具仍从专属接口读）
+  string attempt_group_id  = 24;  // 同一逻辑任务的尝试分组
+  int32  attempt_no        = 25;  // 组内尝试序号（1 起）
+  string previous_task_id  = 26;  // 直接前驱尝试
+  string trigger_kind      = 27;  // initial/manual_retry/auto_retry/re_execute
+  string spec_hash         = 28;  // 规范化执行参数摘要；历史任务可能为空
+  TaskOrigin origin        = 29;  // 结构化来源；历史任务可能没有
+  string authorization_decision_id = 30;
+  string approval_request_id       = 31;
+  string authorization_state       = 32; // unrecorded/allowed/approval_required/approved/
+                                         // rejected/expired/revoked/superseded/consumed/denied
+  string stop_state                = 33; // ""/stop_requested/stop_confirmed/stop_unconfirmed
+  string authorization_reason      = 34;
+  string stop_reason               = 35;
+  string plan_version_id           = 36;
+  string plan_step_id              = 37;
+  string plan_key                  = 38;
+  int32  plan_version_no           = 39;
+  string plan_status               = 40; // 含到期折算；未绑定为空
+  int32  plan_step_no              = 41;
+  string plan_step_key             = 42;
+  string plan_title                = 43;
+  string plan_step_title           = 44;
+  string plan_step_action          = 45;
+  string plan_baseline_id          = 46;
+  int32  plan_baseline_version     = 47;
+  string plan_content_hash         = 48;
+  string plan_step_spec_hash       = 49;
 }
 
 message CreateTaskRequest {
-  string        project_id  = 1;  // 必填
   string        parent_task_id = 2;
   string        type        = 3;  // 必填
   string        tool        = 4;  // 必填
@@ -54,6 +162,12 @@ message CreateTaskRequest {
   string        source      = 7;  // 必填
   string        idem_key    = 8;  // 幂等键，重复提交返回同一个任务
   string        config      = 9;  // JSON
+  string        request_id  = 10; // 本次创建操作的稳定请求编号（无 idem_key 时作为幂等键）
+  TaskOrigin    origin      = 11; // 来源引用
+  string        trigger_kind = 12; // 新任务固定 initial；兼容字段会校验
+  string        start_policy = 13; // manual（默认）/ auto
+  string        plan_version_id = 14; // 可选：绑定执行计划版本（须与 plan_step_id 同时提供）
+  string        plan_step_id    = 15; // 可选：绑定执行计划步骤
 }
 
 message CreateTaskResponse {
@@ -71,12 +185,12 @@ message GetTaskResponse {
 }
 
 message ListTasksRequest {
-  string      project_id = 1;  // 空 = 全部项目
   string      status     = 2;
   string      source     = 3;
   string      type       = 4;
   string      keyword    = 5;
   PageRequest page       = 6;
+  repeated string statuses = 7; // 新客户端用多值状态筛选；status 保留兼容
 }
 
 message ListTasksResponse {
@@ -85,8 +199,17 @@ message ListTasksResponse {
   Status        status = 3;
 }
 
+message ListTaskAttemptsRequest {
+  string task_id          = 1; // 按该任务所属分组查询
+  string attempt_group_id = 2; // 也可直接指定分组
+}
+
+message ListTaskAttemptsResponse {
+  repeated Task attempts = 1;
+  Status        status   = 2;
+}
+
 message WatchTasksRequest {
-  string project_id = 1;  // 空 = 订阅全部
 }
 
 // 任务状态变化事件（server-streaming）
@@ -110,6 +233,8 @@ message TaskControlResponse {
 message RetryTaskRequest {
   string id        = 1;
   bool   re_execute = 2;  // true = 重新执行（新建派生任务），false = 重试
+  string idem_key   = 3;  // 单次重试/重跑请求的幂等键；同一键重复提交返回同一条派生任务
+  string trigger_kind = 4; // 可选校验：manual_retry / re_execute
 }
 
 message RetryTaskResponse {
@@ -178,11 +303,46 @@ message GetTaskLogsResponse {
   Status           status = 2;
 }
 
+// 任务业务状态变化流水。它只记录创建、开始、取消、收尾等状态变化；
+// 进度百分比刷新不写这里，避免时间线被大量重复进度淹没。
+message TaskTransition {
+  string id          = 1;
+  string task_id     = 2;
+  int32  seq         = 3;
+  string from_status = 4;
+  string to_status   = 5;
+  string event       = 6;
+  string occurred_at = 7;
+}
+
+message ListTaskTransitionsRequest {
+  string id        = 1;
+  int32  after_seq = 2;
+  int32  limit     = 3;
+}
+
+message ListTaskTransitionsResponse {
+  repeated TaskTransition transitions = 1;
+  Status                  status      = 2;
+}
+
+// 任务结果分页读：包含 open / closed / filtered，供详情页按需加载。
+// GetTaskOutput 保留兼容旧调用；新界面不再用它一次搬完整结果与日志。
+message ListTaskResultsRequest {
+  string      id   = 1;
+  PageRequest page = 2;
+}
+
+message ListTaskResultsResponse {
+  repeated ScanResult results = 1;
+  PageResponse        page    = 2;
+  Status              status  = 3;
+}
+
 // 端口发现（2026-09-19 结果入库批次）：open 的探测产出。
 // 只返回 state='open' 的结果 —— closed / filtered 是"扫过但没发现"的证据，
 // 属任务详情页的输出，不进发现结果列表。
 message ListScanResultsRequest {
-  string      project_id = 1;  // 空 = 全部项目
   string      task_id    = 2;  // 空 = 全部任务
   PageRequest page       = 3;
 }
@@ -208,7 +368,6 @@ message Finding {
 
 // 通用发现查询：子域名等非端口产出从这里出，后续类型不再加 RPC。
 message ListFindingsRequest {
-  string      project_id   = 1;  // 空 = 全部项目
   string      task_id      = 2;  // 空 = 全部任务
   string      finding_type = 3;  // subdomain 等，空 = 全部
   PageRequest page         = 4;
@@ -235,17 +394,106 @@ message ReviewFindingResponse {
   Status  status  = 2;
 }
 
+message GetAuthorizationBaselineRequest {
+}
+
+message GetAuthorizationBaselineResponse {
+  AuthorizationBaseline         active  = 1; // 无有效基线时缺席
+  repeated AuthorizationBaseline history = 2;
+  Status                        status  = 3;
+}
+
+message CreateAuthorizationBaselineRequest {
+  repeated string allowed_actions         = 2;
+  repeated string allowed_targets         = 3;
+  string          allowed_ports           = 4;
+  repeated string approval_required_risks = 5;
+  string          not_before              = 6;
+  string          expires_at              = 7;
+  string          budget_json             = 8;
+}
+
+message CreateAuthorizationBaselineResponse {
+  AuthorizationBaseline baseline      = 1;
+  Status                status        = 2;
+  int32                 stopped_tasks = 3;
+}
+
+message RevokeAuthorizationBaselineRequest {
+  string id     = 1;
+  string reason = 2;
+}
+
+message RevokeAuthorizationBaselineResponse {
+  AuthorizationBaseline baseline      = 1;
+  Status                status        = 2;
+  int32                 stopped_tasks = 3;
+}
+
+message GetTaskAuthorizationRequest {
+  string id = 1;
+}
+
+message GetTaskAuthorizationResponse {
+  AuthorizationDecision decision          = 1;
+  ApprovalRequest       approval          = 2;
+  AuthorizationBaseline baseline          = 3; // 任务决定所引用的基线
+  AuthorizationBaseline current_baseline  = 4; // 项目当前有效基线
+  string                authorization_state  = 5;
+  string                authorization_reason = 6;
+  string                stop_state           = 7;
+  string                stop_requested_at    = 8;
+  string                stop_confirmed_at    = 9;
+  string                stop_unconfirmed_at  = 10;
+  string                stop_reason          = 11;
+  Status                status               = 12;
+  ExecutionPlan         plan                 = 13;
+  ExecutionPlanStep     plan_step            = 14;
+  string                plan_status          = 15;
+  bool                  plan_supported       = 16; // 当前核心是否支持执行计划能力
+}
+
+message ListApprovalRequestsRequest {
+  string status     = 2;
+  string task_id    = 3;
+}
+
+message ListApprovalRequestsResponse {
+  repeated ApprovalRequest approvals = 1;
+  Status                   status    = 2;
+}
+
+message DecideApprovalRequest {
+  string id      = 1;
+  bool   approve = 2;
+  string reason  = 3;
+}
+
+message DecideApprovalResponse {
+  ApprovalRequest approval = 1;
+  Status          status   = 2;
+}
+
 service TaskService {
   rpc CreateTask (CreateTaskRequest)   returns (CreateTaskResponse);
   rpc GetTask    (GetTaskRequest)      returns (GetTaskResponse);
   rpc ListTasks  (ListTasksRequest)    returns (ListTasksResponse);
+  rpc ListTaskAttempts (ListTaskAttemptsRequest) returns (ListTaskAttemptsResponse);
   rpc WatchTasks (WatchTasksRequest)   returns (stream TaskEvent);
   rpc CancelTask (TaskControlRequest)  returns (TaskControlResponse);
   rpc RetryTask  (RetryTaskRequest)    returns (RetryTaskResponse);
   rpc StartTask  (StartTaskRequest)    returns (StartTaskResponse);
   rpc GetTaskOutput (GetTaskOutputRequest) returns (GetTaskOutputResponse);
   rpc GetTaskLogs   (GetTaskLogsRequest)   returns (GetTaskLogsResponse);
+  rpc ListTaskTransitions (ListTaskTransitionsRequest) returns (ListTaskTransitionsResponse);
+  rpc ListTaskResults     (ListTaskResultsRequest) returns (ListTaskResultsResponse);
   rpc ListScanResults (ListScanResultsRequest) returns (ListScanResultsResponse);
   rpc ListFindings (ListFindingsRequest) returns (ListFindingsResponse);
   rpc ReviewFinding (ReviewFindingRequest) returns (ReviewFindingResponse);
+  rpc GetAuthorizationBaseline (GetAuthorizationBaselineRequest) returns (GetAuthorizationBaselineResponse);
+  rpc CreateAuthorizationBaseline (CreateAuthorizationBaselineRequest) returns (CreateAuthorizationBaselineResponse);
+  rpc RevokeAuthorizationBaseline (RevokeAuthorizationBaselineRequest) returns (RevokeAuthorizationBaselineResponse);
+  rpc GetTaskAuthorization (GetTaskAuthorizationRequest) returns (GetTaskAuthorizationResponse);
+  rpc ListApprovalRequests (ListApprovalRequestsRequest) returns (ListApprovalRequestsResponse);
+  rpc DecideApproval (DecideApprovalRequest) returns (DecideApprovalResponse);
 }
