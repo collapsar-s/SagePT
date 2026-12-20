@@ -1,0 +1,133 @@
+// ============================================================================
+// core/v1/asset.proto · 资产中心（第一批：端口扫描沉淀）
+//
+// 来源：设计方案 §3.8「资产中心」—— 信息探测的产出标准化后进入资产台账，
+//       它是「探测 → 漏洞」之间的中转层。
+// 2026-09-19 资产入库第一批定案：
+//   · P0-1 扫描收尾自动入库（写入在执行器收尾的同一事务，本服务只读）；
+//   · P0-2 颗粒度 = 一条「项目 + IP + 端口」= 一条资产（类型「端口」）；
+//   · P0-3 同键重扫更新而非新增；扫到关闭标「不活跃」，不删除；
+//   · P0-4 风险 / 标签第一批没有数据来源：字段先占位，界面显示「—」。
+//
+// 2026-10-02 资产类型扩采集第一批：
+//   · 类型由「端口」一种扩到**六种**（端口 / 子域名 / 域名 / IP / URL / 技术指纹）；
+//   · 去重键从固定三列 `(project_id, host, port)` 改成**按类型分派的一列 `dedup_key`**
+//     —— 原本没有端口语义的类型只能把 port 填 0 硬撑，导致同一主机名的不同类型
+//     相互撞键。P0-2 那句「颗粒度 = 项目+IP+端口」自此**只描述端口类资产**。
+//   · 详见迁移 `0029` 与 `docs/development/资产类型扩采集第一批_交付说明_V1.0.md`。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+message Asset {
+  string id             = 1;
+  string project_id     = 2;
+  string host           = 3;
+  int32  port           = 4;   // 没有端口语义的类型（域名 / IP / 指纹 …）恒为 0
+  string type           = 5;   // 端口 / 子域名 / 域名 / IP / URL / 技术指纹（设计 §6.2.4）
+  string name           = 6;   // 台账的资产名称列
+  string state          = 7;   // open=活跃 / closed=不活跃
+  string risk           = 8;   // 恒为空（无风险来源）
+  string tags           = 9;   // 恒为空（无标签来源）
+  string source_task_id = 10;  // 最近一次确认它的任务
+  string first_seen_at  = 11;  // RFC 3339 UTC（首次发现，更新不改）
+  string last_seen_at   = 12;  // RFC 3339 UTC（最近确认，重扫刷新）
+  // 2026-10-08 服务识别批起**界面真要用它了**，于是加上（这正是下面那段注释
+  // 说的"等界面真要用时再加"）：
+  //   · 「服务」资产的 value = **服务自己说的原话**（如 `SSH-2.0-OpenSSH_9.0`），
+  //     资产详情「识别产品」列直接显示它；
+  //   · 「证书」资产的 value = 证书内容 SHA-256（那是它的身份 / 去重键），
+  //     界面目前不显示，但**不再是"没有消费者的死字段"**。
+  string value          = 13;  // 资产的值（语义按类型而定，见上）
+  // ⚠️ 加字段前那版注释（保留备查，说明为什么当初没加）：
+  //    「没有 `value` 字段：存储层有这一列（关系链将来按它连节点），但**界面现在
+  //      用不到它** —— 类型 + 名称 + 主机三样已经能把每类资产显示清楚。加一个没有
+  //      消费者的字段 = 死字段。等界面真要用时再加（那会连带一次 proto 代码生成）。」
+  //    → 服务识别批就是那个"界面真要用"的时刻。
+}
+
+message ListAssetsRequest {
+  string      project_id = 1;  // 空 = 全部项目
+  string      state      = 2;  // open / closed，空 = 全部
+  string      keyword    = 3;  // 匹配名称 / 主机 / 编号
+  PageRequest page       = 4;
+}
+
+message ListAssetsResponse {
+  repeated Asset assets  = 1;
+  PageResponse   page    = 2;
+  Status         status  = 3;
+}
+
+// AssetChange 是资产变化流水的一行（2026-09-19 变化记录批次）。
+// 记的是**真实转换**：重扫刷新（open→open）、关门后反复扫（closed→closed）不记。
+message AssetChange {
+  string id             = 1;
+  string asset_id       = 2;
+  string asset_name     = 3;   // JOIN 资产表带出的显示名（host:port）
+  string project_id     = 4;
+  string change_type    = 5;   // added=首次发现 / state_changed=状态变化
+  string before_value   = 6;   // 状态代号；首次发现为空串（界面显示「—」）
+  string after_value    = 7;   // 状态代号 open / closed
+  string source_task_id = 8;   // 造成这次变化的任务
+  string changed_at     = 9;   // RFC 3339 UTC
+}
+
+message ListAssetChangesRequest {
+  string      project_id  = 1;  // 空 = 全部项目
+  string      change_type = 2;  // added / state_changed，空 = 全部
+  PageRequest page        = 3;
+}
+
+message ListAssetChangesResponse {
+  repeated AssetChange changes = 1;
+  PageResponse         page   = 2;
+  Status               status = 3;
+}
+
+// AssetRelation 是资产关系链的一行（2026-10-08 关系链批，迁移 0030）。
+//
+// 一条**有向边**：`from_asset → to_asset`。两端都带**显示名与类型** ——
+// 界面直接渲染，不用为了显示再查一次资产表。
+//
+// ⚠️ 关系代号是**落库代号**（`domain_to_ip` / `ip_to_port` / `port_to_service` /
+// `domain_to_subdomain` / `subdomain_to_technology` / `domain_to_cert` / `ip_to_cert`），
+// 界面侧经 `mapping.ASSET_RELATION_TYPE` 翻中文（认不得的原样透出）。
+message AssetRelation {
+  string id              = 1;
+  string project_id      = 2;
+  string from_asset_id   = 3;
+  string from_asset_name = 4;   // 起点资产的显示名（JOIN 带出）
+  string from_asset_type = 5;
+  string to_asset_id     = 6;
+  string to_asset_name   = 7;   // 终点资产的显示名（JOIN 带出）
+  string to_asset_type   = 8;
+  string relation_type   = 9;
+  string source_task_id  = 10;  // 造成这条边的任务（追溯"哪次扫出来的"）
+  string first_seen_at   = 11;  // RFC 3339 UTC（首次连上，更新不改）
+  string last_seen_at    = 12;  // RFC 3339 UTC（最近确认，重扫刷新）
+}
+
+message ListAssetRelationsRequest {
+  string project_id = 1;  // 空 = 全部项目
+}
+
+message ListAssetRelationsResponse {
+  repeated AssetRelation relations = 1;
+  // ⚠️ 服务端**最多返回 500 条**（`maxRelationsPerQuery`）。列表被截断时
+  //    `total` 仍是**真实总数** —— 界面据此写「共 N 条，本页显示 M 条」，
+  //    **不做静默截断**。
+  int64  total  = 2;
+  Status status = 3;
+}
+
+service AssetService {
+  rpc ListAssets (ListAssetsRequest) returns (ListAssetsResponse);
+  rpc ListAssetChanges (ListAssetChangesRequest) returns (ListAssetChangesResponse);
+  rpc ListAssetRelations (ListAssetRelationsRequest) returns (ListAssetRelationsResponse);
+}

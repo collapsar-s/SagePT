@@ -1,0 +1,139 @@
+// ============================================================================
+// core/v1/report.proto · 报告完整形态（程序生成 PDF + 防伪签名 + 台账）
+//
+// 来源：设计方案 V6.2 §6.2.6（子模块五：报告）、D-08（PDF 由 Go 原生能力
+//      生成，不引浏览器内核）、D-31（完整性：文件 + .sha256 + HMAC + 台账 +
+//      链头序号绑定）、C-21（MD/HTML/PDF 三格式，不做 Word/PPT）；
+//      需求_报告PDF_双栏清单 V1.0（2026-10-01 四条 P0 已确认）。
+//
+// ── 本服务做什么 ─────────────────────────────────────────────────────────
+//
+//   报告的三种格式（md / html / pdf）都从这一个入口落盘 + 留底：
+//
+//     界面侧组装结构化内容（红线：报告在界面侧生成 —— 本契约不收"模板"，
+//     收的是拼好的块；模板注入面因此不存在）
+//       → GenerateReport：核心写文件 + .sha256 侧车 + HMAC 签名（复用审计链
+//         密钥）+ reports 台账行（chain_seq = 生成时链头序号）+ 审计三段式
+//       → ListReports：项目内台账（P0-3 页签数据源）
+//       → VerifyReport：重新算哈希与 HMAC —— 文件被动过一个字都能验出。
+//
+// ── 硬口径 ───────────────────────────────────────────────────────────────
+//
+//   1) **台账唯一写者**：reports 表只有 CreateReportTx 一条路（静态断言咬红
+//      绕行）；台账行不删不改 —— 留底的价值在不可变。
+//   2) **HMAC 只在核心**：密钥是审计链密钥（runtime/audit.key），界面侧永不
+//      见到密钥，也永不自己算签名 —— 签名与台账只能在核心发生。
+//   3) **文件路径信任调用方**：另存为选哪写哪（本地单用户应用口径）；
+//      目录不可写 / 磁盘满 → 生成失败如实报错，不出半截文件、不记台账。
+//   4) **列表为空不写文件**（沿用 T-06 口径）：项目详情未装载不出报告。
+//
+//   ❌ **刻意不声明**（声明了就是假入口）：报告删除（留底不可变，要"删"就
+//      别生成）；重新生成（界面侧再走一次 GenerateReport 即可，不是核心语义）；
+//      Word/PPT（C-21 裁定不做）；模板管理（P0-4 裁定：章节组装维持现状，
+//      不引入模板系统）。
+// ============================================================================
+
+syntax = "proto3";
+
+package core.v1;
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+import "core/v1/common.proto";
+
+// ── 结构化内容（界面侧组装 → pdf 由核心渲染；md/html 由界面渲染成文后走
+//    text_payload 直通）──────────────────────────────────────────────────
+
+// ReportTable 一张表格（等宽列；单元格由核心排版换行）。
+message ReportTable {
+  repeated string columns = 1;
+  repeated ReportRow rows = 2;
+}
+
+// ReportRow 表格一行（单元格数 ≤ columns；短了按空串补）。
+message ReportRow {
+  repeated string cells = 1;
+}
+
+// ReportBlock 一种内容块。kind 决定怎么画：
+//   heading（节标题）/ sub（小节）/ para（段落）/ bullet（列表项）/
+//   meta（抬头键值行）/ rule（分隔线）/ table / code（证据/命令块）。
+// ⚠️ 这是**显示语义**不是模板语言 —— 没有变量、没有控制流，注入面为零。
+message ReportBlock {
+  string kind = 1;
+  string text = 2;              // 除 code/table 外的正文
+  string code = 3;              // kind=code 的正文（原样换行）
+  string code_title = 4;        // kind=code 的小标题（如「证据 · HTTP 请求」）
+  ReportTable table = 5;        // kind=table
+}
+
+// ReportContent PDF 渲染的完整输入。
+message ReportContent {
+  string title = 1;
+  repeated string meta_lines = 2;   // 封面抬头键值行
+  repeated ReportBlock blocks = 3;
+}
+
+// ── 生成 / 台账 / 校验 ───────────────────────────────────────────────────
+
+message GenerateReportRequest {
+  string project_id = 1;        // 必填（台账按项目归属）
+  string title = 2;             // 报告标题（文件抬头与台账显示）
+  string format = 3;            // md / html / pdf
+  string file_path = 4;         // 使用者另存为所选的绝对路径
+  string text_payload = 5;      // md / html：界面侧渲染好的完整文本
+  ReportContent content = 6;    // pdf：结构化内容（核心侧渲染）
+}
+
+message GenerateReportResponse {
+  Status status = 1;
+  ReportRecord record = 2;      // 成功时 = 落库的那条台账
+}
+
+// ReportRecord 一条台账。verify 字段不在台账里 —— 它是 Verify 的即时结论，
+// 放这里是为了 List/Verify 共用一条消息形状（verify_status 只在
+// VerifyReport 响应里有意义，List 里恒为空串）。
+message ReportRecord {
+  string id = 1;
+  string project_id = 2;
+  string title = 3;
+  string format = 4;
+  string file_path = 5;
+  string file_sha256 = 6;
+  string file_hmac = 7;
+  int64 chain_seq = 8;
+  string created_at = 9;
+  string verify_status = 10;    // ok / file_missing / hash_mismatch / hmac_mismatch
+}
+
+message ListReportsRequest {
+  string project_id = 1;
+  PageRequest page = 2;
+}
+
+message ListReportsResponse {
+  Status status = 1;
+  repeated ReportRecord reports = 2;
+  int64 total = 3;
+}
+
+message VerifyReportRequest {
+  string report_id = 1;         // 按台账行校验（读它记录的路径与指纹）
+}
+
+message VerifyReportResponse {
+  Status status = 1;
+  ReportRecord record = 2;      // 台账行原样带回（界面刷新用）
+  string verify_status = 3;     // ok / file_missing / hash_mismatch / hmac_mismatch
+}
+
+// ReportService 报告完整形态（第 16 个 gRPC 服务；§6.2.8 依赖清单里的 ReportService）。
+service ReportService {
+  // GenerateReport 生成报告：写文件 + .sha256 侧车 + HMAC + 台账（同一事务语义：
+  // 文件写不进 → 台账不记；台账记不上 → 返回失败，调用方知道文件是"没留底的"）。
+  rpc GenerateReport(GenerateReportRequest) returns (GenerateReportResponse);
+  // ListReports 项目内报告台账（created_at 倒序）。
+  rpc ListReports(ListReportsRequest) returns (ListReportsResponse);
+  // VerifyReport 完整性校验：文件在不在、SHA-256 对不对、HMAC 对不对，三态如实。
+  rpc VerifyReport(VerifyReportRequest) returns (VerifyReportResponse);
+}

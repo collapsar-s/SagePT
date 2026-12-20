@@ -1,0 +1,328 @@
+// ============================================================================
+// core/v1/system.proto · 系统
+//
+// 来源：设计方案 V6.2 §8.1 的 SystemService 方法表：
+//   HealthCheck / GetConfig / UpdateConfig / ReloadConfig / BackupData（stream）/ RestoreData
+//   + GetStorageUsage（★ C-45 增补，2026-10-13：§7.7.2「磁盘配额」那一行要的取数）
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+message ComponentHealth {
+  string name    = 1;  // core / database / audit / ai / rag / outbound
+  bool   healthy = 2;
+  string note    = 3;  // 不正常时的原因
+}
+
+message HealthCheckRequest {}
+
+message HealthCheckResponse {
+  bool   healthy         = 1;
+  string version         = 2;
+  string started_at      = 3;  // RFC 3339 UTC
+  repeated ComponentHealth components = 4;
+  // 审计链三态校验结果：VALID / KEY_MISMATCH / TAMPERED（§5.4.5）。
+  // 三态必须分开上报 —— 混成一个"失败"会让用户无法正确处置。
+  string audit_chain_state = 5;
+  Status status          = 6;
+  // 本进程可执行文件的 SHA-256（构建指纹）。启动时算定，进程活着期间磁盘上
+  // 的二进制被重编也不会跟着变 —— 界面拿它与磁盘上的核心程序比对，
+  // 不一致 = 跑着的多半是旧编译（2026-10-07 真机踩到：GUI 连了几天前启动的
+  // 旧进程，新方法在旧进程上全是 unknown method）。空串 = 旧编译（本字段
+  // 之前构建的核心不会有值），界面同样按"请重启应用"处理。
+  string build_fingerprint = 7;
+}
+
+message GetConfigRequest {
+  // ★ 2026-10-13 新增：要读取的**配置项键**。
+  //   为空 = 只回下面那四个运行期事实（**保持旧行为**，既有调用方不受影响）。
+  //
+  //   ⚠️ 响应里**只回"库里真有"的键** —— 界面靠这一点区分
+  //   「没设过（跟随出厂默认）」与「设过、值是空串」。这两件事含义相反，
+  //   合并成一个"读到空"就没法如实显示（本项目"两份含义相反的东西绝不合并"）。
+  repeated string keys = 1;
+}
+
+message GetConfigResponse {
+  string endpoint             = 1;  // 实际监听地址，必须恒为 127.0.0.1:*
+  string data_root            = 2;
+  string audit_chain_head     = 3;  // 当前链头 seq:record_hash
+  int64  audit_records        = 4;
+  Status status               = 5;
+  // ★ 2026-10-13 新增：请求的 keys 里**真正存在**的那些（键 → 值）。
+  //   某个键不在这里 = **没设过**（不是错误，也不回默认值 —— 默认值由调用方自己知道）。
+  map<string, string> settings = 6;
+}
+
+message UpdateConfigRequest {
+  map<string, string> entries = 1;
+  int64 expected_version      = 2;  // 乐观锁；0 = 不校验
+}
+
+message UpdateConfigResponse {
+  int64  version = 1;
+  Status status  = 2;
+}
+
+// ★ 2026-10-26 新增：删除配置项 = 「恢复出厂默认」的实现通道。
+//
+//   为什么需要删除而不是"写回默认值"：写回默认值会在 settings 表里**留下一个
+//   值恰好等于默认值的行** —— 界面从此把它显示成「已自定义」，而且将来核心改了
+//   出厂默认时，这行会把旧默认**钉死**（静默漂移）。删掉行才是真的回到
+//   「没设过 → 跟随出厂默认」（GetConfig 的契约：不在 map 里 = 没设过）。
+message DeleteConfigRequest {
+  // 要删除（回到出厂默认）的配置项键。
+  //
+  // ⚠️ 核心侧按**白名单**拒绝白名单外的键：settings 表里还住着 API 密钥、
+  //    外挂工具绑定、第三方集成开关、预置种子标记等**不是界面配置**的键，
+  //    一个"任意删"的 RPC 对它们是灾难（一个客户端 bug 就能清掉密钥台账）。
+  repeated string keys = 1;
+}
+
+message DeleteConfigResponse {
+  // 白名单内、且库里**真有**而删掉的键。不认识的键会让整个调用被拒；
+  // 白名单内但本来就没设过的键不算删除（删除是幂等的）。
+  repeated string deleted = 1;
+  Status status           = 2;
+}
+
+// ★ 2026-10-25 新增：重置业务库（「危险操作」卡的接真通道）。
+//
+//   范围在核心侧**白名单钉死**（见 server/business_reset.go）：只清
+//   项目 / 资产 / 漏洞 / 任务及其派生数据；审计链（独立库）、知识库、
+//   配置与密钥、技能 / POC / 智能体 / 工具库、工作流定义、AI 会话
+//   **一律不动** —— 界面承诺什么、核心就清什么，不许"顺手多清"。
+message ResetBusinessDataRequest {
+  // ★ 2026-10-25 二批：恢复出厂档。
+  //   false = 只清项目 / 资产 / 漏洞 / 任务及其派生数据（原「重置业务库」口径）；
+  //   true  = **全表清空**（工作流 / 技能 / POC / 智能体 / AI 会话 / 知识库 /
+  //           配置与密钥一并清）+ 尽力清一遍向量库孤儿 —— 重启后即是全新工具。
+  //   审计链（独立库）两种档都不碰 —— 合规留痕硬要求。
+  bool factory = 1;
+}
+
+message ResetBusinessDataResponse {
+  // 表名 → 该表删除的行数。如实登账：重置动了哪几张、各几行，
+  // 界面原样展示、审计链原样记录（不许只报一个总数糊过去）。
+  map<string, int64> deleted = 1;
+  // 删除行数总和（= deleted 各值之和）。
+  int64 total = 2;
+  Status status = 3;
+  // 仅 factory 档有意义：是否顺带把向量库的孤儿向量清干净了
+  //（AI 进程在 → true；AI 不在 → false，向量残留等恢复 / 重建前对账清理，
+  //  这是"尽力而为 + 如实回报"，不算失败）。
+  bool vector_swept = 4;
+}
+
+message ReloadConfigRequest {}
+
+message ReloadConfigResponse {
+  Status status = 1;
+}
+
+message BackupDataRequest {
+  string dest_dir = 1;
+}
+
+message BackupDataProgress {
+  int32  percent = 1;
+  string current = 2;  // 正在备份的对象
+  bool   done    = 3;  // 最后一帧：true，此时 path 有效
+  string path    = 4;  // 备份产物路径（仅 done 时有效）
+  Status status  = 5;  // 出错时带错误码；成功时 code 为空
+}
+
+message RestoreDataRequest {
+  // 要恢复的**备份文件名**（`backups/` 目录下的 `backup-*.zip`）。
+  // ⚠️ 只接受文件名不接受路径：恢复会整体覆盖数据目录里的库文件，
+  //    收一个任意路径等于给"覆盖任意文件"开了门 —— 一律拒绝。
+  string backup_path = 1;
+}
+
+message RestoreDataResponse {
+  Status status = 1;
+  // true = 已通过校验并**暂存**（见下）。恢复刻意不热生效：运行中换库文件
+  // 会撞上"内存里的旧密钥 / 打开的旧连接"，恢复这种事正确性优先 ——
+  // 暂存后由**下一次核心启动**在开库之前换文件（ApplyPendingRestore），
+  // 界面据此提示"重启应用生效"。
+  bool   staged           = 2;
+  // 恒与 staged 成对出现（true），界面照它提示重启。
+  bool   restart_required = 3;
+  // 一句人话，直接可展示（暂存成功 / 失败原因）。
+  string message          = 4;
+  // 恢复前**自动备份当前数据**生成的备份文件名（后悔药）；空 = 未生成（失败）。
+  string pre_backup       = 5;
+}
+
+// ---------------------------------------------------------------- 备份文件（★ 2026-10-25 接真）
+
+message BackupFile {
+  string name       = 1;  // 文件名（backup-<UTC时间戳>.zip），backups/ 目录内
+  int64  bytes      = 2;
+  // 创建时间（RFC 3339 UTC）—— 取自文件名里的时间戳（不是 mtime，防拷贝漂移）。
+  string created_at = 3;
+}
+
+message ListBackupsRequest {}
+
+message ListBackupsResponse {
+  repeated BackupFile items = 1;  // 新的在前
+  // 备份目录（相对数据根，恒为 backups/）与保留份数策略（产品定义，超过自动删最旧）。
+  string target = 2;
+  int32  kept   = 3;
+  Status status = 4;
+}
+
+message DeleteBackupRequest {
+  string name = 1;  // 只接受 backups/ 目录内的备份文件名（同 RestoreDataRequest 的约束）
+}
+
+message DeleteBackupResponse {
+  Status status = 1;
+}
+
+// ---------------------------------------------------------------- 存储占用（★ C-45）
+
+message GetStorageUsageRequest {}
+
+// StorageUsage 是**一处存储的实测占用与自身可用性**。
+//
+// ⚠️ 这里只回**事实**：字节数、量没量到、健不健康。**不回中文名、不回配额** ——
+//    中文名与「上限策略」都是**产品定义**，归界面侧（`app/.../specs/settings.py`）。
+//    核心给代号（key），界面负责翻 —— 与全平台"核心给事实、界面做翻译"同一条边界。
+message StorageUsage {
+  // 存储代号，与界面 SPEC 的 key 一一对应（有跨语言静态断言守着）：
+  //   business（业务库）/ audit（审计链）/ vector（向量库）/ files（文件目录）
+  string key = 1;
+  // 实测占用（字节）。
+  // ⚠️ **measurable=false 时本字段无意义**，界面必须显示「—」而不是 0 ——
+  //    "量不到"与"真的是 0 字节"是两回事（全平台「查不到显示「—」不显示 0」）。
+  int64 bytes = 2;
+  // 是否真的量到了（目录不存在 / 读不了 → false）。
+  bool measurable = 3;
+  // 该存储自身是否可用：业务库试查一次、审计链校验哈希链、
+  // 向量库与文件目录看目录在不在且读得动。
+  bool healthy = 4;
+  // 不健康时的人话原因（直接可展示）；健康时为空串。
+  string note = 5;
+  // 这一桶**量的是哪里**（相对数据根，如 `database/`、`audit/`、`vectors/`）——
+  // 是核心实测时用的路径，不是界面拼出来的。
+  // 「文件目录」是"其余全部"，这里给实际被计入的顶层目录（`、` 分隔，最多 4 项 + 等）；
+  // 一个都没有时是空串，界面就只显示技术形态、不显示这一行。
+  string path = 6;
+}
+
+message GetStorageUsageResponse {
+  // 固定四项、顺序固定（business / audit / vector / files）；
+  // 单项量不到**不会**从列表里消失 —— 缺位与"量不到"是两种事实，不能混着报。
+  repeated StorageUsage items = 1;
+  Status status = 2;
+}
+
+// ---------------------------------------------------------------- 日志文件（★ 2026-10-23）
+
+// LogFileInfo 是**一个真实存在的日志文件**的实测元数据。
+//
+// ⚠️ 只回事实：名字、大小、最后写入、能不能写。
+//    "该叫什么中文名 / 该不该显示这一行"是产品定义，归界面。
+// ⚠️ 本批**不读文件内容** —— 内容检索是独立能力（按组件/级别/时间/关键字筛，
+//    服务端分页），没做完之前不给假接口。
+message LogFileInfo {
+  string name       = 1;  // core-2026-10-23.log
+  // 组件代号：core / ai / app（与界面 SPEC 的 key 一一对应）。
+  // 目录名即代号 —— 不另设映射表，避免"目录叫这个、代号叫那个"。
+  string component  = 2;
+  int64  bytes      = 3;
+  string updated_at = 4;  // RFC 3339
+  // 现在还能不能往这个文件写（权限 / 磁盘满 → false）。
+  // 不能写时 note 给人话原因；界面要把"写不进去"当异常展示，
+  // 而不是当"日志少了几天"去猜。
+  bool   writable   = 5;
+  string note       = 6;
+  // 该组件当前生效的日志级别（DEBUG / INFO / WARN / ERROR）。
+  // ⚠️ 空串 = **核心不知道**（例如界面进程自己定的级别，核心不掌握）。
+  //    界面必须显示「—」而不是猜一个 —— "不知道"与"是 INFO"不能混。
+  string level      = 7;
+}
+
+message ListLogFilesRequest {}
+
+message ListLogFilesResponse {
+  // 按 组件 → 文件修改时间倒序 排列（最近写的在最前），核心排好，界面照序渲染。
+  repeated LogFileInfo files = 1;
+  // 日志根目录的**绝对路径**（`<data-root>/logs`）。
+  // 页面要显示"位置在哪"、还要能"打开目录"—— 都由核心给，界面不自己拼
+  // （拼一次就多一份口径，数据根被环境变量改过之后必然漂）。
+  string root   = 2;
+  Status status = 3;
+}
+
+// ---------------------------------------------------------------- 日志内容（★ 2026-10-24）
+
+// LogLine 是一行**已解析**的日志。
+//
+// ⚠️ 这里回的是**解析后的三要素**（时间 / 级别 / 正文），不是原始行 ——
+//    原始行的时间与级别格式是"写日志的人"定的，界面不该再解析一遍
+//    （解析规则有两份，就一定会有一天两边不一致）。
+message LogLine {
+  string time      = 1;  // RFC 3339
+  // DEBUG / INFO / WARN / ERROR；解析不出级别时是空串（界面按普通正文渲染）。
+  string level     = 2;
+  string component = 3;  // core / ai / app
+  // 正文：**已去掉时间与级别前缀**。保留 `[core]` / `[ai]` 这类组件内标识。
+  string message   = 4;
+  string file      = 5;  // 来自哪个文件（同一天切了片时能看出分界）
+}
+
+message QueryLogsRequest {
+  // 空串 = 全部组件。
+  string component = 1;
+  // **最低级别**（含）：`WARN` = 只要 WARN 与 ERROR；空串 = 不限。
+  // ⚠️ 不是"等于"—— 一个筛选项叫「警告及以上」却把 ERROR 滤掉，是缺陷。
+  string level   = 2;
+  // 关键字，**不区分大小写**，匹配正文（含组件标识）。空串 = 不限。
+  string keyword = 3;
+  // 最多回几条（默认 200，上限由核心夹住）。
+  int32  limit   = 4;
+  // ★ 2026-10-24（实时跟随用）：只回**严格晚于**这个时刻的行，RFC 3339。
+  //
+  // 空串 = 不限（首次查询 / 手动刷新走这一支）。
+  // ⚠️ 语义是 `> since` 而不是 `>=`：界面拿"上一次最后一条的时间"当下次起点，
+  //    `>=` 会把那条重复吐一遍，跟随起来每 2 秒多一行重复日志。
+  // ⚠️ 解析不出来时**当作没给**（退回全量）—— 一个坏时间戳不该让日志页空掉。
+  string since   = 5;
+}
+
+message QueryLogsResponse {
+  // 按**时间正序**（最早在前），界面直接从上往下渲染 —— 日志要顺着读。
+  repeated LogLine lines = 1;
+  // 这次实际扫过多少行（用于如实说明"看的是什么范围"）。
+  int32 scanned = 2;
+  // 是否因为**只读了文件尾部**而漏掉了更早的内容（true = 界面上要明说）。
+  bool  truncated = 3;
+  // 一句人话，直接可展示；没什么要说的就是空串。
+  // 例如「三个组件的日志目录都还没建」——与「筛出来 0 条」是两件事。
+  string note = 4;
+  Status status = 5;
+}
+
+service SystemService {
+  rpc HealthCheck     (HealthCheckRequest)     returns (HealthCheckResponse);
+  rpc GetConfig       (GetConfigRequest)       returns (GetConfigResponse);
+  rpc UpdateConfig    (UpdateConfigRequest)    returns (UpdateConfigResponse);
+  rpc DeleteConfig    (DeleteConfigRequest)    returns (DeleteConfigResponse);
+  rpc ResetBusinessData (ResetBusinessDataRequest) returns (ResetBusinessDataResponse);
+  rpc ReloadConfig    (ReloadConfigRequest)    returns (ReloadConfigResponse);
+  rpc BackupData      (BackupDataRequest)      returns (stream BackupDataProgress);
+  rpc RestoreData     (RestoreDataRequest)     returns (RestoreDataResponse);
+  rpc ListBackups     (ListBackupsRequest)     returns (ListBackupsResponse);
+  rpc DeleteBackup    (DeleteBackupRequest)    returns (DeleteBackupResponse);
+  rpc GetStorageUsage (GetStorageUsageRequest) returns (GetStorageUsageResponse);
+  rpc ListLogFiles    (ListLogFilesRequest)    returns (ListLogFilesResponse);
+  rpc QueryLogs       (QueryLogsRequest)       returns (QueryLogsResponse);
+}

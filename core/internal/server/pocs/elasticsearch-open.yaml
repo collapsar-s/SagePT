@@ -1,0 +1,19 @@
+# 预置规则 · Elasticsearch 未授权访问（集群健康）
+#
+# 命中判据：状态码 200 **且**响应体含 「cluster_name」 字段 —— `/_cluster/health` 的固定字段。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-elasticsearch-open
+type: declarative-http
+severity: medium
+steps:
+  - name: fetch-es-health
+    request:
+      method: GET
+      path: "/_cluster/health"
+    match:
+      - type: status
+        value: 200
+      - type: body_regex
+        value: '"cluster_name"\s*:'

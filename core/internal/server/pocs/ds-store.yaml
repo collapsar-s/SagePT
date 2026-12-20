@@ -1,0 +1,19 @@
+# 预置规则 · Mac 元数据泄露（.DS_Store 可读）
+#
+# 命中判据：状态码 200 **且**响应体含魔数 `Bud1` —— `.DS_Store` 文件头的固定字节。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-ds-store
+type: declarative-http
+severity: low
+steps:
+  - name: fetch-ds-store
+    request:
+      method: GET
+      path: "/.DS_Store"
+    match:
+      - type: status
+        value: 200
+      - type: contains
+        value: 'Bud1'

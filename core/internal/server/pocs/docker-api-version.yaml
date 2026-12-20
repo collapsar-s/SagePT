@@ -1,0 +1,19 @@
+# 预置规则 · Docker API 未授权访问
+#
+# 命中判据：状态码 200 **且**响应体含 「ApiVersion」 字段 —— Docker Engine API 的版本响应。该接口未授权可达时，等同于把宿主机交给对方，所以定成高危。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-docker-api-version
+type: declarative-http
+severity: high
+steps:
+  - name: fetch-docker-version
+    request:
+      method: GET
+      path: "/version"
+    match:
+      - type: status
+        value: 200
+      - type: body_regex
+        value: '"ApiVersion"\s*:'

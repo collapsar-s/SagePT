@@ -1,0 +1,251 @@
+// ============================================================================
+// core/v1/task.proto · 任务中心
+//
+// 来源：设计方案 V6.2 §8.1 的 TaskService 方法表：
+//   CreateTask / GetTask / ListTasks / WatchTasks（stream）/ CancelTask / RetryTask
+//   （PauseTask / ResumeTask 已撤：★ 2026-10-25「任务调度与控制批」，
+//    它们是没有执行机制支撑的幽灵动作，理由见任务包 statemachine.go 的 Action 注释）
+//   + StartTask / GetTaskOutput（2026-09-19 执行器第一批追加：
+//     「手动开始执行」P0-2 定案；任务产出读取）
+//   + GetTaskLogs（★ 2026-10-26「实时输出」批追加：执行日志**增量读**，
+//     界面任务详情在运行期间按 seq 跟着取新行）
+// 字段来源：§7.3.4 的 tasks 表（逐字段对应）。
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+message Task {
+  string id                = 1;
+  string project_id        = 2;
+  string parent_task_id    = 3;
+  string retry_of          = 4;
+  string type              = 5;
+  string tool              = 6;
+  string target            = 7;
+  repeated int32 ports     = 8;   // 计划扫描的端口；空 = 仅常用端口
+  string source            = 9;   // ui / ai / mcp / workflow / scheduler
+  string idem_key          = 10;  // 幂等键
+  string status            = 12;  // pending/queued/running/paused/succeeded/failed/
+                                  // cancelled/interrupted
+  int32  progress          = 13;  // 0-100
+  string config            = 14;  // JSON
+  string result_summary    = 15;  // JSON：端口数 / 服务数 / 漏洞数
+  int32  committed_batches = 16;  // 已成功提交的批次数
+  int32  total_batches     = 17;  // 总批次数（运行时确定）
+  bool   result_complete   = 18;  // true = 全部批次提交完成
+  string error             = 19;  // JSON：{code, message, details}
+  string created_at        = 20;  // RFC 3339 UTC
+  string started_at        = 21;
+  string finished_at       = 22;
+}
+
+message CreateTaskRequest {
+  string        project_id  = 1;  // 必填
+  string        parent_task_id = 2;
+  string        type        = 3;  // 必填
+  string        tool        = 4;  // 必填
+  string        target      = 5;  // 必填
+  repeated int32 ports      = 6;
+  string        source      = 7;  // 必填
+  string        idem_key    = 8;  // 幂等键，重复提交返回同一个任务
+  string        config      = 9;  // JSON
+}
+
+message CreateTaskResponse {
+  Task   task   = 1;
+  Status status = 2;
+}
+
+message GetTaskRequest {
+  string id = 1;
+}
+
+message GetTaskResponse {
+  Task   task   = 1;
+  Status status = 2;
+}
+
+message ListTasksRequest {
+  string      project_id = 1;  // 空 = 全部项目
+  string      status     = 2;
+  string      source     = 3;
+  string      type       = 4;
+  string      keyword    = 5;
+  PageRequest page       = 6;
+}
+
+message ListTasksResponse {
+  repeated Task tasks  = 1;
+  PageResponse  page   = 2;
+  Status        status = 3;
+}
+
+message WatchTasksRequest {
+  string project_id = 1;  // 空 = 订阅全部
+}
+
+// 任务状态变化事件（server-streaming）
+message TaskEvent {
+  string task_id     = 1;
+  string status      = 2;
+  int32  progress    = 3;
+  string ts_utc      = 4;
+  string error_code  = 5;
+}
+
+message TaskControlRequest {
+  string id = 1;
+}
+
+message TaskControlResponse {
+  Task   task   = 1;
+  Status status = 2;
+}
+
+message RetryTaskRequest {
+  string id        = 1;
+  bool   re_execute = 2;  // true = 重新执行（新建派生任务），false = 重试
+}
+
+message RetryTaskResponse {
+  Task   task   = 1;
+  Status status = 2;
+}
+
+// 执行器第一批（P0-2 定案 2026-09-19）：等待中的任务由使用者**手动开始执行**。
+// 与 Cancel/Pause/Resume 同形状：只带任务 id，合法性由后台状态机单点判定。
+message StartTaskRequest {
+  string id = 1;
+}
+
+message StartTaskResponse {
+  Task   task   = 1;
+  Status status = 2;
+}
+
+// 单条探测结果（scan_results 表逐行对应）。
+message ScanResult {
+  string id         = 1;
+  string task_id    = 2;
+  string project_id = 3;
+  string host       = 4;
+  int32  port       = 5;
+  string state      = 6;   // open / closed / filtered
+  string scanned_at = 7;   // RFC 3339 UTC
+  // 以下两字段为发现结果页签（ListScanResults）附带，GetTaskOutput 不填：
+  string target     = 8;   // 来源任务的目标（JOIN tasks 带出）
+  string asset_id   = 9;   // 已入库对应的资产编号；空 = 未入库（LEFT JOIN assets）
+}
+
+// 执行日志一行（task_logs 表逐行对应）。
+message TaskLog {
+  int32  seq       = 1;
+  string line      = 2;
+  string logged_at = 3;   // RFC 3339 UTC
+}
+
+// 任务产出：扫描结果 + 执行日志，一次取回。
+// 单独成 RPC 而不是塞进 Task 消息 —— 结果可能很多行，
+// 详情页要的时候才取，列表页永远不背这份重量。
+message GetTaskOutputRequest {
+  string id = 1;
+}
+
+message GetTaskOutputResponse {
+  repeated ScanResult results = 1;
+  repeated TaskLog    logs    = 2;
+  Status              status  = 3;
+}
+
+// 执行日志**增量读**（★ 2026-10-26「实时输出」批）。
+//
+// 为什么单独一个 RPC，而不是给 GetTaskOutput 加参数：跟随日志只需要"新的那几行"，
+// 而 GetTaskOutput 会连带把扫描结果一起查出来（全端口扫描是几万行）——
+// 每 1.5 秒搬一次全量结果，纯属浪费。
+message GetTaskLogsRequest {
+  string id        = 1;  // 任务编号
+  int32  after_seq = 2;  // 只要 seq **大于**它的行；0 = 从头
+  int32  limit     = 3;  // 最多几条；<=0 = 不限制
+}
+
+message GetTaskLogsResponse {
+  repeated TaskLog logs   = 1;
+  Status           status = 2;
+}
+
+// 端口发现（2026-09-19 结果入库批次）：open 的探测产出。
+// 只返回 state='open' 的结果 —— closed / filtered 是"扫过但没发现"的证据，
+// 属任务详情页的输出，不进发现结果列表。
+message ListScanResultsRequest {
+  string      project_id = 1;  // 空 = 全部项目
+  string      task_id    = 2;  // 空 = 全部任务
+  PageRequest page       = 3;
+}
+
+message ListScanResultsResponse {
+  repeated ScanResult results = 1;
+  PageResponse        page    = 2;
+  Status              status  = 3;
+}
+
+// 通用发现记录（findings 表逐行对应；0010 迁移）。
+// 端口发现不走这里 —— 它们是 scan_results 的 open 行（见 ListScanResults）。
+message Finding {
+  string id            = 1;
+  string task_id       = 2;
+  string project_id    = 3;
+  string finding_type  = 4;  // subdomain（第一批唯一；后续 dns_record 等另加）
+  string value         = 5;  // 发现值，如 www.example.com
+  string source_target = 6;  // 来源任务的目标
+  string ingest_state  = 7;  // pending / ingested / ignored（复核走 ReviewFinding）
+  string found_at      = 8;  // RFC 3339 UTC
+}
+
+// 通用发现查询：子域名等非端口产出从这里出，后续类型不再加 RPC。
+message ListFindingsRequest {
+  string      project_id   = 1;  // 空 = 全部项目
+  string      task_id      = 2;  // 空 = 全部任务
+  string      finding_type = 3;  // subdomain 等，空 = 全部
+  PageRequest page         = 4;
+}
+
+message ListFindingsResponse {
+  repeated Finding findings = 1;
+  PageResponse     page     = 2;
+  Status           status   = 3;
+}
+
+// 人工复核发现结果（结果收尾批次）：
+//   state = ingested → 确认入库（子域名同时沉淀为一条「子域名」资产）；
+//   state = ignored  → 忽略（误报 / 不关注）。
+// 只允许 pending → ingested / ignored；已复核的发现不能在本入口改判
+//（撤销复核属后续批次）——规则单点在核心，界面只透传。
+message ReviewFindingRequest {
+  string id    = 1;
+  string state = 2;  // ingested / ignored
+}
+
+message ReviewFindingResponse {
+  Finding finding = 1;
+  Status  status  = 2;
+}
+
+service TaskService {
+  rpc CreateTask (CreateTaskRequest)   returns (CreateTaskResponse);
+  rpc GetTask    (GetTaskRequest)      returns (GetTaskResponse);
+  rpc ListTasks  (ListTasksRequest)    returns (ListTasksResponse);
+  rpc WatchTasks (WatchTasksRequest)   returns (stream TaskEvent);
+  rpc CancelTask (TaskControlRequest)  returns (TaskControlResponse);
+  rpc RetryTask  (RetryTaskRequest)    returns (RetryTaskResponse);
+  rpc StartTask  (StartTaskRequest)    returns (StartTaskResponse);
+  rpc GetTaskOutput (GetTaskOutputRequest) returns (GetTaskOutputResponse);
+  rpc GetTaskLogs   (GetTaskLogsRequest)   returns (GetTaskLogsResponse);
+  rpc ListScanResults (ListScanResultsRequest) returns (ListScanResultsResponse);
+  rpc ListFindings (ListFindingsRequest) returns (ListFindingsResponse);
+  rpc ReviewFinding (ReviewFindingRequest) returns (ReviewFindingResponse);
+}

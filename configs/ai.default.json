@@ -1,0 +1,19 @@
+{
+  "default_channel": "openai",
+  "_comment": "默认模板（入库）。本机个性化改动写 .config/ai.json（不入库）；界面「工具与集成 → 模型配置」页会写那里。通道按 id 整体替换合并；密钥一律放 data/runtime/ai.keys.json，绝不写进本文件。",
+  "channels": {
+    "openai": {
+      "display_name": "OpenAI 官方",
+      "provider": "openai_compat",
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-4o-mini",
+      "thinking": false,
+      "price_input_per_mtok": null,
+      "price_output_per_mtok": null,
+      "connect_timeout_seconds": 10,
+      "read_timeout_seconds": 60,
+      "max_tokens": 4096,
+      "temperature": 0.3
+    }
+  }
+}

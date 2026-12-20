@@ -1,0 +1,50 @@
+# 预置规则清单 —— 只放「显示名 + 对应文件」，别的什么都不要放。
+#
+# ⚠️ 为什么名字不写进规则本体：规则 YAML 的字段表是**严格**的
+#    （`parsePocDoc` 用 `KnownFields(true)`，多一个字段直接报错），
+#    而字段表来自设计方案 §6.2.5 的示例（`id / type / severity / scope_ports / steps[]`）
+#    —— 里面没有「显示名」。所以名字放这里，规则本体保持与设计示例同形。
+#
+# ⚠️ 类型 / 严重程度 / 声明端口**一律从规则本体里解析**，不在这里再写一遍 ——
+#    同一件事写两处必然分叉（本项目「声明与实现要同进同出」的同一道理）。
+#    本文件的正确性由 Go 测试盯着：每个文件都要有条目、每个条目都要能解析。
+
+presets:
+  - file: git-head.yaml
+    name: "Git 源码泄露：.git/HEAD 可读"
+  - file: git-config.yaml
+    name: "Git 配置泄露：.git/config 可读"
+  - file: dot-env.yaml
+    name: "环境变量文件泄露：.env 可读"
+  - file: ds-store.yaml
+    name: "Mac 元数据泄露：.DS_Store 可读"
+  - file: web-inf-web-xml.yaml
+    name: "Java 配置泄露：WEB-INF/web.xml 可读"
+  - file: spring-actuator-index.yaml
+    name: "Spring Boot 未授权：actuator 索引可读"
+  - file: spring-actuator-env.yaml
+    name: "Spring Boot 未授权：/actuator/env 可读"
+  - file: spring-actuator-mappings.yaml
+    name: "Spring Boot 未授权：/actuator/mappings 可读"
+  - file: swagger-ui.yaml
+    name: "Swagger UI 未授权访问"
+  - file: openapi-doc.yaml
+    name: "OpenAPI 文档未授权访问（/v3/api-docs）"
+  - file: druid-console.yaml
+    name: "Druid 监控台未授权访问"
+  - file: phpinfo.yaml
+    name: "phpinfo 信息泄露"
+  - file: apache-server-status.yaml
+    name: "Apache 状态页未授权访问（/server-status）"
+  - file: tomcat-manager.yaml
+    name: "Tomcat 管理台未授权访问（/manager/html）"
+  - file: weblogic-console.yaml
+    name: "WebLogic 控制台暴露"
+  - file: jenkins-unauth.yaml
+    name: "Jenkins 未授权访问（/api/json）"
+  - file: elasticsearch-open.yaml
+    name: "Elasticsearch 未授权访问（集群健康）"
+  - file: docker-api-version.yaml
+    name: "Docker API 未授权访问"
+  - file: directory-listing.yaml
+    name: "Web 目录列表暴露（Index of）"

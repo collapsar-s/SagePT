@@ -1,0 +1,188 @@
+// ============================================================================
+// core/v1/vuln.proto · 漏洞域
+//
+// 来源：设计方案 V6.2 §6.2.5（漏洞中心 · 统一状态机与证据门槛）、§8.1（服务表）。
+//
+// 生命周期：**发现 → 确认 → 验证 → 关闭**。
+//
+// ── 五态对照表（本表是唯一出处）────────────────────────────────────────────
+//
+//   落库代号         界面显示名     含义                  进入条件
+//   discovered       新发现        刚发现，未验证        扫描 / POC 命中
+//   evidence_ok      待确认        证据齐备、可复现      验证通过 + 原始请求/响应
+//   confirmed        已确认        人工确认有效          evidence_ok + 人工审核
+//   false_pos        误报          误报                  验证失败 / 人工标记
+//   closed           已关闭        闭环                  人工确认后关闭
+//
+// ⚠️ 这张表就是裁定 **C-10**（§0.4）要求的"映射表"，2026-09-20 由 **C-34** 补记落地。
+//    C-10 的两条硬规定：**`evidence_ok` 必须保留**（它是"证据门槛"的载体）；
+//    §6.2.5 的中文名（贴近使用者语言）作为界面显示名。
+//
+// ⚠️ **2026-09-20 所有者裁定（C-35）：去掉「修复」与「复测」两个环节。**
+//    生命周期从六步缩成四步，状态从九态减到五态 —— 平台不再跟踪"修没修、
+//    复测通没通过"（那是客户侧的事，本平台的职责到"确认这是个真漏洞"为止）。
+//    **已作废的代号一律不许回流**（`check_backend_ui.py` 有静态断言守着）：
+//      · V6.0 派生物（C-34）：`pending_confirmation` / `pending_fix` / `fixed` /
+//        `pending_retest` / `retested` / `false_positive`
+//      · 随 C-35 删除：`remediating` / `remediated` / `retest_pending` / `reopened`
+//
+// 三处必须与本表逐字一致（`check_backend_ui.py` 有静态交叉断言，防"改了一处忘了另一处"）：
+//   ① `core/internal/vulnerability/statemachine.go` 的状态常量与流转表
+//   ② `app/infrastructure/rpc/mapping.py` 的 `VULN_STATUS`
+//   ③ `app/infrastructure/providers/specs/vulns.py` 的 `VULN_STATUSES` / `VULN_STATUS_TONE`
+//
+// 两条容易混淆的语义（§6.2.5，**不可互相替代**）：
+//   evidence_ok = 客观条件：机器判断"证据齐不齐"
+//   confirmed   = 人的判断：值不值得报、严重程度定多少
+// ============================================================================
+syntax = "proto3";
+
+package core.v1;
+
+import "core/v1/common.proto";
+
+option go_package = "github.com/sagept/sagept/core/gen/proto/core/v1;corev1";
+
+message Vuln {
+  string id             = 1;
+  string project_id     = 2;
+  string title          = 3;
+  string vuln_type      = 4;  // 类型**显示名**直接落库（代号未定稿，不擅自造）
+  string severity       = 5;  // critical / high / medium / low / info
+  string status         = 6;  // 见文件头九态对照表
+  string cve_id         = 7;
+  string affected_asset = 8;  // 受影响资产标识；第一批是录入文本
+  string description    = 9;
+  string source         = 10; // manual / scan
+  string found_at       = 11; // RFC 3339 UTC
+  string created_at     = 12;
+  string updated_at     = 13;
+  // 来源规则（迁移 0015，T-07-B）：**扫描出来的漏洞是哪条 POC 打出来的**，
+  // 以及那条规则在**这个目标上**命中的具体表现。
+  // 人工登记的漏洞两列都为空（它没有规则来源）—— 界面据此显示「人工登记」。
+  string poc_id         = 14;
+  string poc_result     = 15;
+  // 注意：证据**不在这里**。原始请求 / 响应可能很大，放进 Vuln 等于让
+  // ListVulns 每次翻页都搬一遍用不到的字节 —— 只有 GetVuln 携带它。
+}
+
+// VulnEvidence 是漏洞成立的可复现证据（§6.2.5「证据门槛」的载体）。
+//
+// 转 evidence_ok（待确认）时**必须**带上 raw_request 与 raw_response，
+// 否则核心拒绝并回 EVIDENCE_REQUIRED —— 这是设计里最看重的一条原则：
+// 没有可复现证据的漏洞，报告经不起复现。
+message VulnEvidence {
+  string raw_request  = 1; // 原始请求（转待确认时必填）
+  string raw_response = 2; // 原始响应（转待确认时必填）
+  string notes        = 3; // 备注（可空）
+}
+
+// ============================================================================
+// UpdateVuln —— 编辑漏洞的**基本信息**（2026-09-20 新增）
+//
+// ## ⚠️ 这里刻意**没有** status 字段
+//
+// 不是"有字段但实现里忽略"，是**根本不存在这个字段**。
+// 状态只能走 `UpdateVulnStatus`（带流转表校验 + 证据门槛）。
+//
+// 为什么用"结构上不可能"而不是"实现里忽略"：留一个字段再忽略它，
+// 下一个人很容易"顺手接上"—— 而这一接，**证据门槛就废了**：
+// 可以先编辑成「已确认」再补证据，那道"转待确认必须原始请求 + 响应两样都齐"
+// 的要求形同虚设。**这是本项目最看重的一条机制，不能靠自觉守。**
+//
+// 同样刻意**没有** project_id：漏洞不换项目。换项目会打断审计链上
+// "这条漏洞属于哪个项目"的归属，而且没有这个使用场景（登记错了就归档重登）。
+//
+// ## 字段语义：**整体替换**，不是打补丁
+//
+// 传什么就是什么，空串 = 清空该字段。这与 `UpdateVulnStatus` 的
+// "留空 = 不动已有证据"**故意不同** —— 编辑表单本来就带着全部现值，
+// 再搞一套"留空不动"的语义，会让"我想把 CVE 清掉"变得做不到。
+// ============================================================================
+message UpdateVulnRequest {
+  string id             = 1; // 必填
+  string title          = 2; // 必填
+  string vuln_type      = 3; // 可空
+  string severity       = 4; // 必填，五值之一
+  string cve_id         = 5; // 可空
+  string affected_asset = 6; // 可空
+  string description    = 7; // 可空
+}
+
+message UpdateVulnResponse {
+  Vuln vuln = 1;
+  Status status = 2;
+}
+
+message ListVulnsRequest {
+  string project_id = 1;  // 空 = 全部项目
+  string severity   = 2;  // 空 = 全部；取值为 severity 代号
+  string status     = 3;  // 空 = 全部；取值为状态代号
+  string keyword    = 4;  // 匹配 标题 / CVE / 受影响资产
+  PageRequest page  = 5;
+}
+
+message ListVulnsResponse {
+  repeated Vuln vulns = 1;
+  PageResponse page   = 2;
+  Status status       = 3;
+}
+
+message CreateVulnRequest {
+  string project_id     = 1;
+  string title          = 2;
+  string vuln_type      = 3; // 可空
+  string severity       = 4; // 必填，五值之一
+  string cve_id         = 5; // 可空
+  string affected_asset = 6; // 可空
+  string description    = 7; // 可空
+}
+
+message CreateVulnResponse {
+  Vuln vuln   = 1;
+  Status status = 2;
+}
+
+message GetVulnRequest {
+  string id = 1;
+}
+
+message GetVulnResponse {
+  Vuln vuln = 1;
+  // 证据。**只有本接口携带**（理由见 Vuln 的注释）。
+  VulnEvidence evidence = 2;
+  // 核心允许的下一步状态代号（§6.2.5 的流转表）。
+  //
+  // 为什么由核心算好给界面，而不是界面自己按规则推：流转规则只有一份
+  // （`vulnerability/statemachine.go`）—— 界面复制一份，改规则时就会悄悄分叉。
+  // 本项目"同一条语义两处实现"的缺陷已复发过多次，这里不重蹈。
+  repeated string allowed_next = 3;
+  Status status = 4;
+}
+
+message UpdateVulnStatusRequest {
+  string id        = 1;
+  string to_status = 2; // 目标状态代号，必填
+  string note      = 3; // 变更备注（可空），随审计记录留痕
+  // 转 evidence_ok 时**必填**；其余状态可留空（留空 = 不动已有证据）。
+  VulnEvidence evidence = 4;
+}
+
+message UpdateVulnStatusResponse {
+  Vuln vuln     = 1;
+  Status status = 2;
+}
+
+// VulnService 是漏洞域的唯一入口。
+//
+// 本批落地 4 个方法。§8.1 另列的 `ScheduleRetest` / `AnalyzeVuln（stream）`
+// **刻意不声明** —— 声明了 protoc 会生成"调了必然失败"的桩，等于给界面一个假入口。
+service VulnService {
+  rpc ListVulns (ListVulnsRequest)  returns (ListVulnsResponse);
+  rpc CreateVuln (CreateVulnRequest) returns (CreateVulnResponse);
+  rpc GetVuln (GetVulnRequest) returns (GetVulnResponse);
+  // UpdateVuln 编辑基本信息。**改不了状态**（见 UpdateVulnRequest 的说明）。
+  rpc UpdateVuln (UpdateVulnRequest) returns (UpdateVulnResponse);
+  // UpdateVulnStatus 状态流转（含证据门槛）。每次变更都写审计链（§6.2.5）。
+  rpc UpdateVulnStatus (UpdateVulnStatusRequest) returns (UpdateVulnStatusResponse);
+}

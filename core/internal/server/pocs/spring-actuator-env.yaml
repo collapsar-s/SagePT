@@ -1,0 +1,19 @@
+# 预置规则 · Spring Boot 未授权：/actuator/env 可读
+#
+# 命中判据：状态码 200 **且**响应体含 「propertySources」 字段 —— `/env` 端点的固定结构；该端点会**回显配置值**（含数据源口令），所以定成高危。
+# 只发一个 GET，不改动目标任何数据。
+# ⚠️ 不声明 scope_ports：这些路径检查对**任何跑着 HTTP 的端口**都成立，
+#    声明成 [80,443] 会让非标准端口上的目标被静默跳过（执行器对"没声明"的口径是"都试"）。
+id: preset-spring-actuator-env
+type: declarative-http
+severity: high
+steps:
+  - name: fetch-actuator-env
+    request:
+      method: GET
+      path: "/actuator/env"
+    match:
+      - type: status
+        value: 200
+      - type: contains
+        value: '"propertySources"'
